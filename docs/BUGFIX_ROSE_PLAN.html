@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SonuAI — বাগফিক্স ও Rose স্ট্রাকচার প্ল্যান</title>
+<style>
+  :root{--bg:#0d0a0c;--card:#171216;--rose:#e75480;--rose2:#ff8fb1;--txt:#f3e9ee;--dim:#a8939c;--ok:#5ad59a;--warn:#ffd166;--bad:#ff6b6b;--line:#2c2228;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:'Segoe UI',Noto Sans Bengali,sans-serif;line-height:1.7;padding:32px 18px}
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:30px;background:linear-gradient(90deg,var(--rose),var(--rose2));-webkit-background-clip:text;background-clip:text;color:transparent;margin-bottom:6px}
+  .sub{color:var(--dim);margin-bottom:26px;font-size:14px}
+  h2{font-size:20px;margin:34px 0 12px;color:var(--rose2);border-left:4px solid var(--rose);padding-left:10px}
+  h3{font-size:16px;margin:18px 0 8px;color:var(--rose2)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:12px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#221a20;color:var(--rose2)}
+  code{background:#241b21;padding:1px 6px;border-radius:5px;font-size:13px;color:#ffd9e5}
+  .tag{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;margin-right:6px}
+  .t-bad{background:#3a1518;color:var(--bad);border:1px solid #5c2226}
+  .t-ok{background:#123024;color:var(--ok);border:1px solid #1d4a37}
+  .t-warn{background:#332a12;color:var(--warn);border:1px solid #4d401d}
+  .t-info{background:#1c2333;color:#8fb8ff;border:1px solid #2a3550}
+  ul{padding-left:22px}li{margin:5px 0}
+  .ph{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+  .ph .step{flex:1;min-width:200px;background:#1e161b;border:1px solid var(--line);border-radius:10px;padding:12px}
+  .step b{color:var(--rose2)}
+  .rule{background:#1a1220;border:1px solid #3d2a4a;border-radius:10px;padding:12px 16px;margin:10px 0;color:#e8d5f5}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+  .foot{color:var(--dim);font-size:13px;margin-top:36px;border-top:1px solid var(--line);padding-top:14px}
+  .num{color:var(--rose2);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>🌹 SonuAI — সম্পূর্ণ বাগফিক্স ও Rose স্ট্রাকচার প্ল্যান</h1>
+<div class="sub">তারিখ: ০৫ ডিসেম্বর ২০২৬ · অবস্থা: <b style="color:var(--ok)">✅ Phase A (বাগফিক্স) সম্পন্ন — ২৩/২৩ টেস্ট পাস</b> · পরবর্তী: Phase B (Rose লেআউট) · সব সিদ্ধান্ত ইউজার-অনুমোদিত</div>
+
+<div class="rule">
+🛡️ <b>অটুট নিরাপত্তা নিয়ম (প্রতিটি ধাপে মেনে চলব):</b>
+<ul>
+<li>যেকোনো কাজে <b>সাউন্ড/ভয়েস পাথে কোনো ক্ষতি হবে না</b> — <code>LIVE_MODEL</code>, অডিও কিউ, TTS টাচ করা হবে না।</li>
+<li>কাজ করছে এমন জিনিস <b>থেকে যাবে</b> — নতুন কোড <i>যোগ</i> হবে, পুরনো ভাঙা হবে না (incremental, নয় from-scratch rewrite)।</li>
+<li>প্রতিটি ফেজ শেষে <b>টেস্ট + স্মোক-টেস্ট</b> ছাড়া পরবর্তী ফেজে যাওয়া হবে না।</li>
+<li>ভবিষ্যতের আপডেটে পিছনের কিছু না ভাঙার জন্য: একটি সেন্ট্রাল কনস্ট্যান্ট/হেল্পার থেকেই সব ডিপেন্ডেন্সি (মডেল, ভয়েস, ইমেজ) — এক জায়গা বদলালে সব জায়গায় বদলাবে।</li>
+</ul>
+</div>
+
+<h2>১. যা যা বাগ পাওয়া গেছে (তদন্তের ফল)</h2>
+
+<table>
+<tr><th style="width:4%">#</th><th style="width:22%">বাগ</th><th style="width:40%">মূল কারণ (প্রমাণসহ)</th><th style="width:34%">সমাধান</th></tr>
+<tr>
+<td class="num">১</td>
+<td><span class="tag t-bad">CRITICAL</span><b>কাজ করে না — শুধু কথা বলে</b><br>(নির্দেশনা দিলেও কাজ ব্যর্থ)</td>
+<td><b>৩০টি জায়গায় মৃত Gemini মডেল</b> বসানো আছে: <code>gemini-2.5-flash</code> (১৮টি), <code>gemini-2.5-flash-lite</code> (১১টি), <code>gemini-2.0-flash</code> (১টি)। Google অক্টোবর ২০, ২০২৬-এ ২.৫ সিরিজ বন্ধ করেছে → <code>NOT_FOUND</code> (আপনার Screenshot_459-এই এরর)। বাধাগ্রস্ত ফাইল: <code>agent/planner.py</code>, <code>agent/executor.py</code> (৪ জায়গা!), <code>agent/error_handler.py</code>, <code>actions/*</code> (১৩টি ফাইল), <code>telegram_bot.py</code>, <code>vision/multimodal.py</code>, <code>memory/memory_manager.py</code>, <code>main.py</code> (TG_MODEL)।<br><b>ফলে:</b> এজেন্ট প্ল্যান/এক্সিকিউট ব্যর্থ, টুলগুলো (ভিশন, PDF, ওয়েবসার্চ, কমান্ড) ব্যর্থ → “কথা বলছে কিন্তু কাজ করছে না”।</td>
+<td>২০টি ফাইলে মডেল মাইগ্রেশন:<br>
+• <code>gemini-2.5-flash</code> → <b><code>gemini-3.8-flash</code></b> (নতুন stable, এজেন্ট/কোডিং-এর জন্য)<br>
+• <code>gemini-2.5-flash-lite</code> → <b><code>gemini-3.5-flash-lite</code></b> (Google নিজেই আপনাকে এটিই বলেছে; ফ্রি টিয়ারে চলে)<br>
+• <code>gemini-2.0-flash</code> → <b><code>gemini-3.5-flash-lite</code></b><br>
+• <code>LIVE_MODEL</code> (ভয়েস) <b>অপরিবর্তিত</b> 🛡️</td>
+</tr>
+<tr>
+<td class="num">২</td>
+<td><span class="tag t-bad">HIGH</span><b>PowerShell উইন্ডো বারবার ওপেন/ক্লোজ</b></td>
+<td>সব <code>subprocess.run(["powershell"...])</code> কলে <code>STARTUPINFO</code>/<code>CREATE_NO_WINDOW</code> নেই → প্রতিবার কনসোল ফ্ল্যাশ হয়। সাথে <code>main._monitor_loop</code> <b>প্রতি ৩০ সেকেন্ডে</b> চলে (guardian/monitor/email) এবং guardian-এর থার্মাল/ব্যাটারি চেক powershell চালায় = প্রতি ৩০ সেকেন্ডে উইন্ডো ফ্ল্যাশ। আর <code>cmd_control._run_visible</code> ইচ্ছাকৃত নতুন কনসোল খোলে।</td>
+<td>নতুন সেন্ট্রাল হেল্পার <code>core/hidden.py</code>: <code>run_hidden()/popen_hidden()</code> — Windows-এ সবসময় <code>SW_HIDE + CREATE_NO_WINDOW</code>। ২০+ জায়গায় সেটি বসানো হবে (computer_settings ×8, guardian ×2, clipboard, cmd_control, computer_control, powercfg ইত্যাদি)। <code>_run_visible</code> ইচ্ছাকৃত — সেটা থাকবে (শুধু ইউজার স্পষ্টভাবে “ভিজিবল টার্মিনাল” চাইলে)।</td>
+</tr>
+<tr>
+<td class="num">৩</td>
+<td><span class="tag t-warn">MEDIUM</span><b>AGENT মাঝেমাঝে OFFLINE/ONLINE</b></td>
+<td><code>main.run()</code> রিকানেক্ট লুপ: যেকোনো সেশন-এররে সাথে সাথে <code>set_connection(False)</code> (লাল OFFLINE) → <code>backoff 3s→60s</code> আবার কানেক্ট → ONLINE। একটি মাত্র ব্লিপেও ইন্ডিকেটর লাফায়।</td>
+<td>হিস্টেরেসিস:<br>
+• সেশন হারালে সাথে সাথে <b>OFFLINE নয় — CONNECTING</b> দেখাবে<br>
+• টানা <b>৩ বার</b> ব্যর্থ হলেই OFFLINE<br>
+• সফল হলে কাউন্টার রিসেট → ONLINE স্থিতিশীল<br>
+• কী-নেই/কনফিগ-এরর জাতীয় স্থায়ী সমস্যায় তবু OFFLINE (সঠিক বার্তা)</td>
+</tr>
+<tr>
+<td class="num">৪</td>
+<td><span class="tag t-bad">HIGH</span><b>Sister-এর ভয়েস পুরুষের</b></td>
+<td>রেজিস্ট্রিতে ভুল ভয়েস: sister→<code>Enceladus</code> (<b>পুরুষ কণ্ঠ</b>), daughter→<code>Callirrhoe</code> (কোনো বৈধ Gemini ভয়েসই নয়!)। প্রতি ক্যারেক্টারে আলাদা ভয়েস ছিল।</td>
+<td><b>একক-ভয়েস নীতি (আপনার সিদ্ধান্ত):</b> ৪ ক্যারেক্টারই <b><code>Zephyr</code></b> (নারী-কণ্ঠ, ইতিমধ্যে কাজ করছে)।<br>
+• <code>DEFAULT_CHARACTERS</code> + <code>characters.example.json</code> আপডেট<br>
+• <code>ensure_characters()</code>-এ মাইগ্রেশন: পুরনো runtime কনফিগেও একবার force<br>
+• <code>_get_voice_from_memory()</code> ডিফল্ট Aoede→Zephyr ও পলিসি-ফোর্স<br>
+• <code>set_voice</code> টুল/Telegram <code>/voice</code> → “ভয়েস এখন সবসময় Zephyr” বার্তা দেবে<br>
+• টেস্ট আপডেট (২৩/২৩ বজায়)</td>
+</tr>
+<tr>
+<td class="num">৫</td>
+<td><span class="tag t-warn">MEDIUM</span><b>আলাদা ৪টি ফেস-আর্ট → একটিই ইমেজ</b></td>
+<td>এখন ৪টি আলাদা PNG (প্রতিটি ~৪০০KB) — আপনি চাইছেন অ্যাপে <b>একটিমাত্র ইমেজ</b>।</td>
+<td>আপনার Rose ছবির অনুরূপ <b>একটি নতুন HD ইমেজ</b> তৈরি → <code>assets/faces/sonu.png</code> (৫১২×৫১২ অপ্টিমাইজড)। ৪ ক্যারেক্টারের <code>face</code> ফিল্ড সবই এটিই পয়েন্ট করবে (মাইগ্রেশনসহ)। পুরনো ৪টি PNG বিল্ড থেকে সরানো হবে → EXE ছোট থাকবে।</td>
+</tr>
+<tr>
+<td class="num">৬</td>
+<td><span class="tag t-warn">MEDIUM</span><b>প্রজেক্ট/টাস্ক ব্যর্থ</b></td>
+<td>#১-এর সরাসরি ফল: planner/executor/dev_agent মডেল মৃত → কোনো টাস্ক শেষ হয় না। সাথে <code>agent/error_handler.py</code>-ও মৃত মডেল দিয়ে এরর-রিকভারি করত গিয়ে নিজেই ব্যর্থ হচ্ছিল।</td>
+<td>#১ ঠিক হলেই প্রায় সমাধান। তারপর একটি রিয়েল টাস্ক দিয়ে এন্ড-টূ-এন্ড পরীক্ষা (প্ল্যান → এক্সিকিউট → রিপোর্ট)।</td>
+</tr>
+<tr>
+<td class="num">৭</td>
+<td><span class="tag t-info">UI</span><b>Rose স্ট্রাকচার (ছবি অনুযায়ী)</b></td>
+<td>বর্তমান UI: হেডার + ডেক + সেন্টার-ফেস + লগ। আপনার ছবির Rose 0.3.0 লেআউট ভিন্ন।</td>
+<td><b>Phase B</b>-তে পুরো লেআউট (সম্পূর্ণ বিকল্প নয় — নিচে ম্যাপিং অনুযায়ী):<br>বাঁ সাইডবার (Companion/Conversation/Projects/Desktop tools/Floating bar/Appearance/Settings + ROSE EDITION + Permission box + ভার্সন ফুটার) · সেন্টার ওয়ার্কস্পেস (breadcrumb, ভাষা ড্রপডাউন, GEMINI স্ট্যাটাস চিপ, মুখ-কার্ড + মাইক/সেশন কন্ট্রোল) · ডান Conversation প্যানেল (SYSTEM বার্তা, চ্যাট-ইনপুট) · নিচে স্ট্যাটস বার (API CALLS/TOKENS/LAST JOB/LOCAL TIME)।</td>
+</tr>
+</table>
+
+<h2>২. ফেজ-ভিত্তিক কাজের ধারা</h2>
+
+<div class="ph">
+<div class="step"><b>Phase A — বাগফিক্স</b> (এখন)<br>১. ৩০টি মডেল মাইগ্রেশন<br>২. <code>core/hidden.py</code> + PowerShell লুকানো<br>৩. ONLINE/OFFLINE হিস্টেরেসিস<br>৪. একক ভয়েস Zephyr (মাইগ্রেশনসহ)<br>৫. একক ইমেজ <code>sonu.png</code> তৈরি<br>৬. টেস্ট ২৩/২৩ + স্মোক</div>
+<div class="step"><b>Phase B — Rose লেআউট</b><br>১. বাঁ সাইডবার নেভিগেশন<br>২. সেন্টার ওয়ার্কস্পেস কার্ড<br>৩. ডান Conversation চ্যাট প্যানেল<br>৪. নিচের স্ট্যাটস বার<br>৫. সব পুরনু কমান্ড/টুল/ক্যারেক্টার-চিপ নতুন লেআউটে ওয়্যার<br>৬. ভয়েস-পাথ অক্ষত ✅</div>
+<div class="step"><b>Phase C — ডেলিভারি</b><br>১. ফুল টেস্ট সুইট<br>২. EXE রিবিল্ড (ছোট, অফলাইন)<br>৩. স্মোক-টেস্ট<br>৪. প্যাকেজ ≤৯০MB পার্ট<br>৫. Dropbox আপলোড + বাংলা নির্দেশনা</div>
+</div>
+
+<h2>৩. মডেল মাইগ্রেশন টেবিল</h2>
+<div class="card">
+<table>
+<tr><th>পুরনো (মৃত)</th><th>নতুন (স্থিতিশীল)</th><th>কোথায়</th></tr>
+<tr><td><code>gemini-2.5-flash</code> ×১৮</td><td><b><code>gemini-3.8-flash</code></b></td><td>agent/executor, planner, telegram, vision, code, pdf…</td></tr>
+<tr><td><code>gemini-2.5-flash-lite</code> ×১১</td><td><b><code>gemini-3.5-flash-lite</code></b></td><td>error_handler, web_search, translate, computer_settings…</td></tr>
+<tr><td><code>gemini-2.0-flash</code> ×১</td><td><b><code>gemini-3.5-flash-lite</code></b></td><td>agent/error_handler</td></tr>
+<tr><td><code>models/gemini-3.1-flash-live-preview</code></td><td><b>অপরিবর্তিত</b> 🛡️</td><td>ভয়েস লাইভ সেশন — টাচ নয়</td></tr>
+</table>
+সোর্স: Google AI for Developers — মডেল তালিকা (ডিসেম্বর ২০২৬)। ২.৫-flash-lite “billing not required” ফ্রি টিয়ারে সক্রিয়; ৩.৮-flash বর্তমান stable ডিফল্ট।
+</div>
+
+<h2>৪. কেন্দ্রীয় কনস্ট্যান্ট — ভবিষ্যৎ-নিরাপত্তা</h2>
+<div class="rule">
+পরিবর্তনগুলো “এক জায়গায় সংজ্ঞায়িত, সব জায়গায় প্রযোজ্য” করে দেওয়া হবে:
+<ul>
+<li><b>মডেল:</b> ২০টি ফাইলে এখন যদিও সরাসরি স্ট্রিং আছে, মাইগ্রেশনের পর সব জায়গায় একই নতুন ভ্যালু বসবে — পরে Google আবার মডেল বন্ধ করলে <code>grep gemini-</code> দিয়ে ১ মিনিটে খুঁজে বের করা যাবে (এবং সেন্ট্রাল কনস্ট্যান্ট ফাইলে সরিয়ে নেওয়া হবে যতটা সম্ভব)।</li>
+<li><b>ভয়েস:</b> <code>user_profile.SINGLE_VOICE = "Zephyr"</code> — রেজিস্ট্রি, মাইগ্রেশন, বিল্ড-কনফিগ সব এটি থেকেই পড়বে।</li>
+<li><b>ইমেজ:</b> <code>user_profile.SINGLE_FACE = "assets/faces/sonu.png"</code> — ৪ ক্যারেক্টারই এটি।</li>
+<li><b>সাব-প্রসেস:</b> নতুন কোনো কনসোল-কল হলে অবশ্যই <code>core.hidden.run_hidden()</code> ব্যবহার (কোড-রিভিউ চেকলিস্টে যোগ হবে)।</li>
+</ul>
+</div>
+
+<h2>৫. টেস্ট ও যাচাই (প্রতিটি ফেজে)</h2>
+<div class="grid2">
+<div class="card">
+<h3>🧪 অটোমেটেড</h3>
+<ul>
+<li><code>py_compile</code> — সব পরিবর্তিত ফাইল</li>
+<li><code>python3 -m unittest tests.test_character_system tests.test_memory</code> → <b>২৩/২৩</b></li>
+<li><code>grep "gemini-2\.\|gemini-1\.5"</code> → <b>শূন্য</b> ফলাফল (মডেল)</li>
+<li><code>grep "Enceladus\|Callirrhoe"</code> → শূন্য (ভয়েস)</li>
+<li>faces: ১টি PNG মাত্র</li>
+</ul>
+</div>
+<div class="card">
+<h3>👁 ম্যানুয়াল/স্মোক</h3>
+<ul>
+<li>Wine+xvfb-তে EXE চালিয়ে ৩০সেকেন্ড লাইভ + লগ “Setup: …”</li>
+<li>PowerShell ফ্ল্যাশ: মনিটর লুপ চলা অবস্থায় কোনো উইন্ডো না আসা</li>
+<li>সেশন রিকানেক্টে ইন্ডিকেটর CONNECTING থাকবে, লাফাবে না</li>
+<li>একটি রিয়েল টাস্ক: “ফাইল তৈরি করো” → টুল এক্সিকিউট → ফাইল আছে</li>
+<li>কথা বলা → অডিও আসছে → রিপ্লাই আসছে 🛡️</li>
+</ul>
+</div>
+</div>
+
+<h2>৬. Rose লেআউট ম্যাপিং (Phase B)</h2>
+<div class="card">
+<table>
+<tr><th>Rose ছবির অংশ</th><th>আমাদের বর্তমান উপাদান</th><th>কী করব</th></tr>
+<tr><td>বাঁ সাইডবার (Companion, Conversation, Projects(0), Desktop tools, Floating bar, Appearance, Settings)</td><td>বাঁ COMMAND DECK (ক্যারেক্টার চিপ, ভাষা, কুইক অ্যাকশন)</td><td>সাইডবারে রূপান্তর — Companion পেজে ডেকের সব বাটন, বাকি মেনু নতুন প্যানেল (Phase B-তে ক্রমিক)</td></tr>
+<tr><td>ROSE EDITION বক্স + Permission first বক্স + ভার্সন ফুটার</td><td>নেই</td><td>যোগ (তথ্যমূলক, ফাংশনাল নয়)</td></tr>
+<tr><td>সেন্টার: WORKSPACE breadcrumb + শিরোনাম + ভাষা ড্রপডাউন + ⛶ + ⚙</td><td>হেডার + ভাষা চিপ</td><td>একই কমান্ড নতুন অবস্থানে</td></tr>
+<tr><td>GEMINI · স্ট্যাটাস চিপ + ROSE · NATIVE BETA ব্যাজ</td><td>ONLINE/OFFLINE ইন্ডিকেটর</td><td>একই স্টেট (হিস্টেরেসিসসহ)</td></tr>
+<tr><td>মুখ-কার্ড: বৃত্তাকার ইমেজ + রিং + “Ready · microphone off” + মাইক/মিউজিক/স্টপ</td><td>সেন্টার ফেস + মাইক কন্ট্রোল</td><td>একই ইভেন্ট-হ্যান্ডলার, নতুর চেহারা; ইমেজ = <code>sonu.png</code></td></tr>
+<tr><td>ডান: Conversation প্যানেল (SYSTEM বার্তা, “Tell Sonu…”, ENTER TO SEND)</td><td>ডান লগ প্যানেল + ইনপুট বার</td><td>চ্যাট-স্টাইল লগ + একই সেন্ড-হ্যান্ডলার</td></tr>
+<tr><td>নিচে: API CALLS · TOKENS · LAST JOB · LOCAL TIME</td><td>নেই</td><td>নতুন স্ট্যাটস বার (লাইভ কাউন্টার)</td></tr>
+</table>
+<b>অক্ষত থাকবে:</b> Gemini লাইভ সেশন, অডিও কিউ, টুল ডিসপ্যাচ (৫৩টি), মেমরি স্কোপ, উইজার্ড, Telegram, ট্রে — শুধু <code>ui.py</code>-এর প্রেজেন্টেশন লেয়ার বদলাবে।
+</div>
+
+<h2>৭. সিদ্ধান্ত-লগ (ইউজার-অনুমোদিত)</h2>
+<div class="card">
+<ul>
+<li>✅ ভয়েস: <b>Zephyr</b> — ৪ ক্যারেক্টারের জন্য একটিমাত্র</li>
+<li>✅ ইমেজ: <b>নতুন তৈরি</b> (Rose ছবির অনুরূপ HD) — একটিমাত্র সব ক্যারেক্টারে</li>
+<li>✅ ক্রম: <b>আগে বাগফিক্স</b> → পরীক্ষা → তারপর Rose UI</li>
+<li>✅ Rose স্ট্রাকচার: <b>পুরো লেআউট</b> (সাইডবার + ওয়ার্কস্পেস + Conversation + স্ট্যাটস বার)</li>
+</ul>
+</div>
+
+<h2>৮. Phase A সমাপনী প্রতিবেদন (০৫ ডিসেম্বর ২০২৬)</h2>
+<div class="card">
+<ul>
+<li>✅ <b>মডেল মাইগ্রেশন</b>: ৩০টি রেফারেন্স → <code>gemini-3.8-flash</code> ×১৮ + <code>gemini-3.5-flash-lite</code> ×১২; পুরনো মডেল ইনপুট এখন শূন্য; <code>LIVE_MODEL</code> অক্ষত।</li>
+<li>✅ <b>PowerShell ফ্ল্যাশ বন্ধ</b>: নতুন <code>winhidden.py</code> (<code>run_hidden/popen_hidden</code>) — ১২টি ফাইলের সব console-কল + ৩টি বিশেষ <code>Popen</code> লুকানো হয়েছে; নিয়ম: ভবিষ্যতের কনসোল-কল অবশ্যই হেল্পার দিয়ে।</li>
+<li>✅ <b>ONLINE/OFFLINE স্থিতিশীলতা</b>: টানা ৩ বার ব্যর্থ না হওয়া পর্যন্ত OFFLINE দেখাবে না (ছোট ব্লিপে CONNECTING)।</li>
+<li>✅ <b>একক ভয়েস</b>: <code>SINGLE_VOICE="Zephyr"</code> — ৪ ক্যারেক্টার, টুল, Telegram — সব জায়গায় এক নারী-কণ্ঠ; পুরনো কনফিগ মাইগ্রেট হয়।</li>
+<li>✅ <b>একক ইমেজ</b>: নতুন HD পোর্ট্রেট <code>assets/faces/sonu.png</code> (৫১২×৫১২, ৩৮৮KB) — ৪টি পুরনো ফেস সরানো হয়েছে।</li>
+<li>✅ <b>টেস্ট</b>: ২৩/২৩ OK · <code>py_compile</code> সব ফাইলে OK · উদাহরণ-কনফিগ যাচাইকৃত।</li>
+<li>⚠️ ঘটনা: ওয়ার্কস্পেস রিস্টোরে <code>core/persona/</code> ৫টি ফাইল হারিয়ে গিয়েছিল — পুনর্গঠন করা হয়েছে ও টেস্টে যাচাই করা হয়েছে।</li>
+</ul>
+</div>
+
+<div class="foot">
+SonuAI · CHARACTER_VOICE_PLAN-এর ধারাবাহিক · প্ল্যান সংস্করণ 1.0 (০৫ ডিসেম্বর ২০২৬)<br>
+পরবর্তী ধাপ: Phase A কোড-ইমপ্লিমেন্টেশন → টেস্ট → ফলাফল জানানো → Phase B।
+</div>
+
+</div>
+
+<section id="phase-b" style="margin-top:26px;border-top:2px solid #ba477f;padding-top:14px">
+  <h2 style="color:#e9a0c0">9 · Phase B — Rose UI + API-key (সম্পন্ন)</h2>
+  <ul style="color:#d8c6d2;line-height:1.7">
+    <li>✅ উইজার্ডে নতুন <b>৪ নম্বর ধাপ: Gemini API KEY</b> (স্কিপ চালাও → পরে Settings থেকেও দেওয়া যায়) — finalize_setup এখন key সংরক্ষণ করে <code>config/api_keys.json</code>-এ (পুরনো multi-key তালিকা অক্ষত)।</li>
+    <li>✅ <b>Settings প্যানেল</b> (সাইডবার ⚙ / টপবার ⚙): Intelligence → Gemini API key এন্ট্রি + Save; Language; Companion (৪ ক্যারেক্টার); Appearance → Theme; Re-setup Wizard।</li>
+    <li>✅ <b>Rose ৩-কলাম লেআউট</b> ui.py-তে: বাঁ সাইডবার (SONU ব্র্যান্ড + brand-icon.png + YOUR WORKSPACE nav: Conversation/Projects/Desktop tools/Appearance/Settings + Companion chips + rose-edition ফুটার), মাঝে Companion Card (topbar breadcrumb + "A softer kind of presence." + GEMINI connection pill + LOCAL VOICE badge + অরবিটাল অ্যানিমেশন + presence chip + "Hello, I'm Sonu." + voice wave + SESSION টাইমার + card-foot + ৪-কলাম metrics), ডানে Conversation চ্যাট কলাম (head + chips + transcript + composer + disclaimer)।</li>
+    <li>✅ কোনো public method বা main.py wiring অপরিবর্তিত — শুধু লেআউট/ভিজ্যুয়াল সাজানো। Desktop tools নেভিগেশন পুরনো কুইক-অ্যাকশন + ভিশন-ডেক উইন্ডো খোলে।</li>
+    <li>✅ টেস্ট <b>৮৪/৮৪ OK</b> (winreg/Linux stub + google-genai শুধু টেস্ট-এনভায়রনমেন্টে); py_compile OK; spec-এ brand-icon যোগ।</li>
+  </ul>
+  <p style="color:#9f8aa0">Phase C: নতুন EXE বিল্ড → package → একক SonuAI-Setup.exe ইনস্টলার (SHA-256 যাচাইসহ) → Dropbox আপলোড (সর্বোচ্চ ১০০ MB/ফাইল সীমার কারণে পার্ট-ভাগ্য থাকলেও ইনস্টলার নিজে যাচাই করে নেয়)।</p>
+</section>
+
+</body>
+</html>

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sonu AI — এজেন্ট ডিজাইন (৩টি)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", "Nirmala UI", "Noto Sans Bengali", sans-serif;
+    background: #0b1220; color: #e2e8f0; line-height: 1.65; padding: 28px 18px 60px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header {
+    background: linear-gradient(135deg, #10203a 0%, #0d1a2f 60%, #12253f 100%);
+    border: 1px solid #1e3a5f; border-radius: 16px; padding: 26px 28px; margin-bottom: 26px;
+  }
+  header h1 { font-size: 27px; color: #22d3ee; letter-spacing: .3px; }
+  header p { color: #94a3b8; margin-top: 8px; font-size: 15px; }
+  .pill { display: inline-block; background: #0e2438; border: 1px solid #1d4ed8; color: #93c5fd;
+          font-size: 12px; padding: 3px 11px; border-radius: 999px; margin: 6px 6px 0 0; }
+  .card {
+    background: #101a2e; border: 1px solid #1e2f4d; border-radius: 16px;
+    padding: 26px 28px; margin-bottom: 30px;
+  }
+  .num { display: inline-flex; align-items: center; justify-content: center;
+         width: 34px; height: 34px; border-radius: 10px; font-weight: 700; font-size: 17px; margin-right: 10px; }
+  .n1 { background: #164e63; color: #67e8f9; } .n2 { background: #4c1d95; color: #c4b5fd; }
+  .n3 { background: #14532d; color: #86efac; }
+  h2 { font-size: 21px; display: flex; align-items: center; margin-bottom: 4px; }
+  .tagline { color: #fbbf24; font-size: 15px; margin: 6px 0 16px; }
+  h3 { font-size: 16px; color: #67e8f9; margin: 22px 0 10px; }
+  .why { background: #0d1626; border-left: 3px solid #22d3ee; padding: 12px 16px;
+         border-radius: 0 10px 10px 0; color: #cbd5e1; font-size: 14.5px; margin-bottom: 16px; }
+  svg { width: 100%; height: auto; display: block; border-radius: 12px; background: #0a111f;
+        border: 1px solid #1c2c49; margin: 6px 0 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+  th, td { border: 1px solid #24365a; padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: #16233d; color: #67e8f9; font-weight: 600; }
+  td { background: #0d1626; color: #cbd5e1; }
+  td:first-child { color: #e2e8f0; font-weight: 600; white-space: nowrap; }
+  pre { background: #0a111f; border: 1px solid #1c2c49; border-radius: 10px;
+        padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.55;
+        color: #a5f3fc; font-family: Consolas, "Courier New", monospace; margin-top: 6px; }
+  .steps { counter-reset: s; list-style: none; margin-top: 6px; }
+  .steps li { counter-increment: s; position: relative; padding: 7px 0 7px 44px; font-size: 14.5px; color: #cbd5e1; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 7px;
+        width: 27px; height: 27px; border-radius: 50%; background: #1e3a5f; color: #67e8f9;
+        font-weight: 700; font-size: 13.5px; display: flex; align-items: center; justify-content: center; }
+  .pros { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .pros span { background: #062c22; border: 1px solid #10b981; color: #6ee7b7;
+               font-size: 13px; padding: 5px 12px; border-radius: 999px; }
+  .files { background: #0a111f; border: 1px dashed #3b82f6; border-radius: 10px;
+           padding: 12px 16px; font-family: Consolas, monospace; font-size: 13px;
+           color: #93c5fd; white-space: pre-wrap; margin-top: 8px; }
+  .cmp th, .cmp td { text-align: center; }
+  .cmp td:first-child, .cmp th:first-child { text-align: left; }
+  .best { color: #86efac; font-weight: 700; }
+  .verdict { background: #0d1626; border: 1px solid #22d3ee; border-radius: 12px;
+             padding: 16px 20px; margin-top: 18px; font-size: 15px; color: #e2e8f0; }
+  .verdict b { color: #fbbf24; }
+  footer { color: #64748b; font-size: 13px; text-align: center; margin-top: 26px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>🤖 Sonu AI — এজেন্ট ডিজাইন প্রস্তাব (৩টি)</h1>
+  <p>প্রজেক্টের বর্তমান কাঠামোর উপর ভিত্তি করে — <b>যোগ করার মতো নতুন এজেন্ট</b>। তিনটিই
+     <code>safety.py</code>, <code>loop_guard</code>, <code>task_queue</code>, <code>resilience</code> বিদ্যমান সুরক্ষাকে অপরিবর্তিত রেখে তৈরি।</p>
+  <span class="pill">বর্তমান: planner.py + executor.py (৫ ধাপের পরিকল্পনা)</span>
+  <span class="pill">task_queue: priority + থ্রেডিং</span>
+  <span class="pill">loop_guard: একই কল/পিং-পং রোধ</span>
+  <span class="pill">resilience: timeout + retryable retry</span>
+</header>
+
+<!-- ══════════════════════════ DESIGN 1 ══════════════════════════ -->
+<section class="card">
+  <h2><span class="num n1">১</span> Supervisor–Worker মাল্টি-এজেন্ট</h2>
+  <div class="tagline">“একজন পরিচালক + বিশেষজ্ঞ কর্মীদের দল” — বড় কাজ ভাগ করে দ্রুত ও নিরাপদে সেরা</div>
+
+  <div class="why"><b>কেন দরকার:</b> এখন একটাই prompt-এ প্ল্যানার ৫৩টি টুলের তালিকা দেখে —
+  ভুল টুল বেছে নেওয়ার ঝুঁকি ও token খরচ বেশি। প্রতিটি Worker নিজের <b>ছোট prompt + শুধু
+  প্রয়োজনীয় টুল</b> পাবে (least-privilege), ফলে দ্রুত, নিরাপদ ও সাশ্রয়ী।</div>
+
+  <svg viewBox="0 0 980 570" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#38bdf8"/></marker>
+      <marker id="a1d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#94a3b8"/></marker>
+    </defs>
+
+    <!-- user -->
+    <rect x="380" y="16" width="220" height="44" rx="10" fill="#13233f" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="490" y="43" fill="#e2e8f0" font-size="15" text-anchor="middle">🎙️ ব্যবহারকারীর কণ্ঠ / কমান্ড</text>
+    <line x1="490" y1="60" x2="490" y2="92" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+
+    <!-- supervisor -->
+    <rect x="310" y="96" width="360" height="74" rx="12" fill="#0f2a4a" stroke="#38bdf8" stroke-width="2"/>
+    <text x="490" y="124" fill="#67e8f9" font-size="17" font-weight="700" text-anchor="middle">🧠 Supervisor Agent</text>
+    <text x="490" y="150" fill="#cbd5e1" font-size="13" text-anchor="middle">intent শনাক্ত → goal ভাঙা → কোন কর্মীর দায়িত্ব ঠিক করা</text>
+
+    <!-- supervisor → workers -->
+    <line x1="490" y1="170" x2="145" y2="226" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#a1)"/>
+    <line x1="490" y1="170" x2="375" y2="226" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#a1)"/>
+    <line x1="490" y1="170" x2="605" y2="226" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#a1)"/>
+    <line x1="490" y1="170" x2="835" y2="226" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#a1)"/>
+
+    <!-- workers -->
+    <rect x="30" y="230" width="230" height="92" rx="12" fill="#123048" stroke="#22d3ee" stroke-width="1.6"/>
+    <text x="145" y="256" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🔬 Research Agent</text>
+    <text x="145" y="280" fill="#94a3b8" font-size="12.5" text-anchor="middle">web_search · browser_control</text>
+    <text x="145" y="302" fill="#94a3b8" font-size="12.5" text-anchor="middle">read_document · youtube_video</text>
+
+    <rect x="265" y="230" width="230" height="92" rx="12" fill="#33250c" stroke="#fbbf24" stroke-width="1.6"/>
+    <text x="380" y="256" fill="#fcd34d" font-size="15" font-weight="700" text-anchor="middle">⚙️ Automation Agent</text>
+    <text x="380" y="280" fill="#94a3b8" font-size="12.5" text-anchor="middle">open_app · cmd_control</text>
+    <text x="380" y="302" fill="#94a3b8" font-size="12.5" text-anchor="middle">file_controller · settings</text>
+
+    <rect x="500" y="230" width="230" height="92" rx="12" fill="#3a1430" stroke="#f472b6" stroke-width="1.6"/>
+    <text x="615" y="256" fill="#f9a8d4" font-size="15" font-weight="700" text-anchor="middle">👁️ Vision Agent</text>
+    <text x="615" y="280" fill="#94a3b8" font-size="12.5" text-anchor="middle">screen_process · OCR</text>
+    <text x="615" y="302" fill="#94a3b8" font-size="12.5" text-anchor="middle">vision_click · vision_gesture</text>
+
+    <rect x="735" y="230" width="230" height="92" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="1.6"/>
+    <text x="850" y="256" fill="#6ee7b7" font-size="15" font-weight="700" text-anchor="middle">🧠 Memory Agent</text>
+    <text x="850" y="280" fill="#94a3b8" font-size="12.5" text-anchor="middle">remember · recall</text>
+    <text x="850" y="302" fill="#94a3b8" font-size="12.5" text-anchor="middle">schedule · reminder</text>
+
+    <!-- workers → aggregator -->
+    <line x1="145" y1="322" x2="420" y2="386" stroke="#34d399" stroke-width="1.6" marker-end="url(#a1)"/>
+    <line x1="380" y1="322" x2="460" y2="386" stroke="#34d399" stroke-width="1.6" marker-end="url(#a1)"/>
+    <line x1="615" y1="322" x2="520" y2="386" stroke="#34d399" stroke-width="1.6" marker-end="url(#a1)"/>
+    <line x1="850" y1="322" x2="560" y2="386" stroke="#34d399" stroke-width="1.6" marker-end="url(#a1)"/>
+
+    <!-- aggregator -->
+    <rect x="310" y="390" width="360" height="64" rx="12" fill="#123048" stroke="#34d399" stroke-width="2"/>
+    <text x="490" y="416" fill="#6ee7b7" font-size="16" font-weight="700" text-anchor="middle">🧩 Result Aggregator</text>
+    <text x="490" y="440" fill="#cbd5e1" font-size="13" text-anchor="middle">সব ফলাফল একত্র → সংক্ষিপ্ত প্রাসঙ্গিক উত্তর</text>
+
+    <line x1="490" y1="454" x2="490" y2="486" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+
+    <!-- output -->
+    <rect x="365" y="490" width="250" height="46" rx="10" fill="#13233f" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="490" y="519" fill="#e2e8f0" font-size="15" text-anchor="middle">🔊 কণ্ঠে উত্তর + UI লগ</text>
+
+    <!-- annotation chips -->
+    <rect x="30" y="398" width="240" height="86" rx="10" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="150" y="424" fill="#94a3b8" font-size="13.5" font-weight="700" text-anchor="middle">🛡️ safety.py</text>
+    <text x="150" y="448" fill="#94a3b8" font-size="12.5" text-anchor="middle">HIGH risk হলে confirm_token</text>
+    <text x="150" y="470" fill="#94a3b8" font-size="12.5" text-anchor="middle">ছাড়া Automation চলে না</text>
+    <line x1="270" y1="440" x2="330" y2="430" stroke="#94a3b8" stroke-dasharray="5 4" stroke-width="1.4" marker-end="url(#a1d)"/>
+
+    <rect x="710" y="398" width="255" height="86" rx="10" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="837" y="424" fill="#94a3b8" font-size="13.5" font-weight="700" text-anchor="middle">🚫 loop_guard + task_queue</text>
+    <text x="837" y="448" fill="#94a3b8" font-size="12.5" text-anchor="middle">একই কল ৩× → ব্লক</text>
+    <text x="837" y="470" fill="#94a3b8" font-size="12.5" text-anchor="middle">একই ধরনের কাজ সমান্তরলে</text>
+    <line x1="710" y1="440" x2="650" y2="430" stroke="#94a3b8" stroke-dasharray="5 4" stroke-width="1.4" marker-end="url(#a1d)"/>
+
+    <text x="490" y="560" fill="#64748b" font-size="12.5" text-anchor="middle">Supervisor শুধু ছোট prompt ব্যবহার করে (৫৩ টুলের বড় তালিকা নয়) → token ≈ ৬০% কম</text>
+  </svg>
+
+  <h3>কাজের ধারা</h3>
+  <ol class="steps">
+    <li>কণ্ঠ শোনার পর Supervisor একটি Gemini কলে <code>{worker, subgoal, priority}</code> — সর্বোচ্চ ৪টি ধাপ তৈরি করে।</li>
+    <li>স্বাধীন ধাপগুলো <code>task_queue</code> + <code>asyncio.gather</code> দিয়ে <b>সমান্তরলে</b> চলে (গবেষণা ও মেমরি একসাথে)।</li>
+    <li>প্রতিটি Worker নিজের টুল-সেটের বাইরে কিছু করতে পারে না — বিল্ট-ইন নিরাপত্তা।</li>
+    <li>Automation-এর যেকোনো HIGH-risk কল <code>safety.py</code>-র consent দরজায় থেমে যায়।</li>
+    <li>Aggregator সব ফলাফল জুড়ে একটি সংক্ষিপ্ত উত্তর দেয় → কণ্ঠে বলা হয়।</li>
+  </ol>
+
+  <h3>কম্পোনেন্ট</h3>
+  <table>
+    <tr><th>কম্পোনেন্ট</th><th>দায়িত্ব</th><th>পুনর্ব্যবহার</th></tr>
+    <tr><td>Supervisor</td><td>intent classify + ধাপ ভাঙা + কর্মী বাছাই</td><td>planner.py-এর prompt-শৈলী</td></tr>
+    <tr><td>Worker ×৪</td><td>নিজস্ব ছোট prompt + সীমিত টুল দিয়ে কাজ</td><td>executor.py-এর step বাস্তবায়ন</td></tr>
+    <tr><td>Aggregator</td><td>ফলাফল একত্র → চূড়ান্ত উত্তর</td><td>নতুন (ছোট)</td></tr>
+    <tr><td>queue / safety / guard</td><td>সমান্তরলতা, ঝুঁকি-দরজা, লুপ-রোধ</td><td><b>বিদ্যমান — অপরিবর্তিত</b></td></tr>
+  </table>
+
+  <h3>যোগ করার স্থান</h3>
+  <div class="files">agent/supervisor.py                    ← নতুন
+agent/workers/{research,automation,vision,memory}.py  ← নতুন
+main.py: _build_tool_handlers()  →  supervisor.run(goal)</div>
+
+  <div class="pros"><span>token খরচ ↓ প্রায় ৬০%</span><span>ভুল টুল ↓</span><span>দ্রুত সাড়া (সমান্তরল)</span><span>least-privilege নিরাপত্তা</span></div>
+</section>
+
+<!-- ══════════════════════════ DESIGN 2 ══════════════════════════ -->
+<section class="card">
+  <h2><span class="num n2">২</span> ReAct + Reflection এজেন্ট</h2>
+  <div class="tagline">“ভাবো → কোরো → দেখো → শিখো” — সীমাবদ্ধ চক্রে নমনীয়, নিজের ভুল থেকে শেখে</div>
+
+  <div class="why"><b>কেন দরকার:</b> বর্তমান প্ল্যানার একবারেই পুরো পরিকল্পনা বানায় — মাঝপথে
+  বাস্তবতা বদলালে (ফাইল নেই, সাইট খোলে না) শুধু <code>replan</code> লাগে। ReAct লুপ <b>প্রতিটি
+  পদক্ষেপের ফল দেখেই</b> পরেরটি ঠিক করে, আর <b>Reflection</b> ধাপ ভুল থেকে শেখে</div>
+
+  <svg viewBox="0 0 980 590" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="a2" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#c4b5fd"/></marker>
+      <marker id="a2d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#94a3b8"/></marker>
+      <marker id="a2g" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#34d399"/></marker>
+    </defs>
+
+    <!-- input -->
+    <rect x="60" y="12" width="240" height="42" rx="10" fill="#13233f" stroke="#c4b5fd" stroke-width="1.5"/>
+    <text x="180" y="39" fill="#e2e8f0" font-size="15" text-anchor="middle">📥 লক্ষ্য (goal)</text>
+    <line x1="180" y1="54" x2="180" y2="84" stroke="#c4b5fd" stroke-width="2" marker-end="url(#a2)"/>
+
+    <!-- thought -->
+    <rect x="60" y="88" width="240" height="72" rx="12" fill="#241547" stroke="#c4b5fd" stroke-width="2"/>
+    <text x="180" y="116" fill="#c4b5fd" font-size="16" font-weight="700" text-anchor="middle">💭 Thought</text>
+    <text x="180" y="142" fill="#94a3b8" font-size="12.5" text-anchor="middle">লক্ষ্য + শেষ observation → এখন কী?</text>
+
+    <!-- action -->
+    <rect x="420" y="88" width="240" height="72" rx="12" fill="#241547" stroke="#c4b5fd" stroke-width="2"/>
+    <text x="540" y="116" fill="#c4b5fd" font-size="16" font-weight="700" text-anchor="middle">🎯 Action</text>
+    <text x="540" y="142" fill="#94a3b8" font-size="12.5" text-anchor="middle">কোন টুল + আর্গুমেন্ট নির্বাচন</text>
+
+    <!-- observation -->
+    <rect x="420" y="258" width="240" height="72" rx="12" fill="#241547" stroke="#c4b5fd" stroke-width="2"/>
+    <text x="540" y="286" fill="#c4b5fd" font-size="16" font-weight="700" text-anchor="middle">👁️ Observation</text>
+    <text x="540" y="312" fill="#94a3b8" font-size="12.5" text-anchor="middle">ToolResult: ok/fail + বাস্তব ফল</text>
+
+    <!-- reflection -->
+    <rect x="60" y="258" width="240" height="72" rx="12" fill="#241547" stroke="#c4b5fd" stroke-width="2"/>
+    <text x="180" y="286" fill="#c4b5fd" font-size="16" font-weight="700" text-anchor="middle">🪞 Reflection</text>
+    <text x="180" y="312" fill="#94a3b8" font-size="12.5" text-anchor="middle">কোন ভুল হলো? কী বদলাব?</text>
+
+    <!-- cycle arrows -->
+    <line x1="300" y1="124" x2="418" y2="124" stroke="#c4b5fd" stroke-width="2" marker-end="url(#a2)"/>
+    <line x1="540" y1="160" x2="540" y2="256" stroke="#c4b5fd" stroke-width="2" marker-end="url(#a2)"/>
+    <line x1="420" y1="294" x2="302" y2="294" stroke="#c4b5fd" stroke-width="2" marker-end="url(#a2)"/>
+    <line x1="180" y1="256" x2="180" y2="162" stroke="#c4b5fd" stroke-width="2" marker-end="url(#a2)"/>
+    <text x="196" y="215" fill="#94a3b8" font-size="12">এখনো অসম্পূর্ণ → আবার</text>
+
+    <!-- iteration badge -->
+    <rect x="308" y="196" width="104" height="44" rx="22" fill="#0d1626" stroke="#fbbf24" stroke-width="1.6"/>
+    <text x="360" y="223" fill="#fcd34d" font-size="14" font-weight="700" text-anchor="middle">চক্র ≤ ৮ বার</text>
+
+    <!-- guard panel -->
+    <rect x="720" y="88" width="240" height="242" rx="12" fill="#0d1626" stroke="#fbbf24" stroke-width="1.8"/>
+    <text x="840" y="118" fill="#fcd34d" font-size="15" font-weight="700" text-anchor="middle">🛡️ প্রতিটি Action-এ</text>
+    <text x="738" y="150" fill="#cbd5e1" font-size="12.5">• safety.classify → HIGH?</text>
+    <text x="752" y="172" fill="#94a3b8" font-size="12">confirm_token ছাড়া থামে</text>
+    <text x="738" y="200" fill="#cbd5e1" font-size="12.5">• loop_guard.check</text>
+    <text x="752" y="222" fill="#94a3b8" font-size="12">একই কল ৩× / পিং-পং → ব্লক</text>
+    <text x="738" y="250" fill="#cbd5e1" font-size="12.5">• run_sync_tool</text>
+    <text x="752" y="272" fill="#94a3b8" font-size="12">হার্ড timeout + retryable retry</text>
+    <text x="738" y="300" fill="#cbd5e1" font-size="12.5">• error_handler.analyze</text>
+    <text x="752" y="322" fill="#94a3b8" font-size="12">retryable / fatal শনাক্তি</text>
+    <line x1="660" y1="124" x2="718" y2="124" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a2d)"/>
+
+    <!-- exits -->
+    <line x1="180" y1="330" x2="180" y2="404" stroke="#34d399" stroke-width="2.2" marker-end="url(#a2g)"/>
+    <text x="196" y="376" fill="#6ee7b7" font-size="13">confidence ≥ 0.8</text>
+
+    <rect x="60" y="408" width="420" height="66" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="270" y="436" fill="#6ee7b7" font-size="16" font-weight="700" text-anchor="middle">✅ চূড়ান্ত উত্তর</text>
+    <text x="270" y="460" fill="#cbd5e1" font-size="13" text-anchor="middle">সংক্ষিপ্ত সারসংক্ষেপ → 🔊 কণ্ঠে + UI</text>
+
+    <path d="M 60 294 L 28 294 L 28 530 L 58 530" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#a2d)"/>
+    <text x="36" y="410" fill="#94a3b8" font-size="12.5" transform="rotate(-90 36 410)">কম confidence</text>
+
+    <rect x="60" y="506" width="420" height="66" rx="12" fill="#2a1608" stroke="#fbbf24" stroke-width="2"/>
+    <text x="270" y="534" fill="#fcd34d" font-size="16" font-weight="700" text-anchor="middle">🙋 ব্যবহারকারীকে জিজ্ঞেস / replan()</text>
+    <text x="270" y="558" fill="#cbd5e1" font-size="13" text-anchor="middle">ভুল জবাব দেয় না — স্বীকার করে সাহায্য চায়</text>
+
+    <!-- right bottom note -->
+    <rect x="540" y="408" width="420" height="164" rx="12" fill="#0d1626" stroke="#3b82f6" stroke-width="1.5"/>
+    <text x="750" y="438" fill="#93c5fd" font-size="14.5" font-weight="700" text-anchor="middle">কোথায় ব্যবহার হবে?</text>
+    <text x="560" y="470" fill="#cbd5e1" font-size="13">• অনিশ্চিত / বহু-ধাপের কাজ → ReAct চক্র</text>
+    <text x="560" y="498" fill="#cbd5e1" font-size="13">• সহজ নির্দিষ্ট কাজ → বর্তমান planner-ই যথেষ্ট</text>
+    <text x="560" y="526" fill="#cbd5e1" font-size="13">• Supervisor (ডিজাইন ১) ঠিক করবে কোনটি চালাবে</text>
+    <text x="560" y="554" fill="#94a3b8" font-size="12.5">• ৮ চক্রে না হলে → সরাসরি ব্যবহারকারীকে জানায়</text>
+  </svg>
+
+  <h3>কাজের ধারা</h3>
+  <ol class="steps">
+    <li><b>Thought:</b> লক্ষ্য + শেষ observation দেখে Gemini ঠিক করে পরের একটি মাত্র ধাপ।</li>
+    <li><b>Action:</b> আগে <code>safety.classify</code> + <code>loop_guard.check</code>, তারপর <code>run_sync_tool()</code> (হার্ড timeout)।</li>
+    <li><b>Observation:</b> <code>ToolResult</code> (ok / content / error_kind) সরাসরি পরের Thought-এ যায়।</li>
+    <li><b>Reflection:</b> “কী ভুল হলো, কী বদলাব” — একই ভুল দ্বিতীয়বার করা নিষিদ্ধ।</li>
+    <li>সর্বোচ্চ ৮ চক্র; confidence ≥ 0.8 হলে উত্তর, নাহলে ব্যবহারকারীকে জিজ্ঞেস বা <code>replan()</code>।</li>
+  </ol>
+
+  <h3>কম্পোনেন্ট</h3>
+  <table>
+    <tr><th>কম্পোনেন্ট</th><th>দায়িত্ব</th><th>পুনর্ব্যবহার</th></tr>
+    <tr><td>ReactAgent</td><td>চক্র নিয়ন্ত্রণ, state, confidence গণনা</td><td>নতুন (~১৫০ লাইন)</td></tr>
+    <tr><td>THOUGHT/REFLECT prompt</td><td>ছোট context-এ পরের ধাপ ও সমালোচনা</td><td>planner.py-এর prompt শৈলী</td></tr>
+    <tr><td>LoopGuard · run_sync_tool · safety</td><td>লুপ-রোধ · timeout/retry · ঝুঁকি-দরজা</td><td><b>বিদ্যমান — অপরিবর্তিত</b></td></tr>
+    <tr><td>error_handler.analyze_error</td><td>Reflection-কে বলে ব্যর্থতার ধরন</td><td><b>বিদ্যমান</b></td></tr>
+  </table>
+
+  <h3>যোগ করার স্থান</h3>
+  <div class="files">agent/react_agent.py    ← নতুন (ReactAgent + THOUGHT_PROMPT + REFLECT_PROMPT)
+planner/executor-এর বিকল্প হিসেবে — কোনটি চালাবে সেটি Supervisor ঠিক করবে</div>
+
+  <div class="pros"><span>পরিস্থিতি বদলেও টিকে থাকে</span><span>ভুল থেকে শেখে</span><span>কম confidence-এ চুপ করে না</span><span>লুপ-রোধ দ্বিতীয় স্তর</span></div>
+</section>
+
+<!-- ══════════════════════════ DESIGN 3 ══════════════════════════ -->
+<section class="card">
+  <h2><span class="num n3">৩</span> ইভেন্ট-চালিত স্বয়ংক্রিয় পর্যবেক্ষক এজেন্ট</h2>
+  <div class="tagline">“কেউ ডাকলে নয় — নিজে থেকে খেয়াল রাখে, প্রয়োজনে নিজেই কথা বলে”</div>
+
+  <div class="why"><b>কেন দরকার:</b> এখন <code>guardian</code> (ব্যাটারি/RAM/CPU/ডিস্ক/তাপ) ও
+  <code>monitor</code> (ইমেইল) শুধু তখনই চলে যখন মডেল টুল ব্যবহার করে। এই ডিজাইনটি
+  <b>সবসময় চালু ব্যাকগ্রাউন্ড এজেন্ট</b> — ইভেন্ট দেখে নিজে সিদ্ধান্ত নেয়, নিয়ম-ভিত্তিক
+  cooldown/quiet-hours মানে, আর HIGH-risk কখনো নিজে থেকে করে না।</div>
+
+  <svg viewBox="0 0 980 560" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="a3" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#34d399"/></marker>
+      <marker id="a3d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#64748b"/></marker>
+    </defs>
+
+    <text x="145" y="26" fill="#64748b" font-size="13" text-anchor="middle" font-weight="700">ইভেন্ট উৎস (বিদ্যমান মডিউল)</text>
+    <text x="400" y="26" fill="#64748b" font-size="13" text-anchor="middle" font-weight="700">বাস</text>
+    <text x="615" y="26" fill="#64748b" font-size="13" text-anchor="middle" font-weight="700">সিদ্ধান্ত</text>
+    <text x="860" y="26" fill="#64748b" font-size="13" text-anchor="middle" font-weight="700">কাজ</text>
+
+    <!-- sources -->
+    <rect x="30" y="40" width="230" height="66" rx="10" fill="#123048" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="145" y="66" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">📊 SystemTick</text>
+    <text x="145" y="90" fill="#94a3b8" font-size="12" text-anchor="middle">CPU · RAM · ব্যাটারি · ডিস্ক · তাপ</text>
+
+    <rect x="30" y="122" width="230" height="66" rx="10" fill="#123048" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="145" y="148" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">⏰ ScheduleDue</text>
+    <text x="145" y="172" fill="#94a3b8" font-size="12" text-anchor="middle">reminder · calendar · task</text>
+
+    <rect x="30" y="204" width="230" height="66" rx="10" fill="#123048" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="145" y="230" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">🖥️ ScreenEvent</text>
+    <text x="145" y="254" fill="#94a3b8" font-size="12" text-anchor="middle">active window · gesture</text>
+
+    <rect x="30" y="286" width="230" height="66" rx="10" fill="#123048" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="145" y="312" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">📁 FileEvent</text>
+    <text x="145" y="336" fill="#94a3b8" font-size="12" text-anchor="middle">নতুন ফাইল · organize log</text>
+
+    <rect x="30" y="368" width="230" height="66" rx="10" fill="#123048" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="145" y="394" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">📧 InboxEvent</text>
+    <text x="145" y="418" fill="#94a3b8" font-size="12" text-anchor="middle">monitor: নতুন ইমেইল সন্ধান</text>
+
+    <!-- sources → bus -->
+    <line x1="260" y1="73" x2="336" y2="185" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="260" y1="155" x2="336" y2="200" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="260" y1="237" x2="336" y2="220" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="260" y1="319" x2="336" y2="245" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="260" y1="401" x2="336" y2="270" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+
+    <!-- bus -->
+    <rect x="340" y="140" width="130" height="170" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="405" y="176" fill="#6ee7b7" font-size="15" font-weight="700" text-anchor="middle">🚌 Event Bus</text>
+    <text x="405" y="206" fill="#94a3b8" font-size="12" text-anchor="middle">asyncio.Queue</text>
+    <text x="405" y="230" fill="#94a3b8" font-size="12" text-anchor="middle">সোর্স-ভিত্তিক</text>
+    <text x="405" y="252" fill="#94a3b8" font-size="12" text-anchor="middle">dedup</text>
+    <text x="405" y="284" fill="#94a3b8" font-size="12" text-anchor="middle">async producer</text>
+
+    <line x1="470" y1="225" x2="536" y2="225" stroke="#34d399" stroke-width="2.2" marker-end="url(#a3)"/>
+
+    <!-- policy engine -->
+    <rect x="540" y="140" width="170" height="170" rx="12" fill="#33250c" stroke="#fbbf24" stroke-width="2"/>
+    <text x="625" y="174" fill="#fcd34d" font-size="15" font-weight="700" text-anchor="middle">⚖️ Policy Engine</text>
+    <text x="556" y="210" fill="#cbd5e1" font-size="12.5">১. নিয়ম ম্যাচ? (threshold)</text>
+    <text x="556" y="240" fill="#cbd5e1" font-size="12.5">২. cooldown পার?</text>
+    <text x="556" y="264" fill="#cbd5e1" font-size="12.5">   quiet-hours নয়?</text>
+    <text x="556" y="292" fill="#cbd5e1" font-size="12.5">৩. priority র‍্যাঙ্ক</text>
+
+    <!-- engine → actions -->
+    <line x1="710" y1="200" x2="776" y2="80" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="710" y1="215" x2="776" y2="175" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="710" y1="235" x2="776" y2="270" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+    <line x1="710" y1="255" x2="776" y2="365" stroke="#34d399" stroke-width="1.6" marker-end="url(#a3)"/>
+
+    <!-- actions -->
+    <rect x="780" y="44" width="175" height="64" rx="10" fill="#13233f" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="867" y="70" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">💬 কণ্ঠে সতর্কতা</text>
+    <text x="867" y="94" fill="#94a3b8" font-size="11.5" text-anchor="middle">speak("ব্যাটারি ২০%...")</text>
+
+    <rect x="780" y="140" width="175" height="64" rx="10" fill="#13233f" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="867" y="166" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">🔔 নোটিফিকেশন</text>
+    <text x="867" y="190" fill="#94a3b8" font-size="11.5" text-anchor="middle">winotify + UI লগ</text>
+
+    <rect x="780" y="236" width="175" height="64" rx="10" fill="#13233f" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="867" y="262" fill="#67e8f9" font-size="13.5" font-weight="700" text-anchor="middle">📋 task_queue কাজ</text>
+    <text x="867" y="286" fill="#94a3b8" font-size="11.5" text-anchor="middle">যেমন ব্যাকআপ শুরু</text>
+
+    <rect x="780" y="332" width="175" height="64" rx="10" fill="#2a1608" stroke="#fbbf24" stroke-width="1.8"/>
+    <text x="867" y="358" fill="#fcd34d" font-size="13.5" font-weight="700" text-anchor="middle">🛡️ HIGH risk</text>
+    <text x="867" y="382" fill="#94a3b8" font-size="11.5" text-anchor="middle">অবশ্যই safety confirm</text>
+
+    <!-- actions → memory -->
+    <path d="M 867 396 L 867 452 L 706 452" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#a3d)"/>
+
+    <!-- memory -->
+    <rect x="340" y="424" width="362" height="76" rx="12" fill="#123048" stroke="#38bdf8" stroke-width="1.8"/>
+    <text x="521" y="454" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🧠 memory + logs</text>
+    <text x="521" y="480" fill="#cbd5e1" font-size="12.5" text-anchor="middle">কী ঘটল, কী বলা হলো → পরের কথোপকথনে প্রাসঙ্গিক</text>
+
+    <path d="M 400 424 L 400 360 L 405 360 L 405 312" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a3d)"/>
+    <text x="415" y="352" fill="#64748b" font-size="11.5">প্রাসঙ্গিক প্রসঙ্গ ফিরে যায়</text>
+
+    <!-- quiet hours note -->
+    <rect x="30" y="470" width="270" height="70" rx="10" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="165" y="497" fill="#94a3b8" font-size="13" font-weight="700" text-anchor="middle">কনফিগ থেকে নিয়ম</text>
+    <text x="165" y="522" fill="#94a3b8" font-size="12" text-anchor="middle">config/agent_policies.json — cooldown · quiet-hours</text>
+    <line x1="300" y1="505" x2="338" y2="290" stroke="#64748b" stroke-dasharray="5 4" stroke-width="1.4" marker-end="url(#a3d)"/>
+  </svg>
+
+  <h3>কাজের ধারা</h3>
+  <ol class="steps">
+    <li>বিদ্যমান <code>guardian</code> / <code>monitor</code> / <code>reminder</code> যে ইভেন্ট তৈরি করে, সেগুলো কেন্দ্রীয় <b>Event Bus</b>-এ যোগ হয় (কোনো টুল-কল ছাড়া, শুধু push)।</li>
+    <li><b>Policy Engine</b> যাচাই করে: নিয়ম মিলছে? cooldown পার? quiet-hours নয়? → priority অনুযায়ী কাজ ঠিক করে।</li>
+    <li>কাজ: কণ্ঠে সতর্কতা · নোটিফিকেশন · <code>task_queue</code>-তে স্বয়ংক্রিয় কাজ · HIGH-risk হলে অবশ্যই consent।</li>
+    <li>প্রতিটি ঘটনা <code>memory</code>-তে লগ হয় → পরের কথোপকথনে প্রাসঙ্গিক হিসেবে কাজে লাগে।</li>
+  </ol>
+
+  <h3>কম্পোনেন্ট</h3>
+  <table>
+    <tr><th>কম্পোনেন্ট</th><th>দায়িত্ব</th><th>পুনর্ব্যবহার</th></tr>
+    <tr><td>EventBus</td><td>ইভেন্ট সংগ্রহ + dedup</td><td>নতুন (ছোট asyncio queue)</td></tr>
+    <tr><td>PolicyEngine</td><td>নিয়ম · cooldown · quiet-hours · priority</td><td>নতুন (config JSON থেকে)</td></tr>
+    <tr><td>EventAgent</td><td>সিদ্ধান্ত → dispatch → লগ</td><td>নতুন (~২৫০ লাইন)</td></tr>
+    <tr><td>ইভেন্ট উৎস</td><td>system/screen/file/email/schedule</td><td><b>বিদ্যমান</b> guardian · monitor · reminder</td></tr>
+    <tr><td>speak · notify · task_queue · memory</td><td>কাজ বাস্তবায়ন + প্রাসঙ্গিকতা</td><td><b>বিদ্যমান</b></td></tr>
+  </table>
+
+  <h3>যোগ করার স্থান</h3>
+  <div class="files">agent/event_agent.py                      ← নতুন (EventBus + PolicyEngine + EventAgent)
+config/agent_policies.example.json         ← নতুন (নিয়ম/সীমা/quiet-hours কনফিগ)
+main.py শুরুতে: asyncio টাস্ক হিসেবে EventAgent.run() চালু</div>
+
+  <div class="pros"><span>বিনা ডাকে সহায়তা</span><span>quiet-hours — রাতে বিরক্ত করে না</span><span>নিজে HIGH-risk করে না</span><span>সবচেয়ে কম ঝুঁকি</span></div>
+</section>
+
+<!-- ══════════════════════════ COMPARISON ══════════════════════════ -->
+<section class="card">
+  <h2><span class="num n1">⚖</span> তুলনা ও কোনটা আগে যোগ করবেন</h2>
+  <table class="cmp">
+    <tr><th>বৈশিষ্ট্য</th><th>১. Supervisor–Worker</th><th>২. ReAct + Reflection</th><th>৩. Event Guardian</th></tr>
+    <tr><td>মূল উদ্দেশ্য</td><td>জটিল কাজ দ্রুত ও নিরাপদে ভাগ</td><td>অনিশ্চিত কাজে নমনীয়তা</td><td>বিনা ডাকে সহায়তা</td></tr>
+    <tr><td>নতুন কোড</td><td>~৩০০ লাইন</td><td>~১৫০ লাইন</td><td>~২৫০ লাইন</td></tr>
+    <tr><td>ঝুঁকি / জটিলতা</td><td>কম</td><td>কম</td><td>খুব কম</td></tr>
+    <tr><td>সরাসরি সুবিধা</td><td>token ↓ · ভুল ↓ · দ্রুততা ↑</td><td>ভুল থেকে শেখে</td><td>সবসময় প্রাসঙ্গিক</td></tr>
+    <tr><td>প্রস্তাবিত অগ্রাধিকার</td><td>২য়</td><td>৩য়</td><td class="best">১ম ✅</td></tr>
+  </table>
+
+  <div class="verdict">
+    <b>পরামর্শ:</b> প্রথমে <b>ডিজাইন ৩ (Event Guardian)</b> — বিদ্যমান guardian/monitor থেকেই
+    তৈরি হয়, কোনো ভয়েস-লুপে ছাড়াই লাভ দেয়। তারপর <b>ডিজাইন ১ (Supervisor)</b> — দৈনন্দিন
+    কাজের মান ও নিরাপত্তা বাড়াবে। শেষে <b>ডিজাইন ২ (ReAct)</b> — জটিল অনিশ্চিত কাজের জন্য
+    planner-এর বিকল্প হিসেবে। তিনটিই <code>safety.py</code> + <code>loop_guard</code> +
+    <code>task_queue</code> অপরিবর্তিত রাখে — তাই একসাথে বা ধাপে ধাপে যেকোনোভাবে যোগ করা যাবে।
+  </div>
+</section>
+
+<footer>Sonu AI · MIT License · ডিজাইন ডকুমেন্ট: docs/AGENT_DESIGNS.md ও docs/agent-designs.html</footer>
+</div>
+</body>
+</html>

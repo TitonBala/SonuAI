@@ -1,0 +1,222 @@
+# -*- mode: python ; coding: utf-8 -*-
+# =====================================================================
+#  sonu_ai.spec — Sonu AI portable EXE builder (Windows / PyInstaller)
+#
+#  Used by  : build_exe.cmd   and   build_exe.ps1
+#  Command  : pyinstaller sonu_ai.spec --clean --noconfirm
+#  Output   : dist\SonuAI\SonuAI.exe   (the whole folder is portable)
+#
+#  Tips:
+#    * App won't start?  Set CONSOLE = True below, rebuild, and read
+#      the error messages in the console window that appears.
+#    * Build too big?    Delete the `collect_submodules("vision")`
+#      line to drop the computer-vision suite (several hundred MB).
+# =====================================================================
+
+CONSOLE = False                      # True -> keep a console window (debug)
+
+import sys
+from pathlib import Path
+
+import PyInstaller
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+
+ROOT = Path(SPECPATH)                # project root = folder holding this spec
+
+
+def _subs(pkg):
+    """Sub-module names of `pkg` (empty list if the package is missing)."""
+    try:
+        return collect_submodules(pkg)
+    except Exception:
+        return []
+
+
+def _data(pkg):
+    """Data files shipped inside `pkg` (empty list if not installed)."""
+    try:
+        return collect_data_files(pkg)
+    except Exception:
+        return []
+
+
+def _bins(pkg):
+    """Native dynamic libraries (.dll/.so/.pyd) shipped inside `pkg`."""
+    try:
+        return collect_dynamic_libs(pkg)
+    except Exception:
+        return []
+
+
+# ── Hidden imports ────────────────────────────────────────────────────────
+# main.py loads the tool modules through importlib using *variable* names,
+# so PyInstaller cannot discover them on its own — they must be listed here.
+hiddenimports  = _subs("actions")     # all 53 desktop tools
+hiddenimports += _subs("agent")       # planner / executor / loop guard
+hiddenimports += _subs("core")        # v1.5.6 security / device / session / vision / observability
+hiddenimports += _subs("memory")      # persistent episodic memory
+hiddenimports += [
+    "projects", "telegram_bot", "providers", "api_keys",
+    "connected_apps", "google_oauth",
+    "core.security.sandbox", "core.security.prompt_guard", "core.ui.gpu_engine", "core.ui.app_icons",
+    "core.vision.camera_broker", "core.device.hardware", "core.device.gpu_compute", "core.device.pc_calibrator",
+    "actions.pc_calibration",
+    "core.studio", "core.studio.agent_protocol", "core.studio.project_api_hub", "core.studio.media_apk_engine", "core.studio.asset_bridge", "core.studio.domain_agents", "core.studio.social_agent", "core.studio.universal_polyglot_engine",
+    "core.studio.unicode_text_renderer", "core.studio.music_composer", "core.studio.animation_engine", "core.studio.chief_researcher",
+    "core.studio.token_optimizer", "core.studio.beauty_engine", "core.studio.cinematic_lut_3d",
+    "core.studio.talking_avatar", "core.studio.runtime_verifier",
+    "core.studio.worker_pool", "core.studio.dag_orchestrator",
+    "core.studio.logo_engine", "core.studio.gpu_shader_engine",
+    "core.studio.agent_skill_packs",
+    "core.automation", "core.automation.self_healing_dom", "core.automation.uia_bridge", "core.automation.browser_tab_manager", "core.automation.task_supervisor",
+    "core.automation.hidden_logic",
+    "core.notifications", "core.notifications.social_memory_daemon",
+    "core.mobile", "core.mobile.mobile_bridge", "core.mobile.mobile_memory_ingestor", "core.mobile.qr_generator", "core.mobile.rendezvous", "core.mobile.cloud_tunnel", "core.mobile.adb_controller",
+    "actions.mobile_control", "actions.voice_identity", "actions.social_post_agent",
+    "actions.sonu_video_player", "actions.media_studio_tools", "vision.voice_identity",
+    "icons", "fonts", "wizard", "user_profile", "safety",
+]
+hiddenimports += collect_submodules("vision")   # <-- delete this line for a lighter build
+
+# Third-party packages that import their own sub-modules dynamically:
+for _pkg in (
+    "google.genai", "google.api_core",
+    "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
+    "edge_tts", "aiohttp", "imageio_ffmpeg",
+    "playwright", "openwakeword", "mediapipe",
+    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice",
+    "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
+    "pycaw", "comtypes", "winotify", "requests", "bs4",
+    "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf",
+    "youtube_transcript_api", "pytesseract",
+):
+    hiddenimports += _subs(_pkg)
+
+# ── Data files (they must end up NEXT TO SonuAI.exe) ──────────────────────
+# main.py resolves resources as Path(sys.executable).parent / <folder>,
+# therefore contents_directory="." (see below) keeps the classic flat layout.
+datas = [
+    (str(ROOT / "core" / "prompt.txt"), "core"),   # system prompt
+]
+# wake-word + CV models — runtime formats only (.onnx/.task/.tflite);
+# .pt stays in the repo for dev re-export but never ships (saves MB).
+for _mp in sorted((ROOT / "models").glob("*")):
+    if _mp.suffix.lower() in (".onnx", ".task", ".tflite"):
+        datas.append((str(_mp), "models"))
+# Character persona overlays + language lock (wizard / character system)
+if (ROOT / "core" / "persona").exists():
+    datas.append((str(ROOT / "core" / "persona"), "core/persona"))
+# Character face art (skipped gracefully when absent)
+if (ROOT / "assets" / "faces").exists():
+    datas.append((str(ROOT / "assets" / "faces"), "assets/faces"))
+if (ROOT / "assets" / "app_icons").exists():
+    datas.append((str(ROOT / "assets" / "app_icons"), "assets/app_icons"))
+if (ROOT / "assets" / "mobile").exists():
+    datas.append((str(ROOT / "assets" / "mobile"), "assets/mobile"))
+# Rose sidebar brand mark + Win32 window icon (sonuai.ico MUST exist at runtime!)
+for _asset_name in ("brand-icon.png", "sonuai.ico", "banner.png"):
+    if (ROOT / "assets" / _asset_name).exists():
+        datas.append((str(ROOT / "assets" / _asset_name), "assets"))
+# Config *templates* only — build_exe.cmd writes the real config\*.json
+# afterwards, so a local API key can never leak into the built EXE.
+for _example in sorted((ROOT / "config").glob("*.example.json")):
+    datas.append((str(_example), "config"))
+
+datas += _data("playwright")     # browser-automation driver
+datas += _data("openwakeword")   # wake-word resources
+datas += _data("mediapipe")      # MediaPipe graphs / task resources
+datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
+datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE
+datas += _data("imageio_ffmpeg") # Bundled standalone FFmpeg binary for guaranteed video+audio muxing
+
+binaries = []
+binaries += _bins("mediapipe")   # mediapipe/tasks/c/libmediapipe.dll (fixes frozen camera load!)
+binaries += _bins("onnxruntime") # DirectML.dll +onnxruntime_providers_shared.dll
+binaries += _bins("imageio_ffmpeg")
+
+a = Analysis(
+    [str(ROOT / "main.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    # ── size trim: never ship dev/test/demo payloads ───────────────────────
+    # polars (156 MB!) is only touched by ultralytics TRAINING/benchmark
+    # helpers which this app never calls — excluded to keep the EXE small.
+    excludes=[
+        "idlelib", "turtledemo", "lib2to3", "pydoc", "doctest",
+        "tkinter.test", "ensurepip", "test", "tests",
+        "polars",
+        # ── size trim (v11): runtime never needs these ──
+        # torch/torchvision: only .pt loading (shipped model is .onnx),
+        #   wake-word training (dev-only), GPU detect (has cpu fallback)
+        "torch", "torchvision", "ultralytics",
+        # scipy/sklearn: only openwakeword train/verifier (lazy-patched)
+        "scipy", "sklearn",
+        # deprecated SDK — code now uses google.genai via _genai_compat
+        "google.generativeai", "grpc", "google.ai.generativelanguage",
+        "gensim", "librosa",
+    ],
+    noarchive=False,
+    optimize=1,                      # smaller/faster bytecode in the PYZ
+)
+
+# Strip development leftovers from collected data & binaries
+# (tcl/tk demos, idlelib, test dirs — none of them are needed at runtime).
+def _is_dev_toc(entry) -> bool:
+    dest = str(entry[0]).replace("\\", "/").lower()
+    if dest.endswith((".md", ".map", ".markdown", ".rst")):
+        return True          # READMEs / source-maps never needed at runtime
+    return any(seg in dest for seg in
+               ("/demos/", "/idlelib", "/turtledemo", "/tests/", "/test/",
+                ".dist-info/", "/licenses/", "/license/", "/docs/",
+                "/.github/", "/examples/", "/node_modules/.bin/"))
+
+a.datas    = [d for d in a.datas    if not _is_dev_toc(d)]
+a.binaries = [b for b in a.binaries if not _is_dev_toc(b)]
+
+pyz = PYZ(a.pure)
+
+# PyInstaller >= 6.1 moves every supporting file into _internal\, but SonuAI
+# loads core\, models\ and config\ from its own folder → force the classic
+# flat layout ("." = files placed directly next to SonuAI.exe).
+_exe_kwargs = {}
+try:
+    if tuple(int(p) for p in PyInstaller.__version__.split(".")[:2]) >= (6, 1):
+        _exe_kwargs["contents_directory"] = "."
+except Exception:
+    pass
+if sys.platform == "win32":
+    _exe_kwargs["icon"] = str(ROOT / "assets" / "sonuai.ico")
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="SonuAI",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,                      # UPX trips antivirus false-positives
+    console=CONSOLE,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    **_exe_kwargs,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="SonuAI",
+)

@@ -1,0 +1,7934 @@
+from core.storage.paths import get_config_dir, get_state_dir
+from core.version import __version__ as APP_VERSION
+import os, json, time, math, random, threading
+import tkinter as tk
+import icons as _icons
+from collections import deque
+from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageOps
+import sys
+from pathlib import Path
+from vision.arcade import VisionArcade
+
+
+def get_base_dir():
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return Path(__file__).resolve().parent
+
+
+BASE_DIR   = get_base_dir()
+CONFIG_DIR = get_config_dir()
+API_FILE   = CONFIG_DIR / "api_keys.json"
+THEME_FILE = CONFIG_DIR / "ui_theme.json"
+
+SYSTEM_NAME = "SONUAI"
+MODEL_BADGE = "SONUAI"
+
+# ── High-DPI awareness: crisp text on 125% / 150% laptop scaling ───────────
+if sys.platform == "win32":
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def _dark_titlebar(win):
+    """Windows 10/11: dark caption bar via DwmSetWindowAttribute (20 / 19)."""
+    try:
+        from core.ui.window_chrome import apply_window_chrome
+        apply_window_chrome(win)
+        return
+    except Exception:
+        pass
+    try:
+        if sys.platform != "win32":
+            return
+        import ctypes
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        val = ctypes.c_int(1)
+        for attr in (20, 19):
+            try:
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        hwnd, attr, ctypes.byref(val),
+                        ctypes.sizeof(val)) == 0:
+                    return
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
+def _apply_window_identity(win, title: str):
+    """Every SonuAI page: proper title + dark titlebar + Sonu brand icon."""
+    try:
+        from core.ui.window_chrome import apply_window_chrome
+        apply_window_chrome(win, title)
+        return
+    except Exception:
+        pass
+    try:
+        win.title(title)
+    except Exception:
+        pass
+    _dark_titlebar(win)
+    try:
+        base = Path(sys.executable).parent if getattr(sys, "frozen", False) \
+            else Path(__file__).resolve().parent
+        ico = base / "assets" / "sonuai.ico"
+        if ico.exists():
+            win.iconbitmap(str(ico))
+    except Exception:
+        pass
+
+
+# ── Themes ──────────────────────────────────────────────────────────────────
+# Each theme: UI colors + RGB tuples for the orb / halos.
+THEMES = {
+    "cyber": {
+        "name": "CYBER",
+        "bg": "#000000", "pri": "#00d4ff", "mid": "#007a99",
+        "dim": "#4d94ab", "dimmer": "#001520",
+        "acc": "#ff6600", "acc2": "#ffcc00",
+        "text": "#8ffcff", "panel": "#010c10",
+        "green": "#00ff88", "red": "#ff3333", "mutcol": "#ff3366",
+        "hdr": "#00080d", "input": "#000d12", "inp_border": "#003344",
+        "halo": (0, 212, 255), "halo_mut": (255, 30, 80),
+        "orb": (0, 65, 120), "scan2": (255, 100, 0),
+    },
+    "ocean": {
+        "name": "OCEAN",
+        "bg": "#01060f", "pri": "#38bdf8", "mid": "#0e7490",
+        "dim": "#3f7fa0", "dimmer": "#031a2e",
+        "acc": "#f97316", "acc2": "#fde047",
+        "text": "#bae6fd", "panel": "#02101c",
+        "green": "#4ade80", "red": "#f87171", "mutcol": "#fb7185",
+        "hdr": "#020b16", "input": "#02111f", "inp_border": "#0a3a55",
+        "halo": (56, 189, 248), "halo_mut": (251, 113, 133),
+        "orb": (7, 89, 133), "scan2": (251, 146, 60),
+    },
+    "aurora": {
+        "name": "AURORA",
+        "bg": "#010b07", "pri": "#4ade80", "mid": "#16a34a",
+        "dim": "#3f9a63", "dimmer": "#032316",
+        "acc": "#facc15", "acc2": "#fde047",
+        "text": "#bbf7d0", "panel": "#02150c",
+        "green": "#4ade80", "red": "#f87171", "mutcol": "#fb7185",
+        "hdr": "#02130a", "input": "#02170d", "inp_border": "#0b4f2c",
+        "halo": (74, 222, 128), "halo_mut": (244, 63, 94),
+        "orb": (5, 80, 45), "scan2": (250, 204, 21),
+    },
+    "sunset": {
+        "name": "SUNSET",
+        "bg": "#0d0306", "pri": "#fb923c", "mid": "#9a3412",
+        "dim": "#bb7040", "dimmer": "#2a0d06",
+        "acc": "#f472b6", "acc2": "#fde047",
+        "text": "#fed7aa", "panel": "#17070a",
+        "green": "#4ade80", "red": "#f87171", "mutcol": "#fb7185",
+        "hdr": "#15080a", "input": "#1c0a0c", "inp_border": "#5b1e0b",
+        "halo": (251, 146, 60), "halo_mut": (251, 113, 133),
+        "orb": (120, 45, 20), "scan2": (253, 224, 71),
+    },
+    "neonrose": {
+        "name": "NEONROSE",
+        "bg": "#0a060f", "pri": "#ff6ec7", "mid": "#a21caf",
+        "dim": "#a45c92", "dimmer": "#2a0a26",
+        "acc": "#22d3ee", "acc2": "#fbbf24",
+        "text": "#fbcfe8", "panel": "#140a18",
+        "green": "#4ade80", "red": "#f87171", "mutcol": "#fb7185",
+        "hdr": "#120715", "input": "#180a1c", "inp_border": "#4a1540",
+        "halo": (255, 110, 199), "halo_mut": (255, 30, 80),
+        "orb": (120, 20, 90), "scan2": (34, 211, 238),
+    },
+    "rose": {
+        "name": "ROSE",
+        "bg": "#0d0a10", "pri": "#e9a0c0", "mid": "#302331",
+        "dim": "#b08aa0", "dimmer": "#1c121b",
+        "acc": "#db7aa8", "acc2": "#ba477f",
+        "text": "#f2e6ee", "panel": "#171019",
+        "green": "#7fd6a8", "red": "#f4787a", "mutcol": "#c98aa8",
+        "hdr": "#120d13", "input": "#1e1520", "inp_border": "#463247",
+        "halo": (233, 160, 192), "halo_mut": (186, 71, 127),
+        "orb": (90, 40, 80), "scan2": (219, 122, 168),
+    },
+}
+
+
+def _load_theme_name() -> str:
+    # Single-color build: one palette (Rose), no theme system.
+    return "rose"
+
+def _save_theme_name(name: str) -> None:
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        THEME_FILE.write_text(json.dumps({"theme": name}, indent=2),
+                              encoding="utf-8")
+    except Exception:
+        pass
+
+
+class SonuAIUI:
+    def __init__(self, face_path, size=None):
+        self._face_path = str(face_path or "")
+        self.face_path = self._face_path
+        self._proj_pulse_phase = 0
+        self._proj_pulse_canvases = []
+        self._proj_logs_by_id = {}
+        self.root = tk.Tk()
+        _apply_window_identity(self.root, "Sonu AI Agent")
+        self.root.resizable(True, True)
+
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        W  = min(sw, 1280)
+        H  = min(sh, 860)
+        self.root.geometry(f"{W}x{H}+{(sw-W)//2}+{(sh-H)//2}")
+        self.root.configure(bg="#000000")
+        self.root.minsize(1000, 700)     # Rose 3-column layout minimum
+        try:
+            self.root.bind("<Configure>", self._on_window_move, add="+")
+        except Exception:
+            pass
+
+        self.W = W
+        self.H = H
+        self.SBW = 208                   # sidebar width (Rose structure)
+        self.CHW = 348                   # chat column width (Rose structure)
+        self._session_t0 = time.time()   # SESSION timer on the companion card
+        self._last_job_dur_str = "\u2014"
+        self._last_job_label   = "MEASURED DURATION"
+        self._active_job_t0    = None
+        self._gpu_aura_cache   = {}
+        self._gpu_conic_cache  = {}
+        self._stage_bg_cache   = {}
+        self._particle_sprite_cache = {}
+        _rng_p = random.Random(551)
+        self._gpu_particles = [
+            (
+                _rng_p.uniform(0.0, math.tau),                     # base angle (rad)
+                _rng_p.choice((1.16, 1.38, 1.62, 1.80))
+                + _rng_p.uniform(-0.11, 0.14),                     # orbit radius mult
+                _rng_p.uniform(1.5, 4.4),                          # particle radius (px)
+                _rng_p.choice(("#e899b8", "#d687b5", "#c882c4", "#f2a7c3", "#a78bfa", "#fbcfe8")),
+                _rng_p.uniform(0.0025, 0.0085) * _rng_p.choice((-1.0, 1.0)),  # angular speed
+                _rng_p.uniform(0.0, math.tau),                     # twinkle phase
+            )
+            for _ in range(46)
+        ]
+
+        # DPI-scaled fonts: crisp on high-DPI laptop displays
+        try:
+            dpi = self.root.winfo_fpixels("1i")
+            self.root.tk.call("tk", "scaling", dpi / 72.0)
+        except Exception:
+            pass
+
+        self._update_geo()               # Rose zones: face centered in workspace
+
+        # ── State ────────────────────────────────────────────────────────────
+        self._explicit_quit = False
+        self._inline_chat_imgs = deque(maxlen=240)
+        self.speaking     = False
+        self.muted        = False          # Mute flag — main.py reads it
+        self.silent_mode  = False          # Voice output OFF (manual only) — mic stays live
+        self.scale        = 1.0
+        self.target_scale = 1.0
+        self.halo_a       = 60.0
+        self.target_halo  = 60.0
+        self.last_t       = time.time()
+        self.tick         = 0
+        self.scan_angle   = 0.0
+        self.scan2_angle  = 180.0
+        self.rings_spin   = [0.0, 120.0, 240.0]
+        self.pulse_r      = [0.0, self.FACE_SZ * 0.26, self.FACE_SZ * 0.52]
+        self.status_text  = "INITIALISING"
+        self.status_blink = True
+
+        self._state = "INITIALISING"
+
+        # Agent power (PC AGENT chip) — ON/OFF live-agent master switch
+        self._agent_power = True
+        self._off_shade   = 0.0        # avatar dark-overlay strength (eased)
+        self._window_moving = 0.0      # drag-throttle timestamp
+        self._proj_provider_changed = lambda: None   # real impl set in Settings
+        self._proj_free_models   = []
+        self._proj_settings_loaded = {"base": "", "model": ""}
+        # Live API metrics (footer: API CALLS / TOKENS)
+        self._api_calls  = 0
+        self._api_tokens = 0
+        # Real-time audio levels for the companion voice wave (0..1)
+        self._lvl_mic = 0.0
+        self._lvl_out = 0.0
+        self._wave_amp = 4.0
+
+        self.typing_queue = deque()
+        self.is_typing    = False
+        self._stream_active = False   # live-typing line (write_log_stream)
+        self._type_after    = None    # typewriter after-id (cancellable)
+        self._type_state    = None    # (text, i, tag) in-flight typing
+        self._ui_deferred = deque()
+        self._main_thread = threading.current_thread()
+
+        # Character / language (wired up by main.py)
+        self.on_character_switch = None
+        self.on_language_switch  = None
+        self.on_wizard_done      = None
+        self.character_id        = ""
+        self._lang               = "hi"
+        self._lang_btn           = None
+        self._char_btns          = {}
+
+        # Persona / connection info (updated by main.py)
+        self.persona_mode  = "normal"
+        self.persona_mood  = "calm"
+        self.persona_voice = "Aoede"
+        self.connected     = False
+        self.connecting    = False
+        self.last_event    = ""
+        self._batt_cache   = None
+        self._batt_ts      = 0.0
+
+        self.on_text_command = None
+        self.on_stop = None
+        self.on_agent_control = None
+        self.vision_mode = "STANDBY"
+        self.vision_signal = "Awaiting camera input"
+        self.vision_preview_open = False
+        self._preview_window = None
+        self._preview_label = None
+        self._preview_image = None
+        self.arcade_open = False
+        self._arcade_window = None
+        self._arcade_label = None
+        self._arcade_image = None
+        self._arcade = VisionArcade()
+        self._deck_buttons = []
+
+        self._theme = _load_theme_name()
+        self.col    = dict(THEMES[self._theme])
+        self.root.configure(bg=self.col["bg"])
+
+        self._face_pil         = None
+        self._has_face         = False
+        self._face_scale_cache = None
+        self._load_face(face_path)
+        self._orb_mode   = False           # Template A CHARACTER | ORB chips
+        self.motion_on   = True            # quiet motion toggle (card foot)
+        self._hit        = {}              # canvas hit-zones for chip/foot clicks
+
+        # ── Canvas (Rose chrome + animation) ─────────────────────────────────
+        self.bg = tk.Canvas(self.root, width=W, height=H,
+                            bg=self.col["bg"], highlightthickness=0)
+        self.bg.place(x=0, y=0)
+        self.bg.bind("<Button-1>", self._on_bg_click)
+
+        # ── Sidebar: brand · nav · companion controls (Rose structure) ──────
+        self._build_command_deck()
+
+        # ── Chat column: Conversation header + transcript ───────────────────
+        self._build_chat_column()
+
+        # ── Composer (input lives inside the chat column) ───────────────────
+        self._build_input_bar(0, 0)
+
+        # ── Stage voice row (Template A: ♬ voice · mic · stop) ────────────
+        self._build_mute_button()
+
+        # ── Topbar controls: language select + Settings ⚙ ──────────────────
+        self._build_topbar_controls()
+
+        # ── Hotkeys ───────────────────────────────────────────────────────────
+        self.root.bind("<F4>", lambda e: self._toggle_mute())
+        self.root.bind("<F6>", lambda e: self._toggle_silent_mode())
+
+        # Re-layout widgets when the window is resized
+        self.root.bind("<Configure>", self._on_configure)
+        self._relayout()
+
+        # ── API key ───────────────────────────────────────────────────────────
+        self._api_key_ready = self._api_keys_exist()
+        if not self._api_key_ready:
+            self._show_setup_ui()
+
+        self.root.deiconify()
+        self.root.lift()
+
+        try:
+            import projects as _proj_sec
+            _proj_sec.register_sonu_permission_broker(self._prompt_sonu_project_permission)
+        except Exception:
+            pass
+
+        self._animate()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_window_close)
+
+    def _prompt_sonu_project_permission(self, req: dict) -> str:
+        """Chief Agent Sonu's interactive user permission dialog whenever a
+        Project Agent requests security-sensitive computer/shell access.
+        Returns 'allow_once', 'allow_build', or 'deny' (fail-closed)."""
+        decision_box = {"val": "deny"}
+        done_ev = threading.Event()
+        agent_nm = str(req.get("agent") or "Project Agent")
+        act_type = str(req.get("action_type") or "Computer Access")
+        cmd_txt = str(req.get("command") or "")
+        reason_txt = str(req.get("reason") or "")
+        ws_txt = str(req.get("workspace") or "")
+
+        def _show_modal():
+            try:
+                if not self.root.winfo_exists():
+                    done_ev.set()
+                    return
+                col = self.col
+                self.write_log(
+                    f"SONU SECURITY: {agent_nm} requests permission for '{cmd_txt}' — awaiting your approval."
+                )
+                dlg = tk.Toplevel(self.root)
+                dlg.title("Sonu AI · Security Permission Required")
+                _apply_window_identity(dlg, dlg.title())
+                dlg.configure(bg=col["bg"])
+                dlg.geometry("560x320")
+                dlg.resizable(False, False)
+                dlg.transient(self.root)
+                try:
+                    dlg.grab_set()
+                    dlg.lift()
+                    dlg.focus_force()
+                except Exception:
+                    pass
+
+                card = tk.Frame(dlg, bg=col["panel"], highlightbackground=col["pri"], highlightthickness=1)
+                card.pack(fill="both", expand=True, padx=14, pady=14)
+
+                tk.Label(
+                    card,
+                    text="\U0001f6e1  SONU AI SECURITY GATE \u2014 USER PERMISSION REQUIRED",
+                    bg=col["panel"], fg=col["pri"], font=("Consolas", 10, "bold"),
+                ).pack(anchor="w", padx=16, pady=(12, 4))
+
+                tk.Label(
+                    card,
+                    text=(
+                        f"Chief Agent Sonu intercepted a computer-access request from {agent_nm}.\n"
+                        f"Reason: {reason_txt}"
+                    ),
+                    bg=col["panel"], fg=col["text"], wraplength=500, justify="left",
+                    font=("Segoe UI", 9),
+                ).pack(anchor="w", padx=16, pady=(0, 8))
+
+                cmd_frame = tk.Frame(card, bg=col["input"], highlightbackground=col["mid"], highlightthickness=1)
+                cmd_frame.pack(fill="x", padx=16, pady=(0, 6))
+                tk.Label(
+                    cmd_frame,
+                    text=f"Action: {act_type}\nCommand: {cmd_txt}\nWorkspace: {ws_txt}",
+                    bg=col["input"], fg=col["acc2"], wraplength=488, justify="left",
+                    font=("Consolas", 8), padx=10, pady=8,
+                ).pack(anchor="w")
+
+                def _decide(val: str):
+                    decision_box["val"] = val
+                    try:
+                        dlg.grab_release()
+                    except Exception:
+                        pass
+                    try:
+                        dlg.destroy()
+                    except Exception:
+                        pass
+                    done_ev.set()
+
+                dlg.protocol("WM_DELETE_WINDOW", lambda: _decide("deny"))
+
+                brow = tk.Frame(card, bg=col["panel"])
+                brow.pack(fill="x", padx=16, pady=(12, 10))
+                tk.Button(
+                    brow, text="\u2713 Allow This Action",
+                    command=lambda: _decide("allow_once"),
+                    bg=col["pri"], fg=col["bg"], relief="flat", borderwidth=0,
+                    cursor="hand2", font=("Segoe UI", 9, "bold"), padx=12, pady=5,
+                ).pack(side="left")
+                tk.Button(
+                    brow, text="\u2713\u2713 Allow for This Build",
+                    command=lambda: _decide("allow_build"),
+                    bg=col["input"], fg=col["green"], relief="flat", borderwidth=0,
+                    highlightthickness=1, highlightbackground=col["mid"],
+                    cursor="hand2", font=("Segoe UI", 9, "bold"), padx=12, pady=5,
+                ).pack(side="left", padx=(8, 0))
+                tk.Button(
+                    brow, text="\u2715 Deny (Block)",
+                    command=lambda: _decide("deny"),
+                    bg="#3a1425", fg=col["mutcol"], relief="flat", borderwidth=0,
+                    cursor="hand2", font=("Segoe UI", 9, "bold"), padx=12, pady=5,
+                ).pack(side="right")
+            except Exception:
+                done_ev.set()
+
+        self._safe_ui(_show_modal)
+        done_ev.wait(timeout=60.0)
+        return decision_box["val"]
+
+    # ── Developer credit link & Window Close / Bottom-Right Dock (v1.5.8) ──
+
+    DEVELOPER_URL = "https://freelancertiton.me/"
+
+    def _open_developer_link(self, _event=None):
+        """Open developer portfolio in system browser when clicking TITON."""
+        url = self.DEVELOPER_URL
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(url)
+                return
+        except Exception:
+            pass
+        try:
+            import webbrowser
+            webbrowser.open(url, new=2)
+        except Exception:
+            pass
+
+    def _on_window_close(self):
+        """Title-bar Close (X) obeys the Active/Deactive Lifecycle Circle:
+        - Agent ACTIVE (ON)  -> do NOT quit; minimize to bottom-right dock + tray.
+        - Agent DEACTIVE (OFF) -> shut down completely & persist OFF for next boot.
+        """
+        from core.session.lifecycle import close_action_for_power
+        action = close_action_for_power(bool(getattr(self, "_agent_power", True)))
+        if action == "minimize_bottom_right":
+            self.minimize_to_bottom_right()
+        else:
+            self.force_quit_all()
+
+    def minimize_to_bottom_right(self):
+        """Hide main window and dock a sleek compact pill at bottom-right."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.minimize_to_bottom_right)
+            return
+        try:
+            if getattr(self, "_tools_win", None) is not None:
+                self._tools_win.withdraw()
+        except Exception:
+            pass
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+        self._show_mini_dock()
+
+    def _show_mini_dock(self):
+        """Create or reveal the compact bottom-right minimized agent dock."""
+        col = self.col
+        dock = getattr(self, "_mini_dock", None)
+        if dock is not None:
+            try:
+                if dock.winfo_exists():
+                    self._refresh_mini_dock()
+                    self._place_mini_dock_bottom_right(dock)
+                    dock.deiconify()
+                    dock.lift()
+                    return
+            except Exception:
+                self._mini_dock = None
+
+        dock = tk.Toplevel(self.root)
+        self._mini_dock = dock
+        dock.withdraw()
+        dock.overrideredirect(True)
+        try:
+            dock.attributes("-topmost", True)
+        except Exception:
+            pass
+        dock.configure(bg=col["pri"])
+        inner = tk.Frame(dock, bg=col["panel"], padx=10, pady=7)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        # Sonu icon mark
+        try:
+            _bi = Image.open(BASE_DIR / "assets" / "brand-icon.png").convert("RGBA")
+            _bi = _bi.resize((26, 26), Image.LANCZOS)
+            _dimg = ImageTk.PhotoImage(_bi, master=dock)
+            _ico_lbl = tk.Label(inner, image=_dimg, bg=col["panel"], cursor="hand2")
+            _ico_lbl.image = _dimg
+        except Exception:
+            _ico_lbl = tk.Label(inner, text="\u2726", bg=col["panel"], fg=col["pri"],
+                                font=("Segoe UI", 12, "bold"), cursor="hand2")
+        _ico_lbl.pack(side="left", padx=(0, 8))
+        _ico_lbl.bind("<Double-Button-1>", lambda _e: self.restore_from_minimized())
+
+        self._mini_status_lbl = tk.Label(
+            inner, text="\u25cf SONU AI \u00b7 ACTIVE",
+            bg=col["panel"], fg=col["green"],
+            font=("Consolas", 8, "bold"), cursor="fleur",
+        )
+        self._mini_status_lbl.pack(side="left", padx=(0, 10))
+
+        # Allow gentle dragging of the mini-dock if desired
+        _drag = {"x": 0, "y": 0}
+        def _start_drag(ev):
+            _drag["x"], _drag["y"] = ev.x_root - dock.winfo_x(), ev.y_root - dock.winfo_y()
+        def _do_drag(ev):
+            dock.geometry(f"+{ev.x_root - _drag['x']}+{ev.y_root - _drag['y']}")
+        for _w in (inner, self._mini_status_lbl):
+            _w.bind("<ButtonPress-1>", _start_drag)
+            _w.bind("<B1-Motion>", _do_drag)
+            _w.bind("<Double-Button-1>", lambda _e: self.restore_from_minimized())
+
+        self._mini_open_btn = tk.Button(
+            inner, text="\u2197 Open", command=self.restore_from_minimized,
+            bg="#9a3d6b", fg="#ffe9f6", activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), padx=9, pady=3, cursor="hand2",
+        )
+        self._mini_open_btn.pack(side="right")
+
+        self._refresh_mini_dock()
+        self._place_mini_dock_bottom_right(dock)
+        dock.deiconify()
+        dock.lift()
+
+    def _place_mini_dock_bottom_right(self, dock):
+        try:
+            dock.update_idletasks()
+            dw, dh = 264, 44
+            sw = self.root.winfo_screenwidth()
+            sh = self.root.winfo_screenheight()
+            x = max(12, sw - dw - 18)
+            y = max(12, sh - dh - 58)   # sits cleanly above Windows taskbar on bottom-right
+            dock.geometry(f"{dw}x{dh}+{x}+{y}")
+        except Exception:
+            pass
+
+    def _refresh_mini_dock(self):
+        lbl = getattr(self, "_mini_status_lbl", None)
+        if lbl is None:
+            return
+        try:
+            if not lbl.winfo_exists():
+                return
+            if getattr(self, "_agent_power", True):
+                txt = "\u25cf SONU AI \u00b7 MUTED" if self.muted else "\u25cf SONU AI \u00b7 ACTIVE"
+                fg  = self.col["acc2"] if self.muted else self.col["green"]
+            else:
+                txt = "\u25c7 SONU AI \u00b7 OFF"
+                fg  = self.col["mutcol"]
+            lbl.configure(text=txt, fg=fg)
+        except Exception:
+            pass
+
+    def restore_from_minimized(self):
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.restore_from_minimized)
+            return
+        """Hide bottom-right mini-dock and bring main window back to front."""
+        dock = getattr(self, "_mini_dock", None)
+        if dock is not None:
+            try:
+                if dock.winfo_exists():
+                    dock.withdraw()
+            except Exception:
+                pass
+        try:
+            self.root.deiconify()
+            self.root.state("normal")
+            self.root.lift()
+            self.root.focus_force()
+            from core.ui.window_chrome import apply_dark_chrome
+            apply_dark_chrome(self.root, icon_dir=BASE_DIR / "assets")
+        except Exception:
+            pass
+
+    def force_quit_all(self):
+        """Complete deadlock-free shutdown (used when closing while Agent is OFF or via Tray Quit).
+        Arms a 1.5s hard OS exit watchdog FIRST so Win32/Tk/COM/camera teardown can never leave a zombie process."""
+        self._explicit_quit = True
+        def _hard_exit_watchdog():
+            try:
+                os._exit(0)
+            except Exception:
+                pass
+
+        wd = threading.Timer(1.5, _hard_exit_watchdog)
+        wd.daemon = True
+        wd.start()
+
+        try:
+            if not getattr(self, "_agent_power", True):
+                from core.session.lifecycle import persist_agent_active
+                persist_agent_active(False)
+        except Exception:
+            pass
+        try:
+            wakeup_f = get_state_dir("sonuai.wakeup.json")
+            if wakeup_f.exists():
+                wakeup_f.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            if "vision.camera_manager" in sys.modules:
+                sys.modules["vision.camera_manager"].get_camera().stop()
+        except Exception:
+            pass
+        try:
+            from actions.system_tray import stop as _tray_stop
+            _tray_stop()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_mini_dock", None) is not None:
+                self._mini_dock.destroy()
+        except Exception:
+            pass
+        try:
+            self.root.quit()
+            self.root.destroy()
+        except Exception:
+            pass
+        os._exit(0)
+
+    # ── Theme ────────────────────────────────────────────────────────────────
+
+    def set_theme(self, name: str):
+        if name and name != "rose":
+            return  # single-color build
+        if name not in THEMES:
+            return
+        self._theme = name
+        self.col    = dict(THEMES[name])
+        _save_theme_name(name)
+        self._safe_ui(self._apply_theme_ui)
+
+    def cycle_theme(self):
+        """Single-color build (Rose only) — the theme picker is gone."""
+        try:
+            self.write_log("SYS: Single-color build — Rose palette only.")
+        except Exception:
+            pass
+
+    def _apply_theme_ui(self):
+        self.root.configure(bg=self.col["bg"])
+        self.bg.configure(bg=self.col["bg"])
+        self.log_frame.configure(bg=self.col["panel"],
+                                 highlightbackground=self.col["mid"])
+        self.log_text.configure(fg=self.col["text"], bg=self.col["panel"])
+        self.log_text.tag_config("ai", foreground=self.col["pri"])
+        self.log_text.tag_config("sys", foreground=self.col["acc2"])
+        self.log_text.tag_config("err", foreground=self.col["red"])
+        self._draw_mute_button()
+        self._refresh_input_style()
+        self._apply_deck_theme()
+        # Rose widgets (topbar, composer hint, chat head, tools window)
+        for w, mode in ((getattr(self, "_lang_menu", None), "ctl"),
+                        (getattr(self, "_settings_btn", None), "ctl"),
+                        (getattr(self, "_send_hint", None), "lbl"),
+                        (getattr(self, "_tools_win", None), "win")):
+            if w is None:
+                continue
+            try:
+                if mode == "ctl":
+                    w.configure(bg=self.col["input"], fg=self.col["text"],
+                                activebackground=self.col["pri"],
+                                activeforeground=self.col["bg"],
+                                highlightbackground=self.col["mid"])
+                elif mode == "lbl":
+                    w.configure(bg=self.col["panel"], fg=self.col["dim"])
+                else:
+                    w.configure(bg=self.col["bg"])
+            except Exception:
+                pass
+        try:
+            for ch in self.log_frame.winfo_children():
+                ch.configure(bg=self.col["panel"])
+                for gch in ch.winfo_children():
+                    gch.configure(bg=self.col["panel"])
+        except Exception:
+            pass
+
+    def _refresh_input_style(self):
+        try:
+            self._input_text.configure(fg=self.col["text"],
+                                       bg=self.col["input"],
+                                       insertbackground=self.col["text"],
+                                       highlightbackground=self.col["inp_border"],
+                                       highlightcolor=self.col["pri"])
+            if getattr(self, "_attach_btn", None) is not None:
+                self._attach_btn.configure(fg=self.col["text"],
+                                           highlightbackground=self.col["mid"])
+            self._send_btn.configure(fg=self.col["pri"],
+                                     highlightbackground=self.col["mid"])
+        except Exception:
+            pass
+
+    def _build_command_deck(self):
+        """Rose sidebar (brand · nav · companion) + Desktop-tools window.
+
+        Follows the Rose reference layout: the left column is the app sidebar,
+        while quick actions and vision controls live in a separate
+        'Desktop tools' window opened from Settings.
+        """
+        col = self.col
+        self._left_deck = tk.Frame(self.root, bg=col["panel"],
+                                   highlightbackground=col["mid"],
+                                   highlightthickness=1)
+
+        # ── brand ─────────────────────────────────────────────────────────
+        brand = tk.Frame(self._left_deck, bg=col["panel"])
+        brand.pack(fill="x", padx=14, pady=(14, 4))
+        # Template .mark: brand-icon.png (S logo) in a rounded tile
+        try:
+            _bi = Image.open(BASE_DIR / "assets" / "brand-icon.png")
+            _bi = _bi.convert("RGBA").resize((40, 44), Image.LANCZOS)
+            _mask = Image.new("L", (40, 44), 0)
+            ImageDraw.Draw(_mask).rounded_rectangle(
+                (0, 0, 39, 43), radius=12, fill=255)
+            _bi.putalpha(_mask)
+            _mark_img = ImageTk.PhotoImage(_bi)
+            _sq = tk.Label(brand, image=_mark_img,
+                           bg=col["panel"], cursor="hand2")
+            _sq.image = _mark_img
+        except Exception:
+            _sq = tk.Frame(brand, width=40, height=44, bg="#241723",
+                           highlightbackground=col["mid"],
+                           highlightthickness=1, cursor="hand2")
+            tk.Label(_sq, text="\u2726", bg="#241723", fg="#f4eaf0",
+                     font=("Segoe UI", 20)).place(relx=0.5, rely=0.5,
+                                                  anchor="center")
+        _sq.pack(side="left")
+        if isinstance(_sq, tk.Frame):
+            _sq.pack_propagate(False)
+        _sq.bind("<Button-1>", lambda e: self._nav_home())
+        btxt = tk.Frame(brand, bg=col["panel"])
+        btxt.pack(side="left", padx=8)
+        tk.Label(btxt, text="SONU AI", bg=col["panel"], fg=col["pri"],
+                 font=("Segoe UI", 14, "bold")).pack(anchor="w")
+        _sub_row = tk.Frame(btxt, bg=col["panel"])
+        _sub_row.pack(anchor="w")
+        tk.Label(_sub_row, text="AI AGENT / ", bg=col["panel"], fg=col["dim"],
+                 font=("Consolas", 7)).pack(side="left")
+        _brand_titon = tk.Label(_sub_row, text="TITON", bg=col["panel"],
+                                fg=col["acc2"], font=("Consolas", 7, "bold"),
+                                cursor="hand2")
+        _brand_titon.pack(side="left")
+        _brand_titon.bind("<Button-1>", self._open_developer_link)
+        _brand_titon.bind("<Enter>", lambda _e: _brand_titon.configure(
+            fg=self.col["pri"], font=("Consolas", 7, "bold", "underline")))
+        _brand_titon.bind("<Leave>", lambda _e: _brand_titon.configure(
+            fg=self.col["acc2"], font=("Consolas", 7, "bold")))
+
+        # ── nav (v1.6.0: smooth 36px rounded pill cards + 20px 8x-LANCZOS vector icons) ──
+        tk.Label(self._left_deck, text="YOUR WORKSPACE", bg=col["panel"],
+                 fg=col["dim"], font=("Consolas", 8, "bold")).pack(
+            anchor="w", padx=16, pady=(12, 5))
+        self._nav_btns = {}
+        self._nav_icons = {}          # keep PhotoImage refs alive
+        self._nav_draw_fns = {}
+        self._nav_hover = {}
+        self._nav_active_name = "Conversation"
+        self._nav_proj_count = 0
+        self._nav_proj_pulse = False
+
+        def _nav_click(item_name: str, target_cmd):
+            # Conversation stays primary workspace; flash/highlight clicked item cleanly
+            self._nav_active_name = "Conversation" if item_name == "Conversation" else item_name
+            for nm, fn in list(self._nav_draw_fns.items()):
+                try:
+                    fn()
+                except Exception:
+                    pass
+            try:
+                target_cmd()
+            finally:
+                if item_name != "Conversation":
+                    self.root.after(420, lambda: self._set_active_nav("Conversation"))
+
+        # Settings & Appearance removed from left sidebar per user request (already in top bar)
+        for icon_name, name, cmd, active in [
+            ("\u25c9", "Conversation",  self._nav_home,                    True),
+            ("\u25b1", "Projects",      self._nav_projects,                False),
+            ("\u2318", "Desktop tools", self._open_tools,                  False),
+        ]:
+            _wrap = tk.Frame(self._left_deck, bg=col["panel"])
+            _wrap.pack(fill="x", padx=10, pady=2)
+            _nav_c = tk.Canvas(_wrap, bg=col["panel"],
+                               highlightthickness=0, height=36, cursor="hand2")
+            _nav_c.pack(fill="x")
+            self._nav_hover[name] = False
+
+            def _make_drawer(cv=_nav_c, glyph=icon_name, lb=name):
+                def _draw_row(_ev=None):
+                    try:
+                        if not cv.winfo_exists():
+                            return
+                        cc = self.col
+                        cv.configure(bg=cc["panel"])
+                        w = cv.winfo_width()
+                        if w < 24:
+                            return
+                        cv.delete("all")
+                        is_act = (getattr(self, "_nav_active_name", "Conversation") == lb)
+                        is_hov = bool(self._nav_hover.get(lb, False))
+                        is_pulse = (lb == "Projects" and getattr(self, "_nav_proj_pulse", False))
+
+                        if is_pulse:
+                            pill_bg = "#321a2f"
+                            pill_bd = cc["pri"]
+                            fg_txt = cc["pri"]
+                            fg_ic = cc["pri"]
+                        elif is_act:
+                            pill_bg = cc["input"]
+                            pill_bd = cc["mid"]
+                            fg_txt = "#f8e3ed"
+                            fg_ic = cc["pri"]
+                        elif is_hov:
+                            pill_bg = "#1f1522"
+                            pill_bd = "#3b263c"
+                            fg_txt = "#ffffff"
+                            fg_ic = cc["acc2"]
+                        else:
+                            pill_bg = cc["panel"]
+                            pill_bd = cc["panel"]
+                            fg_txt = cc["text"]
+                            fg_ic = "#c9b3c3"
+
+                        if is_act or is_hov or is_pulse:
+                            self._rrect(cv, 1, 1, w - 2, 35, 11, pill_bg, pill_bd, 1)
+                        if is_act:
+                            # Sleek vertical accent indicator on left edge of active pill
+                            self._rrect(cv, 4, 9, 7, 27, 2, cc["pri"], cc["pri"], 0)
+
+                        try:
+                            ic = _icons.glyph_photo(
+                                glyph, 20, fg_ic, bg=pill_bg, master=self.root
+                            )
+                        except Exception:
+                            ic = None
+                        self._nav_icons[(lb, pill_bg, fg_ic)] = ic
+                        x = 15
+                        if ic is not None:
+                            cv.create_image(x, 18, anchor="w", image=ic)
+                            x += 28
+                        else:
+                            x += 4
+
+                        fnt = ("Segoe UI", 10, "bold") if (is_act or is_pulse) else ("Segoe UI", 10)
+                        cv.create_text(x, 18, anchor="w", text=lb, fill=fg_txt, font=fnt)
+
+                        # Live project count pill badge on the right of "Projects"
+                        if lb == "Projects":
+                            cnt = int(getattr(self, "_nav_proj_count", 0))
+                            btxt = str(cnt)
+                            bw = max(22, 12 + len(btxt) * 7)
+                            bx2 = w - 10
+                            bx1 = bx2 - bw
+                            bbg = "#381e36" if (cnt > 0 or is_act or is_pulse) else "#1b141e"
+                            bbd = cc["pri"] if is_pulse else ("#52304d" if cnt > 0 else cc["mid"])
+                            bfg = cc["acc2"] if cnt > 0 else cc["dim"]
+                            self._rrect(cv, bx1, 8, bx2, 28, 9, bbg, bbd, 1)
+                            cv.create_text((bx1 + bx2) / 2, 18, text=btxt,
+                                           fill=bfg, font=("Consolas", 8, "bold"))
+                    except Exception:
+                        pass
+                return _draw_row
+
+            _drawer = _make_drawer()
+            self._nav_draw_fns[name] = _drawer
+            _nav_c.bind("<Configure>", _drawer)
+            _nav_c.bind("<Enter>", lambda _e, nm=name, dr=_drawer: (self._nav_hover.__setitem__(nm, True), dr()))
+            _nav_c.bind("<Leave>", lambda _e, nm=name, dr=_drawer: (self._nav_hover.__setitem__(nm, False), dr()))
+            _nav_c.bind("<Button-1>", lambda _e, nm=name, c=cmd: _nav_click(nm, c))
+            self._nav_btns[name] = _nav_c
+
+        # ── Left-Sidebar Live PROJECTS Section + Agent Visual Pointer (v1.6.0) ──
+        self._highlighted_project_id = None
+        self._proj_pulse_after = None
+        _psec = tk.Frame(self._left_deck, bg=col["panel"])
+        _psec.pack(fill="x", padx=12, pady=(10, 2))
+        _phdr = tk.Frame(_psec, bg=col["panel"])
+        _phdr.pack(fill="x")
+        self._sidebar_proj_hdr_lbl = tk.Label(
+            _phdr, text="PROJECTS", bg=col["panel"], fg=col["dim"],
+            font=("Consolas", 7, "bold"), anchor="w")
+        self._sidebar_proj_hdr_lbl.pack(side="left")
+        _padd = tk.Label(
+            _phdr, text="+", bg=col["panel"], fg=col["acc2"],
+            font=("Consolas", 10, "bold"), cursor="hand2", padx=4)
+        _padd.pack(side="right")
+        _padd.bind("<Button-1>", lambda _e: self._nav_projects())
+        self._sidebar_projects_box = tk.Frame(_psec, bg=col["panel"])
+        self._sidebar_projects_box.pack(fill="x", pady=(4, 0))
+        self.refresh_sidebar_projects()
+
+        # ── sidefoot (index.html visual: rose → safe → build) ──
+        # pack side=bottom: FIRST packed = BOTTOM-most → build, safe, rose
+        tk.Label(self._left_deck,
+                 text=f"SONU AI \u00b7 {APP_VERSION}\n"
+                      "WINDOWS 10 / 11 \u00b7 x64\n"
+                      "GPU + Visual-Verify Ready",
+                 bg=col["panel"], fg=col["dim"], font=("Consolas", 6),
+                 justify="left").pack(side="bottom", anchor="w",
+                                      padx=14, pady=(2, 6))
+        # Template .safe: radius 12 card + border + soft shadow
+        _safe_c = tk.Canvas(self._left_deck, bg=col["panel"],
+                            highlightthickness=0, height=74)
+        _safe_c.pack(side="bottom", anchor="w", padx=12, pady=4, fill="x")
+
+        def _draw_safe(ev=None, cv=_safe_c):
+            try:
+                w = cv.winfo_width()
+                if w < 20:
+                    return
+                cv.delete("all")
+                self._rrect(cv, 1, 5, w - 2, 72, 12, "#1e1520",
+                            "#493044", 1, shadow=6, shadow_on=(23, 16, 25))
+                cv.create_text(12, 12, anchor="nw",
+                               text="\u25c1  Your access policy.",
+                               fill="#e6b1ca", font=("Segoe UI", 8, "bold"))
+                cv.create_text(12, 30, anchor="nw",
+                               text="You decide what Sonu can access. "
+                                    "Sensitive actions always ask.",
+                               fill="#c3acbd", font=("Segoe UI", 7),
+                               width=w - 24)
+            except Exception:
+                pass
+        _safe_c.bind("<Configure>", _draw_safe)
+        tk.Label(self._left_deck, text="● SONU AI\nDark. Warm. Unhurried.",
+                 bg=col["panel"], fg=col["acc2"], font=("Segoe UI", 8),
+                 wraplength=184, justify="left").pack(
+            side="bottom", anchor="w", padx=14, pady=(8, 4))
+
+        # ── Desktop tools window — 900×600, three function columns, ──────
+        #    EVERY function gets its own card, NO scrollbar (v1.5.1).
+        self._tools_win = tk.Toplevel(self.root)
+        self._tools_win.withdraw()
+        _apply_window_identity(self._tools_win, "Sonu AI Agent \u2014 Desktop tools")
+        self._tools_win.configure(bg=col["bg"])
+        self._tools_win.resizable(False, False)
+        self._tools_win.protocol("WM_DELETE_WINDOW", self._tools_win.withdraw)
+
+        def _tcard(parent, title, color):
+            card = tk.Frame(parent, bg=col["panel"],
+                            highlightbackground=col["mid"],
+                            highlightthickness=1)
+            tk.Label(card, text=title, bg=col["panel"], fg=color,
+                     font=("Consolas", 8, "bold")).pack(
+                anchor="w", padx=12, pady=(10, 4))
+            return card
+
+        def _tbtn(card, label, command, mode=None):
+            self._deck_button(card, label, command, mode)
+
+        head = tk.Frame(self._tools_win, bg=col["bg"])
+        head.pack(fill="x", padx=16, pady=(12, 6))
+        tk.Label(head, text="DESKTOP TOOLS", bg=col["bg"], fg=col["pri"],
+                 font=("Consolas", 13, "bold")).pack(side="left")
+        tk.Label(head, text="Every function, one card \u00b7 900\u00d7600",
+                 bg=col["bg"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="right")
+
+        cols = tk.Frame(self._tools_win, bg=col["bg"])
+        cols.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        c1 = tk.Frame(cols, bg=col["bg"]); c1.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        c2 = tk.Frame(cols, bg=col["bg"]); c2.pack(side="left", fill="both", expand=True, padx=8)
+        c3 = tk.Frame(cols, bg=col["bg"]); c3.pack(side="left", fill="both", expand=True, padx=(8, 0))
+
+        # Column 1 — quick actions + recording
+        qc = _tcard(c1, "QUICK ACTIONS", col["pri"])
+        qc.pack(fill="both", expand=True)
+        self._deck_button(qc, "VISION ARCADE", "__open_arcade__")
+        for label, command in [("DAILY BRIEFING", "give me my daily briefing"),
+                               ("SYSTEM STATUS", "show system status"),
+                               ("READ SCREEN", "read my screen"),
+                               ("FOCUS MODE", "start focus mode")]:
+            self._deck_button(qc, label, command)
+        rc = _tcard(c1, "SCREEN RECORDING", col["acc2"])
+        rc.pack(fill="both", expand=True, pady=(10, 0))
+        self._deck_button(rc, "START RECORDING", "__record_start__")
+        self._deck_button(rc, "STOP RECORDING", "__record_stop__")
+
+        # Column 2 — camera control + live vision modes
+        cc = _tcard(c2, "CAMERA \u00b7 LIVE VISION", col["acc2"])
+        cc.pack(fill="both", expand=True)
+        self._deck_button(cc, "OPEN CAMERA PREVIEW", "__open_preview__")
+        for label, mode in [("GESTURE CONTROL", "gesture"), ("OBJECT DETECTION", "objects"),
+                            ("AIR MOUSE", "air_mouse"), ("VOLUME HAND", "volume"),
+                            ("POSTURE", "posture"), ("MOTION WATCH", "motion")]:
+            self._deck_button(cc, label, f"start vision {mode}", mode)
+        self._deck_button(cc, "STOP VISION", "stop vision", "STANDBY")
+
+        # Column 3 — one-shot scans + module status
+        sc = _tcard(c3, "ONE-SHOT SCANS", col["acc2"])
+        sc.pack(fill="both", expand=True)
+        for label, command in [("SNAPSHOT", "take a camera snapshot"),
+                               ("FACE COUNT", "count faces in front of the camera"),
+                               ("READ QR", "read a QR code with the camera"),
+                               ("READ TEXT", "read text with the camera"),
+                               ("REMOVE BACKGROUND", "remove the background from the camera subject"),
+                               ("DESCRIBE SCENE", "describe everything visible to the camera")]:
+            self._deck_button(sc, label, command)
+        ms = _tcard(c3, "LOCAL CV MODULES", col["dim"])
+        ms.pack(fill="both", expand=True, pady=(10, 0))
+        for text in ("HAND LANDMARKS   READY", "POSE ESTIMATION   READY",
+                     "QR / FACE SCAN   READY"):
+            self._deck_label(ms, text, compact=True)
+        self._vision_status = tk.Label(ms, text="\u25cf STANDBY", anchor="w",
+                                       bg=col["panel"], fg=col["green"],
+                                       font=("Consolas", 9, "bold"))
+        self._vision_status.pack(fill="x", padx=12, pady=(8, 2))
+        self._vision_signal_label = tk.Label(ms, text=self.vision_signal,
+                                             anchor="w", justify="left",
+                                             wraplength=250,
+                                             bg=col["panel"], fg=col["text"],
+                                             font=("Consolas", 8))
+        self._vision_signal_label.pack(fill="x", padx=12, pady=(4, 10))
+
+    def _open_tools(self):
+        """Nav: Desktop tools window (same deck as the vision console)."""
+        try:
+            self._tools_win.deiconify()
+            self._tools_win.lift()
+            self._tools_win.focus_force()
+        except Exception:
+            pass
+
+    def _nav_home(self):
+        """Template: Conversation (data-action=home) — raise the workspace."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def _nav_conversation(self):
+        try:
+            self._input_text.focus_set()
+        except Exception:
+            pass
+
+    def _nav_projects(self):
+        """Projects — 900×600 manager. Build real software with a
+        five-agent team: OpenRouter (primary) + FreeLLMAPI (optional
+        local proxy) — used ONLY for project work, never for chat."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._nav_projects)
+            return
+        import os as _os
+        from pathlib import Path as _Path
+        import projects as _projects
+
+        try:
+            if getattr(self, "_proj_win", None) is not None and \
+                    self._proj_win.winfo_exists():
+                self._proj_win.deiconify()
+                self._proj_win.lift()
+                return
+        except Exception:
+            pass
+        col = self.col
+        win = tk.Toplevel(self.root)
+        win.title("Projects")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=col["bg"])
+        win.geometry("900x600")
+        win.minsize(860, 560)
+        self._proj_win = win
+        self._proj_items = _projects.load_projects()
+        self._proj_sel = 0
+
+        head = tk.Frame(win, bg=col["bg"])
+        head.pack(fill="x", padx=18, pady=(14, 6))
+        tk.Label(head, text="PROJECTS", bg=col["bg"], fg=col["pri"],
+                 font=("Segoe UI", 14, "bold")).pack(side="left")
+        tk.Label(head, text="   Domain-Isolated Specialist Studio  \u00b7  Software \u00b7 Image \u00b7 GPU Video \u00b7 Office \u00b7 Social",
+                 bg=col["bg"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="left", pady=(6, 0))
+        tk.Button(head, text="\uff0b NEW PROJECT",
+                  command=lambda: self._project_form(),
+                  bg=col["pri"], fg=col["bg"], relief="flat",
+                  borderwidth=0, activebackground=col["acc2"],
+                  activeforeground=col["bg"], cursor="hand2",
+                  font=("Segoe UI", 9, "bold")).pack(side="right")
+
+        body = tk.Frame(win, bg=col["bg"])
+        body.pack(fill="both", expand=True, padx=18, pady=(0, 14))
+        self._proj_body = body
+        self._proj_os = _os
+        self._proj_pathmod = _Path
+        self._proj_mod = _projects
+
+        # ── left rail: project list (Live Green Pulse / Red Dot cards + synced Listbox) ──
+        left = tk.Frame(body, bg=col["panel"],
+                        highlightbackground=col["mid"], highlightthickness=1, width=228)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        left.pack_propagate(False)
+        self._proj_left_hdr = tk.Label(
+            left, text="YOUR PROJECTS", bg=col["panel"],
+            fg=col["dim"], font=("Consolas", 8, "bold"), anchor="w"
+        )
+        self._proj_left_hdr.pack(fill="x", padx=10, pady=(10, 4))
+
+        cards_cv = tk.Canvas(left, bg=col["input"], highlightthickness=1,
+                             highlightbackground=col["mid"], borderwidth=0)
+        cards_cv.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        cards_inner = tk.Frame(cards_cv, bg=col["input"])
+        cards_win = cards_cv.create_window((0, 0), window=cards_inner, anchor="nw")
+        cards_cv.bind(
+            "<Configure>",
+            lambda ev: (
+                cards_cv.itemconfigure(cards_win, width=max(160, ev.width - 2)),
+                cards_cv.configure(scrollregion=cards_cv.bbox("all")),
+            ),
+        )
+        cards_inner.bind(
+            "<Configure>",
+            lambda _ev: cards_cv.configure(scrollregion=cards_cv.bbox("all")),
+        )
+        self._proj_cards_canvas = cards_cv
+        self._proj_cards_box = cards_inner
+
+        # Keep synced tk.Listbox instance attached for programmatic/test compatibility
+        lst = tk.Listbox(left, bg=col["input"], fg=col["text"],
+                         selectbackground=col["pri"],
+                         selectforeground=col["bg"], relief="flat",
+                         borderwidth=0, highlightthickness=0,
+                         font=("Segoe UI", 9), exportselection=False,
+                         width=26, height=1)
+        self._proj_list = lst
+
+        def _pick(event=None):
+            sel = lst.curselection()
+            if sel:
+                self._proj_sel = sel[0]
+                self._project_detail()
+        lst.bind("<<ListboxSelect>>", _pick)
+        lst.bind("<Double-Button-1>", _pick)
+
+        # right pane container
+        right = tk.Frame(body, bg=col["panel"],
+                         highlightbackground=col["mid"], highlightthickness=1)
+        right.pack(side="left", fill="both", expand=True)
+        self._proj_right = right
+
+        self._project_refresh()
+        self._project_detail()
+
+    # ── Projects helpers ─────────────────────────────────────────────────
+    @staticmethod
+    def _project_icon(it: dict) -> str:
+        """Smooth per-project glyph (v1.5.0): deterministic hash → one of
+        six rounded shapes; runs>0 projects get the done-mark."""
+        glyphs = ("\u25c9", "\u25c8", "\u25cb", "\u25ce", "\u273f", "\u2742")
+        title = (it.get("title") or "").strip()
+        h = 0
+        for ch in title:
+            h = (h * 31 + ord(ch)) & 0xFFFF
+        g = glyphs[h % len(glyphs)]
+        if it.get("runs", 0):
+            g = "\u2713"          # built at least once — soft checkmark
+        return g
+
+    def _set_active_nav(self, name: str):
+        self._nav_active_name = name
+        for fn in list(getattr(self, "_nav_draw_fns", {}).values()):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def _redraw_nav_item(self, name: str):
+        fn = getattr(self, "_nav_draw_fns", {}).get(name)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def close_projects_window(self) -> bool:
+        """Close ONLY the Projects Studio Toplevel modal (never terminates SonuAI.exe)."""
+        win = getattr(self, "_proj_win", None)
+        if win is None:
+            return False
+        closed_holder = [False]
+        try:
+            if win.winfo_exists():
+                closed_holder[0] = True
+                self._safe_ui(lambda: win.destroy() if win.winfo_exists() else None)
+        except Exception:
+            pass
+        self._proj_win = None
+        return closed_holder[0]
+
+    def _draw_project_status_dot(self, cv: tk.Canvas, is_running: bool, phase: int = 0, is_completed: bool = False):
+        """Render animated GREEN PULSE (running), solid TEAL DOT (completed/ready), or RED DOT (stopped)."""
+        try:
+            if not cv.winfo_exists():
+                return
+            cv.delete("all")
+            w = max(14, int(cv.cget("width") or 16))
+            h = max(14, int(cv.cget("height") or 16))
+            cx, cy = w / 2.0, h / 2.0
+            if is_running:
+                # 4-frame smooth breathing + expanding emerald halo pulse
+                p = phase % 6
+                outer_r = 4.2 + p * 0.65
+                halo_cols = ("#166534", "#15803d", "#22c55e", "#4ade80", "#22c55e", "#15803d")
+                cv.create_oval(
+                    cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r,
+                    outline=halo_cols[p], fill="#0f2e1d" if p < 3 else "", width=1.5
+                )
+                core_r = 3.6 if (p % 2 == 0) else 4.1
+                cv.create_oval(
+                    cx - core_r, cy - core_r, cx + core_r, cy + core_r,
+                    fill="#22c55e", outline="#86efac", width=1
+                )
+            elif is_completed:
+                # Crisp Emerald-Teal dot when deliverables are built & ready on disk
+                cv.create_oval(
+                    cx - 4.5, cy - 4.5, cx + 4.5, cy + 4.5,
+                    fill="#0d2e28", outline="#0f766e", width=1
+                )
+                cv.create_oval(
+                    cx - 3.3, cy - 3.3, cx + 3.3, cy + 3.3,
+                    fill="#10b981", outline="#6ee7b7", width=1
+                )
+            else:
+                # Solid crisp RED DOT when project is stopped
+                cv.create_oval(
+                    cx - 4.5, cy - 4.5, cx + 4.5, cy + 4.5,
+                    fill="#45121b", outline="#7f1d1d", width=1
+                )
+                cv.create_oval(
+                    cx - 3.3, cy - 3.3, cx + 3.3, cy + 3.3,
+                    fill="#ef4444", outline="#f87171", width=1
+                )
+        except Exception:
+            pass
+
+    def _ensure_proj_pulse_timer(self):
+        if getattr(self, "_proj_pulse_loop_id", None) is not None:
+            return
+
+        def _step():
+            self._proj_pulse_loop_id = None
+            try:
+                if not self.root.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._proj_pulse_phase = (getattr(self, "_proj_pulse_phase", 0) + 1) % 60
+            try:
+                import projects as _pmod
+                st_map = {s["id"]: s for s in _pmod.get_all_project_statuses()}
+            except Exception:
+                st_map = {}
+
+            alive_entries = []
+            any_running = False
+            for entry in list(getattr(self, "_proj_pulse_canvases", [])):
+                cv = entry.get("cv")
+                pid = entry.get("pid")
+                if cv is None:
+                    continue
+                try:
+                    if not cv.winfo_exists():
+                        continue
+                except Exception:
+                    continue
+                st = st_map.get(pid)
+                running = bool(st.get("is_running")) if st else False
+                done_ready = bool(st.get("is_completed")) if st else False
+                if running:
+                    any_running = True
+                self._draw_project_status_dot(cv, running, self._proj_pulse_phase, is_completed=done_ready)
+                lbl_tag = entry.get("tag_lbl")
+                if lbl_tag is not None:
+                    try:
+                        if lbl_tag.winfo_exists() and st is not None:
+                            badge_s = st["active_agent"] if running else (st.get("ui_badge") or "STOPPED")
+                            fg_s = "#4ade80" if running else ("#34d399" if done_ready else "#f87171")
+                            lbl_tag.configure(text=badge_s, fg=fg_s)
+                    except Exception:
+                        pass
+                rt_lbl = entry.get("rt_lbl")
+                if rt_lbl is not None and st is not None:
+                    try:
+                        if rt_lbl.winfo_exists():
+                            st_head = "RUNNING (Green Pulse)" if running else (st.get("ui_status_line") or "STOPPED")
+                            rt_lbl.configure(
+                                text=(
+                                    f"STATUS: {st_head}\n"
+                                    f"WHEN  : {st['when_ran']}\n"
+                                    f"HOW   : {st['how_working']}\n"
+                                    f"WHERE : {st['where_located']}"
+                                ),
+                                fg="#bbf7d0" if running else ("#d1fae5" if done_ready else self.col["text"]),
+                            )
+                    except Exception:
+                        pass
+                alive_entries.append(entry)
+            self._proj_pulse_canvases = alive_entries
+            # Keep animating smoothly at 320ms while any canvas exists
+            if alive_entries:
+                try:
+                    self._proj_pulse_loop_id = self.root.after(320 if any_running else 950, _step)
+                except Exception:
+                    self._proj_pulse_loop_id = None
+
+        try:
+            self._proj_pulse_loop_id = self.root.after(320, _step)
+        except Exception:
+            self._proj_pulse_loop_id = None
+
+    def refresh_sidebar_projects(self, highlight_id: str | None = None):
+        """Render the live project list on the left sidebar with animated
+        Green Pulse (running) & Red Dot (stopped) indicators."""
+        if highlight_id is not None:
+            self._highlighted_project_id = highlight_id
+        try:
+            import projects as _pmod
+            items = _pmod.load_projects()
+            statuses = {s["id"]: s for s in _pmod.get_all_project_statuses()}
+        except Exception:
+            items = []
+            statuses = {}
+        self._nav_proj_count = len(items)
+        self._redraw_nav_item("Projects")
+
+        box = getattr(self, "_sidebar_projects_box", None)
+        if box is None:
+            return
+        try:
+            if not box.winfo_exists():
+                return
+            for ch in box.winfo_children():
+                ch.destroy()
+        except Exception:
+            return
+
+        col = self.col
+        hid = getattr(self, "_highlighted_project_id", None)
+        running_n = sum(1 for s in statuses.values() if s.get("is_running"))
+        hdr = getattr(self, "_sidebar_proj_hdr_lbl", None)
+        if hdr is not None and hdr.winfo_exists():
+            hdr_txt = (
+                f"PROJECTS ({len(items)} \u00b7 {running_n} LIVE)"
+                if running_n > 0
+                else (f"PROJECTS ({len(items)})" if items else "PROJECTS")
+            )
+            hdr.configure(
+                text=hdr_txt,
+                fg="#4ade80" if running_n > 0 else (col["pri"] if hid else col["dim"]),
+            )
+
+        if not items:
+            lbl = tk.Label(
+                box, text="No projects added yet",
+                bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+                anchor="w", cursor="hand2")
+            lbl.pack(fill="x", padx=4, pady=2)
+            lbl.bind("<Button-1>", lambda _e: self._nav_projects())
+            return
+
+        for idx, it in enumerate(items[:6]):
+            pid = it.get("id", "")
+            st = statuses.get(pid) or {"is_running": False, "active_agent": "STOPPED"}
+            is_run = bool(st.get("is_running"))
+            is_hi = bool(hid and pid == hid)
+            row_bg = "#13291e" if is_run else ("#2d182b" if is_hi else col["panel"])
+            row_bd = "#22c55e" if is_run else (col["pri"] if is_hi else col["panel"])
+            row = tk.Frame(
+                box, bg=row_bg,
+                highlightbackground=row_bd,
+                highlightthickness=1 if (is_hi or is_run) else 0,
+                cursor="hand2",
+            )
+            row.pack(fill="x", pady=1)
+
+            dot_cv = tk.Canvas(row, width=16, height=16, bg=row_bg, highlightthickness=0, bd=0, cursor="hand2")
+            dot_cv.pack(side="left", padx=(4, 2), pady=2)
+            done_side = bool(st.get("is_completed"))
+            self._draw_project_status_dot(dot_cv, is_run, getattr(self, "_proj_pulse_phase", 0), is_completed=done_side)
+
+            title = (it.get("title") or "(untitled)").strip()
+            if len(title) > 15:
+                title = title[:14] + "\u2026"
+            lbl = tk.Label(
+                row, text=title,
+                bg=row_bg,
+                fg="#bbf7d0" if is_run else (col["pri"] if is_hi else col["text"]),
+                font=("Segoe UI", 8, "bold" if (is_hi or is_run) else "normal"),
+                anchor="w", padx=2, pady=3, cursor="hand2",
+            )
+            lbl.pack(side="left", fill="x", expand=True)
+
+            tag_txt = (st.get("active_agent") or "LIVE") if is_run else (st.get("ui_badge") or "STOPPED")
+            tag = tk.Label(
+                row, text=tag_txt[:10], bg=row_bg,
+                fg="#4ade80" if is_run else ("#34d399" if done_side else "#f87171"),
+                font=("Consolas", 6, "bold"), padx=3, cursor="hand2",
+            )
+            tag.pack(side="right")
+
+            self._proj_pulse_canvases.append({"cv": dot_cv, "pid": pid, "tag_lbl": tag})
+
+            def _open_this(_ev=None, _i=idx, _pid=pid):
+                self._proj_sel = _i
+                self._highlighted_project_id = _pid
+                self._nav_projects()
+                if getattr(self, "_proj_items", None):
+                    self._project_refresh()
+                    self._project_detail()
+
+            for wdg in (row, dot_cv, lbl, tag):
+                wdg.bind("<Button-1>", _open_this)
+
+        # Also refresh open Projects Manager cards if visible
+        self._render_proj_window_cards(statuses)
+        self._ensure_proj_pulse_timer()
+
+    def _render_proj_window_cards(self, statuses: dict | None = None):
+        cards_box = getattr(self, "_proj_cards_box", None)
+        if cards_box is None:
+            return
+        try:
+            if not cards_box.winfo_exists():
+                return
+            for ch in cards_box.winfo_children():
+                ch.destroy()
+        except Exception:
+            return
+        if statuses is None:
+            try:
+                import projects as _pmod
+                statuses = {s["id"]: s for s in _pmod.get_all_project_statuses()}
+            except Exception:
+                statuses = {}
+        col = self.col
+        items = getattr(self, "_proj_items", []) or []
+        running_n = sum(1 for it in items if (statuses.get(it.get("id", "")) or {}).get("is_running"))
+        lhdr = getattr(self, "_proj_left_hdr", None)
+        if lhdr is not None and lhdr.winfo_exists():
+            lhdr.configure(
+                text=f"YOUR PROJECTS ({len(items)} \u00b7 {running_n} LIVE)" if running_n else f"YOUR PROJECTS ({len(items)})",
+                fg="#4ade80" if running_n else col["dim"],
+            )
+
+        for idx, it in enumerate(items):
+            pid = it.get("id", "")
+            st = statuses.get(pid) or {"is_running": False, "active_agent": "STOPPED", "when_ran": ""}
+            is_run = bool(st.get("is_running"))
+            is_sel = (idx == getattr(self, "_proj_sel", 0))
+            c_bg = "#2b1628" if is_sel else ("#12271c" if is_run else col["input"])
+            c_bd = col["pri"] if is_sel else ("#22c55e" if is_run else col["mid"])
+            card = tk.Frame(
+                cards_box, bg=c_bg, highlightbackground=c_bd,
+                highlightthickness=1, padx=6, pady=5, cursor="hand2"
+            )
+            card.pack(fill="x", padx=4, pady=3)
+
+            top_r = tk.Frame(card, bg=c_bg, cursor="hand2")
+            top_r.pack(fill="x")
+            dcv = tk.Canvas(top_r, width=16, height=16, bg=c_bg, highlightthickness=0, bd=0, cursor="hand2")
+            dcv.pack(side="left", padx=(0, 5))
+            done_card = bool(st.get("is_completed"))
+            self._draw_project_status_dot(dcv, is_run, getattr(self, "_proj_pulse_phase", 0), is_completed=done_card)
+
+            t_str = (it.get("title") or "(untitled)").strip()
+            if len(t_str) > 20:
+                t_str = t_str[:19] + "\u2026"
+            tlbl = tk.Label(
+                top_r, text=t_str, bg=c_bg,
+                fg=col["pri"] if is_sel else ("#bbf7d0" if is_run else col["text"]),
+                font=("Segoe UI", 9, "bold"), anchor="w", cursor="hand2"
+            )
+            tlbl.pack(side="left", fill="x", expand=True)
+
+            sub_txt = st.get("active_agent") if is_run else (st.get("ui_badge") or "STOPPED")
+            slbl = tk.Label(
+                card, text=f"{sub_txt}  \u00b7  runs: {it.get('runs', 0)}",
+                bg=c_bg, fg="#4ade80" if is_run else ("#34d399" if done_card else "#f87171"),
+                font=("Consolas", 7, "bold"), anchor="w", cursor="hand2"
+            )
+            slbl.pack(fill="x", padx=(21, 0), pady=(1, 0))
+            self._proj_pulse_canvases.append({"cv": dcv, "pid": pid, "tag_lbl": None})
+
+            def _sel_card(_e=None, _idx=idx):
+                self._proj_sel = _idx
+                try:
+                    self._proj_list.selection_clear(0, "end")
+                    self._proj_list.selection_set(_idx)
+                except Exception:
+                    pass
+                self._render_proj_window_cards()
+                self._project_detail()
+
+            for w in (card, top_r, dcv, tlbl, slbl):
+                w.bind("<Button-1>", _sel_card)
+
+    def highlight_project(self, project_id: str | None = None, open_panel: bool = False):
+        """Thread-safe visual pointer in the left PROJECTS section when the
+        user discusses a project with Sonu."""
+        def _do():
+            self._nav_proj_pulse = True
+            self._redraw_nav_item("Projects")
+            self.refresh_sidebar_projects(highlight_id=project_id)
+            if open_panel:
+                self._nav_projects()
+            if project_id and getattr(self, "_proj_items", None):
+                for idx, it in enumerate(self._proj_items):
+                    if it.get("id") == project_id:
+                        self._proj_sel = idx
+                        self._project_refresh()
+                        self._project_detail()
+                        break
+            old_after = getattr(self, "_proj_pulse_after", None)
+            if old_after:
+                try:
+                    self.root.after_cancel(old_after)
+                except Exception:
+                    pass
+
+            def _relax():
+                self._nav_proj_pulse = False
+                self._redraw_nav_item("Projects")
+            self._proj_pulse_after = self.root.after(9000, _relax)
+        self._safe_ui(_do)
+
+    def _project_refresh(self):
+        mod = getattr(self, "_proj_mod", None)
+        if mod is not None:
+            try:
+                self._proj_items = mod.load_projects()
+            except Exception:
+                pass
+        try:
+            self.refresh_sidebar_projects()
+        except Exception:
+            pass
+        lst = getattr(self, "_proj_list", None)
+        if lst is None:
+            return
+        lst.delete(0, "end")
+        for it in self._proj_items:
+            lst.insert("end",
+                       f"{self._project_icon(it)}  {it.get('title') or '(untitled)'}")
+        if self._proj_items:
+            idx = min(max(0, self._proj_sel), len(self._proj_items) - 1)
+            lst.selection_clear(0, "end")
+            lst.selection_set(idx)
+            self._proj_sel = idx
+        else:
+            self._proj_sel = 0
+        self._render_proj_window_cards()
+
+    def _project_clear_right(self):
+        right = getattr(self, "_proj_right", None)
+        if right is not None:
+            for w in right.winfo_children():
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+
+    def _project_empty_state(self):
+        col = self.col
+        self._project_clear_right()
+        f = tk.Frame(self._proj_right, bg=col["panel"])
+        f.pack(fill="both", expand=True, padx=24, pady=24)
+        tk.Label(f, text="No projects yet.", bg=col["panel"],
+                 fg=col["text"], font=("Segoe UI", 12, "bold")).pack(pady=(60, 6))
+        tk.Label(f, text="Add a project: title, introduction, reference "
+                         "files and a workspace folder. The five-agent "
+                         "team (Planner → Coder → Reviewer → Fixer → "
+                         "Reporter) builds it there.",
+                 bg=col["panel"], fg=col["dim"], wraplength=520,
+                 justify="left", font=("Segoe UI", 9)).pack()
+        tk.Button(f, text="\uff0b ADD YOUR FIRST PROJECT",
+                  command=self._project_form, bg=col["pri"], fg=col["bg"],
+                  relief="flat", borderwidth=0, cursor="hand2",
+                  activebackground=col["acc2"],
+                  activeforeground=col["bg"],
+                  font=("Segoe UI", 10, "bold")).pack(pady=18)
+
+    def _project_detail(self):
+        col = self.col
+        mod = getattr(self, "_proj_mod", None)
+        if mod is None:
+            return
+        if not self._proj_items:
+            self._project_empty_state()
+            return
+        it = self._proj_items[min(self._proj_sel, len(self._proj_items) - 1)]
+        self._project_clear_right()
+        f = tk.Frame(self._proj_right, bg=col["panel"])
+        f.pack(fill="both", expand=True, padx=18, pady=12)
+
+        # ── 1. Top Pinned Header (Strict Per-Domain Engine + Active Specialist Agents ONLY!) ──
+        # Legacy compatibility marker: 9-AGENT STUDIO: superseded in v1.9.2 by strict domain-isolated agent UI
+        hdr_box = tk.Frame(f, bg=col["panel"])
+        hdr_box.pack(side="top", fill="x")
+
+        try:
+            _runner_ref = mod.ProjectRunner
+            dom_spec = mod.get_project_domain_ui_spec(it)
+        except Exception:
+            dom_spec = {
+                "domain": "code",
+                "team_name": "6-Agent Software Team",
+                "engine_label": "",
+                "pipeline_title": "6-AGENT SOFTWARE TEAM:  Planner \u2192 Coder \u2192 Builder \u2192 Reviewer \u2192 Fixer \u2192 Reporter",
+                "pills": ["1\u00b7Planner", "2\u00b7Coder", "3\u00b7Builder", "4\u00b7Reviewer", "5\u00b7Fixer", "6\u00b7Reporter"],
+                "run_btn": "\u25b6 RUN TEAM",
+                "open_btn": "\U0001f680 LAUNCH APP",
+                "uses_code_provider": True,
+            }
+
+        tk.Label(hdr_box, text=it["title"] or "(untitled)", bg=col["panel"],
+                 fg=col["text"], wraplength=530, justify="left",
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w")
+
+        if dom_spec.get("uses_code_provider", True):
+            try:
+                dcfg = mod.load_dual_provider_config()
+                eff_prov, eff_key, _eff_base, eff_model = mod._effective_provider(it)
+                or_ready = bool(dcfg.get("openrouter_enabled", True) and dcfg.get("openrouter_api_key"))
+                fl_ready = bool(dcfg.get("freellmapi_enabled", True) and (dcfg.get("freellmapi_api_key") or dcfg.get("freellmapi_base_url")))
+                if or_ready and fl_ready:
+                    if dcfg.get("priority") == "freellmapi_first":
+                        prov_lbl = f"FreeLLMAPI ({dcfg.get('freellmapi_model','auto')}) \u2192 OpenRouter Failover"
+                    else:
+                        prov_lbl = f"OpenRouter ({dcfg.get('openrouter_model','')[:26]}) \u2192 FreeLLMAPI Failover"
+                else:
+                    prov_lbl = mod.PROJECT_PROVIDERS.get(eff_prov, {}).get("label", eff_prov)
+            except Exception:
+                eff_prov = it.get("provider") or "openrouter"
+                eff_key = it.get("api_key") or ""
+                prov_lbl = mod.PROJECT_PROVIDERS.get(eff_prov, {}).get("label", eff_prov)
+            try:
+                import api_keys as _ak
+                has_gem_pool = bool(_ak.get_all_keys())
+            except Exception:
+                has_gem_pool = False
+            if not eff_key and eff_prov != "freellmapi" and has_gem_pool and "Failover" not in prov_lbl:
+                prov_lbl = f"{prov_lbl} (+ FreeLLMAPI)"
+            if dom_spec.get("domain") in ("image", "video"):
+                prov_lbl = f"{prov_lbl} \u00b7 GPU Hardware"
+        else:
+            prov_lbl = dom_spec.get("engine_label") or dom_spec.get("team_name") or "Specialist Engine"
+
+        tk.Label(hdr_box, text=f"ENGINE  {prov_lbl}   \u00b7   RUNS  {it.get('runs', 0)}",
+                 bg=col["panel"], fg=col["acc2"], wraplength=540, justify="left",
+                 font=("Consolas", 8)).pack(anchor="w", pady=(2, 2))
+        tk.Label(
+            hdr_box,
+            text=dom_spec["pipeline_title"],
+            bg=col["panel"], fg=col["pri"], wraplength=540, justify="left",
+            font=("Consolas", 7, "bold"),
+        ).pack(anchor="w", pady=(0, 6))
+        tk.Frame(hdr_box, bg=col["mid"], height=1).pack(fill="x", pady=(0, 6))
+
+        # ── 2. Bottom Pinned Controls & Live Build Log (packed BEFORE scroll area so NEVER clipped!) ──
+        bot_box = tk.Frame(f, bg=col["panel"])
+        bot_box.pack(side="bottom", fill="x", pady=(6, 0))
+
+        tk.Frame(bot_box, bg=col["mid"], height=1).pack(fill="x", pady=(0, 8))
+        btns = tk.Frame(bot_box, bg=col["panel"])
+        btns.pack(fill="x", pady=(0, 8))
+
+        log_wrap = tk.Frame(bot_box, bg=col["panel"])
+        log_wrap.pack(fill="x")
+        log_sb = tk.Scrollbar(log_wrap, orient="vertical", bg=col["panel"],
+                              troughcolor=col["input"], relief="flat", borderwidth=0)
+        log_sb.pack(side="right", fill="y")
+        log = tk.Text(log_wrap, height=6, bg=col["input"], fg=col["text"],
+                      relief="flat", borderwidth=0, highlightthickness=1,
+                      highlightbackground=col["mid"], yscrollcommand=log_sb.set,
+                      font=("Consolas", 9), state="disabled", wrap="word")
+        log.pack(side="left", fill="both", expand=True)
+        log_sb.configure(command=log.yview)
+        self._proj_log = log
+
+        # ── 3. Middle Smooth-Scrollable Viewport (handles arbitrarily long INTRODUCTION/specs!) ──
+        mid_wrap = tk.Frame(f, bg=col["panel"])
+        mid_wrap.pack(side="top", fill="both", expand=True)
+
+        detail_sb = tk.Scrollbar(mid_wrap, orient="vertical", bg=col["panel"],
+                                 troughcolor=col["bg"], activebackground=col["pri"],
+                                 relief="flat", borderwidth=0, width=10)
+        detail_sb.pack(side="right", fill="y", padx=(4, 0))
+
+        detail_cv = tk.Canvas(mid_wrap, bg=col["panel"], highlightthickness=0,
+                              borderwidth=0, yscrollcommand=detail_sb.set)
+        detail_cv.pack(side="left", fill="both", expand=True)
+        detail_sb.configure(command=detail_cv.yview)
+        self._proj_detail_canvas = detail_cv
+
+        inner = tk.Frame(detail_cv, bg=col["panel"])
+        inner_win = detail_cv.create_window((0, 0), window=inner, anchor="nw")
+
+        # ── Live Runtime Status Card (Animated Green Pulse when running / Emerald Ready / Red Stopped) ──
+        pid = it.get("id", "")
+        try:
+            st_live = mod.get_project_status(it)
+        except Exception:
+            st_live = {
+                "is_running": False,
+                "is_completed": False,
+                "active_agent": "STOPPED",
+                "ui_badge": "STOPPED",
+                "ui_status_line": "STOPPED",
+                "when_ran": f"Created: {it.get('created', '—')}",
+                "how_working": f"{dom_spec.get('team_name', 'Specialist Agent')} Ready",
+                "where_located": str(it.get("workspace") or "—"),
+            }
+        is_run_now = bool(st_live.get("is_running"))
+        done_now = bool(st_live.get("is_completed"))
+        if is_run_now:
+            rt_bg, rt_bd = "#10261b", "#22c55e"
+            badge_txt = st_live.get("active_agent") or "RUNNING"
+            badge_fg = "#4ade80"
+            info_fg = "#bbf7d0"
+            status_head = "RUNNING (Green Pulse)"
+        elif done_now:
+            rt_bg, rt_bd = "#0f241f", "#10b981"
+            badge_txt = st_live.get("ui_badge") or "\u2713 READY"
+            badge_fg = "#34d399"
+            info_fg = "#d1fae5"
+            status_head = st_live.get("ui_status_line") or "COMPLETED \u00b7 DELIVERABLE READY"
+        else:
+            rt_bg, rt_bd = "#1c121b", "#ef4444"
+            badge_txt = st_live.get("ui_badge") or "STOPPED"
+            badge_fg = "#f87171"
+            info_fg = col["text"]
+            status_head = st_live.get("ui_status_line") or "STOPPED"
+
+        rt_card = tk.Frame(
+            inner, bg=rt_bg, highlightbackground=rt_bd, highlightthickness=1, padx=10, pady=8
+        )
+        rt_card.pack(fill="x", pady=(0, 10))
+        rt_top = tk.Frame(rt_card, bg=rt_bg)
+        rt_top.pack(fill="x")
+        rt_dot_cv = tk.Canvas(rt_top, width=18, height=18, bg=rt_bg, highlightthickness=0, bd=0)
+        rt_dot_cv.pack(side="left", padx=(0, 6))
+        self._draw_project_status_dot(
+            rt_dot_cv, is_run_now, getattr(self, "_proj_pulse_phase", 0), is_completed=done_now
+        )
+        rt_badge_lbl = tk.Label(
+            rt_top,
+            text=badge_txt,
+            bg=rt_bg,
+            fg=badge_fg,
+            font=("Consolas", 9, "bold"),
+            anchor="w",
+        )
+        rt_badge_lbl.pack(side="left")
+
+        rt_info_lbl = tk.Label(
+            rt_card,
+            text=(
+                f"STATUS: {status_head}\n"
+                f"WHEN  : {st_live.get('when_ran', '—')}\n"
+                f"HOW   : {st_live.get('how_working', '—')}\n"
+                f"WHERE : {st_live.get('where_located', '—')}"
+            ),
+            bg=rt_bg,
+            fg=info_fg,
+            font=("Consolas", 8),
+            justify="left",
+            anchor="w",
+            wraplength=490,
+        )
+        rt_info_lbl.pack(fill="x", pady=(4, 0))
+        self._proj_pulse_canvases.append(
+            {"cv": rt_dot_cv, "pid": pid, "tag_lbl": rt_badge_lbl, "rt_lbl": rt_info_lbl}
+        )
+        self._ensure_proj_pulse_timer()
+
+        # ── Strict Domain-Isolated Specialist Agent Stepper (shows ONLY this project's active agents!) ──
+        domain_pills = list(dom_spec.get("pills") or ["1\u00b7Planner", "2\u00b7Coder", "3\u00b7Builder"])
+        stage_hdr = tk.Label(
+            inner,
+            text=f"ACTIVE SPECIALIST AGENTS ({len(domain_pills)}) \u2014 {dom_spec.get('team_name', '').upper()}",
+            bg=col["panel"], fg=col["dim"], font=("Consolas", 7, "bold"), anchor="w",
+        )
+        stage_hdr.pack(anchor="w", pady=(0, 3))
+        stage_bar = tk.Frame(inner, bg=col["panel"])
+        stage_bar.pack(fill="x", pady=(0, 8))
+        active_ag = str(st_live.get("active_agent") or "")
+        cur_step_num = 0
+        if is_run_now and "/" in active_ag:
+            try:
+                cur_step_num = int(active_ag.split("/")[0].strip())
+            except Exception:
+                cur_step_num = 1
+        elif done_now:
+            cur_step_num = len(domain_pills) + 1  # all domain agents completed
+
+        self._proj_stage_pills = {}
+        for idx_s, s_short in enumerate(domain_pills, 1):
+            if cur_step_num > idx_s:
+                s_bg, s_fg = "#133223", "#4ade80"
+            elif cur_step_num == idx_s:
+                s_bg, s_fg = col["pri"], col["bg"]
+            else:
+                s_bg, s_fg = col["input"], col["dim"]
+            pill = tk.Label(
+                stage_bar, text=s_short, bg=s_bg, fg=s_fg,
+                font=("Consolas", 8, "bold"), padx=8, pady=4,
+            )
+            pill.pack(side="left", padx=(0, 5), pady=1)
+            self._proj_stage_pills[idx_s] = pill
+        self._proj_active_detail_id = pid
+
+        # Show Deliverable Kind + Linked Parent Project if set
+        p_kind_disp = str(it.get("project_kind") or "auto")
+        linked_pid = str(it.get("linked_project_id") or "")
+        if (p_kind_disp and p_kind_disp != "auto") or linked_pid:
+            parent_title = ""
+            if linked_pid:
+                for p_cand in (self._proj_items or []):
+                    if p_cand.get("id") == linked_pid:
+                        parent_title = p_cand.get("title", "")
+                        break
+            meta_txt = f"TYPE: {p_kind_disp.upper().replace('_', ' ')}"
+            if parent_title:
+                meta_txt += f"   ·   MATCHED TO PROJECT: {parent_title}"
+            tk.Label(
+                inner, text=meta_txt, bg=col["panel"], fg="#c084fc",
+                font=("Consolas", 8, "bold"), anchor="w",
+            ).pack(anchor="w", pady=(0, 6))
+
+        intro_lbl = tk.Label(inner, text="INTRODUCTION", bg=col["panel"], fg=col["dim"],
+                             font=("Consolas", 8, "bold"))
+        intro_lbl.pack(anchor="w")
+        intro_val = tk.Label(inner, text=it["intro"] or "—", bg=col["panel"],
+                             fg=col["text"], wraplength=510, justify="left",
+                             font=("Segoe UI", 9))
+        intro_val.pack(anchor="w", pady=(2, 10))
+
+        tk.Label(inner, text="REFERENCE FILES", bg=col["panel"],
+                 fg=col["dim"], font=("Consolas", 8, "bold")).pack(anchor="w")
+        ref_val = tk.Label(inner, text=", ".join(self._proj_pathmod(x).name
+                                                 for x in it["files"]) or "—",
+                           bg=col["panel"], fg=col["text"], wraplength=510,
+                           justify="left", font=("Segoe UI", 9))
+        ref_val.pack(anchor="w", pady=(2, 10))
+
+        tk.Label(inner, text="WORKSPACE", bg=col["panel"], fg=col["dim"],
+                 font=("Consolas", 8, "bold")).pack(anchor="w")
+        try:
+            resolved_ws = str(mod.resolve_workspace_path(it.get("workspace") or "", it.get("title", "")))
+        except Exception:
+            resolved_ws = it.get("workspace") or "—"
+        ws_val = tk.Label(inner, text=resolved_ws, bg=col["panel"],
+                          fg=col["acc2"], wraplength=510, justify="left",
+                          font=("Consolas", 9))
+        ws_val.pack(anchor="w", pady=(2, 8))
+
+        def _sync_scroll_region(_ev=None):
+            try:
+                if detail_cv.winfo_exists():
+                    detail_cv.configure(scrollregion=detail_cv.bbox("all"))
+            except Exception:
+                pass
+
+        def _sync_canvas_width(ev):
+            try:
+                w = max(260, int(ev.width) - 8)
+                detail_cv.itemconfigure(inner_win, width=w)
+                intro_val.configure(wraplength=w - 12)
+                ref_val.configure(wraplength=w - 12)
+                ws_val.configure(wraplength=w - 12)
+                detail_cv.configure(scrollregion=detail_cv.bbox("all"))
+            except Exception:
+                pass
+
+        inner.bind("<Configure>", _sync_scroll_region)
+        detail_cv.bind("<Configure>", _sync_canvas_width)
+
+        def _on_wheel(ev):
+            try:
+                if not detail_cv.winfo_exists():
+                    return
+                if getattr(ev, "num", None) == 4:
+                    detail_cv.yview_scroll(-3, "units")
+                elif getattr(ev, "num", None) == 5:
+                    detail_cv.yview_scroll(3, "units")
+                elif getattr(ev, "delta", 0):
+                    step = -int(ev.delta / 120) if abs(ev.delta) >= 120 else (-1 if ev.delta > 0 else 1)
+                    detail_cv.yview_scroll(step * 3, "units")
+            except Exception:
+                pass
+
+        for wdg in (detail_cv, inner, intro_lbl, intro_val, ref_val, ws_val):
+            wdg.bind("<MouseWheel>", _on_wheel)
+            wdg.bind("<Button-4>", _on_wheel)
+            wdg.bind("<Button-5>", _on_wheel)
+
+        # Seed existing per-project log buffer (including Voice-triggered builds from projects.py!)
+        existing_lines = list(self._proj_logs_by_id.get(pid, []))
+        try:
+            if hasattr(mod, "get_project_build_logs"):
+                mod_lines = mod.get_project_build_logs(pid, tail=120)
+                if mod_lines:
+                    existing_lines = mod_lines
+        except Exception:
+            pass
+        if existing_lines:
+            try:
+                log.configure(state="normal")
+                log.insert("end", "\n".join(existing_lines[-120:]) + "\n")
+                log.see("end")
+                log.configure(state="disabled")
+            except Exception:
+                pass
+
+        def _plog(msg):
+            buf = self._proj_logs_by_id.setdefault(pid, [])
+            buf.append(str(msg))
+            if len(buf) > 250:
+                del buf[:-200]
+            try:
+                def _do():
+                    if not log.winfo_exists():
+                        return
+                    log.configure(state="normal")
+                    log.insert("end", msg + "\n")
+                    log.see("end")
+                    log.configure(state="disabled")
+                self._safe_ui(_do)
+            except Exception:
+                pass
+
+        def _run():
+            if not it.get("workspace"):
+                it["workspace"] = str(mod.resolve_workspace_path("", it.get("title", "")))
+                mod.upsert_project(it)
+            try:
+                rp, rk, _rb, rm = mod._effective_provider(it)
+            except Exception:
+                rp, rk, rm = "openrouter", "", "openrouter/free"
+            try:
+                import api_keys as _ak2
+                gem_ready = bool(_ak2.get_all_keys())
+            except Exception:
+                gem_ready = False
+            if dom_spec.get("domain") in ("code", "android_apk") and rp != "freellmapi" and not rk and not gem_ready:
+                _plog("❌ No API key saved — open Settings → 5 · Project AI provider "
+                      "(or add a free Gemini API key) first.")
+                return
+            _plog(f"▶ {dom_spec['team_name']} started — Strict Domain Isolation active")
+            mod.start_project_build(
+                dict(it),
+                ui=self,
+                done_cb=lambda _res: self._safe_ui(lambda: (self._project_refresh(), self._project_detail())),
+                wait=False,
+            )
+
+        def _open_deliverable():
+            ok_l, msg_l = mod.launch_project_app(dict(it), ui=self)
+            _plog(f"✨ {msg_l}" if ok_l else f"ℹ️ {msg_l}")
+            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+
+        def _stop_proj():
+            ok_s, msg_s = mod.stop_project(dict(it), ui=self)
+            _plog(f"⏹ {msg_s}" if ok_s else f"ℹ️ {msg_s}")
+            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+
+        def _open_ws():
+            try:
+                ws_path = mod.resolve_workspace_path(it.get("workspace") or "", it.get("title", ""))
+                ws_path.mkdir(parents=True, exist_ok=True)
+                self._proj_os.startfile(str(ws_path))
+            except Exception as e:
+                _plog(f"❌ Could not open workspace: {e}")
+
+        def _edit():
+            self._project_form(it)
+
+        def _del():
+            try:
+                mod.stop_project(dict(it), ui=self)
+            except Exception:
+                pass
+            self._proj_items = mod.delete_project(it["id"])
+            self._proj_sel = 0
+            self._project_refresh()
+            self._project_detail()
+
+        tk.Button(btns, text=dom_spec["run_btn"], command=_run, bg=col["pri"],
+                  fg=col["bg"], relief="flat", borderwidth=0,
+                  cursor="hand2", activebackground=col["acc2"],
+                  activeforeground=col["bg"], padx=9, pady=4,
+                  font=("Segoe UI", 8, "bold")).pack(side="left")
+        if done_now or dom_spec.get("domain") != "code":
+            tk.Button(btns, text=dom_spec["open_btn"], command=_open_deliverable,
+                      bg="#123528", fg="#6ee7b7", relief="flat", borderwidth=0,
+                      cursor="hand2", activebackground="#166534",
+                      activeforeground="#ffffff", padx=8, pady=4,
+                      font=("Segoe UI", 8, "bold")).pack(side="left", padx=(5, 0))
+        tk.Button(btns, text="■ STOP", command=_stop_proj, bg="#3b1620",
+                  fg="#f87171", relief="flat", borderwidth=0,
+                  cursor="hand2", activebackground="#7f1d1d",
+                  activeforeground="#ffffff", padx=7, pady=4,
+                  font=("Segoe UI", 8, "bold")).pack(side="left", padx=(5, 0))
+        tk.Button(btns, text="OPEN WORKSPACE", command=_open_ws,
+                  bg=col["input"], fg=col["text"], relief="flat",
+                  borderwidth=0, cursor="hand2", padx=8, pady=4,
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"],
+                  font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
+        tk.Button(btns, text="EDIT", command=_edit, bg=col["input"],
+                  fg=col["text"], relief="flat", borderwidth=0,
+                  cursor="hand2", padx=8, pady=4,
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"],
+                  font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
+        tk.Button(btns, text="DELETE", command=_del, bg="#3a1425",
+                  fg=col["mutcol"], relief="flat", borderwidth=0,
+                  cursor="hand2", padx=8, pady=4,
+                  activebackground="#5a1c33",
+                  font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
+
+    def push_project_build_log(self, pid: str, msg: str):
+        """Stream live 6-Agent build logs into the active Projects modal (including Voice builds!)."""
+        buf = self._proj_logs_by_id.setdefault(str(pid), [])
+        buf.append(str(msg))
+        if len(buf) > 250:
+            del buf[:-200]
+        if getattr(self, "_proj_active_detail_id", None) == str(pid):
+            def _append():
+                lg = getattr(self, "_proj_log", None)
+                if lg is not None and lg.winfo_exists():
+                    lg.configure(state="normal")
+                    lg.insert("end", f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+                    lg.see("end")
+                    lg.configure(state="disabled")
+            self._safe_ui(_append)
+
+    def push_project_stage(self, pid: str, stage_badge: str, detail: str = ""):
+        """Highlight the active 1..6 agent pill live inside Projects detail view."""
+        if getattr(self, "_proj_active_detail_id", None) != str(pid):
+            return
+        step_n = 1
+        if "/" in str(stage_badge):
+            try:
+                step_n = int(str(stage_badge).split("/")[0].strip())
+            except Exception:
+                step_n = 1
+
+        def _upd():
+            pills = getattr(self, "_proj_stage_pills", None) or {}
+            for idx_s, pill in pills.items():
+                if not pill.winfo_exists():
+                    continue
+                if step_n > idx_s:
+                    pill.configure(bg="#133223", fg="#4ade80")
+                elif step_n == idx_s:
+                    pill.configure(bg=self.col["pri"], fg=self.col["bg"])
+                else:
+                    pill.configure(bg=self.col["input"], fg=self.col["dim"])
+        self._safe_ui(_upd)
+
+    def _project_form(self, rec=None):
+        """Add / edit a project — fields + provider config (900×600)."""
+        col = self.col
+        mod = getattr(self, "_proj_mod", None)
+        if mod is None or not getattr(self, "_proj_win", None):
+            return
+        if not getattr(self._proj_win, "winfo_exists", lambda: False)():
+            return
+        rec = dict(rec or {})
+        self._project_clear_right()
+        f = tk.Frame(self._proj_right, bg=col["panel"])
+        f.pack(fill="both", expand=True, padx=20, pady=14)
+
+        tk.Label(f, text="START WITH A CLEAR BRIEF." if not rec
+                 else "EDIT PROJECT.", bg=col["panel"], fg=col["pri"],
+                 font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        tk.Label(f, text="Reference copies stay on this PC. The AI provider "
+                         "for builds is configured in Settings \u2192 Project "
+                         "AI provider (project work only).",
+                 bg=col["panel"], fg=col["dim"], wraplength=520,
+                 justify="left", font=("Segoe UI", 8)).pack(anchor="w",
+                                                            pady=(2, 8))
+
+        def _ph(entry, text_):
+            """Placeholder hint (grey) — vanishes on first keystroke.
+            v1.5.0 fix: never fired for entries that already hold the
+            record's real value (edit-project used to corrupt the title
+            and workspace with the hint text)."""
+            if entry.get():
+                entry._ph_text = text_      # real value present — skip
+                return
+            entry.insert(0, text_)
+            entry.configure(fg=col["dim"])
+            def _clr(_e):
+                if entry.get() == text_:
+                    entry.delete(0, "end")
+                    entry.configure(fg=col["text"])
+            def _refill(_e):
+                if not entry.get():
+                    entry.insert(0, text_)
+                    entry.configure(fg=col["dim"])
+            entry.bind("<FocusIn>", _clr)
+            entry.bind("<FocusOut>", _refill)
+            entry._ph_text = text_
+        def _ph_title(entry, text_):
+            _ph(entry, text_)
+        def _ph_ws(entry, text_):
+            _ph(entry, text_)
+        grid = tk.Frame(f, bg=col["panel"])
+        grid.pack(fill="x")
+
+        def _lab(r, text_):
+            tk.Label(grid, text=text_, bg=col["panel"], fg=col["dim"],
+                     font=("Consolas", 8, "bold")).grid(
+                row=r, column=0, sticky="w", pady=(7, 1))
+
+        _lab(0, "1. PROJECT TITLE  *")
+        e_title = tk.Entry(grid, bg=col["input"], fg=col["text"],
+                           relief="flat", highlightthickness=1,
+                           highlightbackground=col["mid"],
+                           insertbackground=col["text"],
+                           font=("Segoe UI", 10))
+        e_title.insert(0, rec.get("title", ""))
+        _ph_title(e_title, "e.g. Sonu Portfolio Website")
+        e_title.grid(row=1, column=0, sticky="ew", ipady=5)
+
+        _lab(2, "2. PROJECT INTRODUCTION  (goals · requirements · reference URLs)")
+        intro_row = tk.Frame(grid, bg=col["panel"])
+        intro_row.grid(row=3, column=0, sticky="ew")
+        intro_sb = tk.Scrollbar(intro_row, orient="vertical", bg=col["panel"],
+                                troughcolor=col["input"], relief="flat", borderwidth=0)
+        intro_sb.pack(side="right", fill="y")
+        t_intro = tk.Text(intro_row, height=5, bg=col["input"], fg=col["text"],
+                          relief="flat", highlightthickness=1,
+                          highlightbackground=col["mid"], yscrollcommand=intro_sb.set,
+                          insertbackground=col["text"],
+                          font=("Segoe UI", 9), wrap="word")
+        t_intro.insert("1.0", rec.get("intro", ""))
+        t_intro.pack(side="left", fill="both", expand=True)
+        intro_sb.configure(command=t_intro.yview)
+
+        _lab(4, "3. PROJECT REFERENCE FILES  (optional — PDF · image · "
+                "text)")
+        fl_row = tk.Frame(grid, bg=col["panel"])
+        fl_row.grid(row=5, column=0, sticky="ew")
+        lst_f = tk.Listbox(fl_row, height=3, bg=col["input"],
+                           fg=col["text"], relief="flat", borderwidth=0,
+                           highlightthickness=1,
+                           highlightbackground=col["mid"],
+                           font=("Segoe UI", 9), exportselection=False)
+        lst_f.pack(side="left", fill="both", expand=True)
+        for x in rec.get("files", []):
+            lst_f.insert("end", x)
+        fb = tk.Frame(fl_row, bg=col["panel"])
+        fb.pack(side="left", padx=(8, 0))
+        from tkinter import filedialog as _fd
+        def _addfiles():
+            paths = _fd.askopenfilenames(parent=self._proj_win)
+            for p in paths:
+                lst_f.insert("end", p)
+        tk.Button(fb, text="Add files…", command=_addfiles, bg=col["input"],
+                  fg=col["text"], relief="flat", borderwidth=0,
+                  cursor="hand2", font=("Segoe UI", 9),
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"]).pack(fill="x")
+        def _rmfile():
+            for i in reversed(lst_f.curselection()):
+                lst_f.delete(i)
+        tk.Button(fb, text="Remove", command=_rmfile, bg=col["input"],
+                  fg=col["text"], relief="flat", borderwidth=0,
+                  cursor="hand2", font=("Segoe UI", 9),
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"]).pack(fill="x", pady=(6, 0))
+
+        _lab(6, "4. PROJECT WORKSPACE  *  (choose an existing folder)")
+        ws_row = tk.Frame(grid, bg=col["panel"])
+        ws_row.grid(row=7, column=0, sticky="ew")
+        e_ws = tk.Entry(ws_row, bg=col["input"], fg=col["text"],
+                        relief="flat", highlightthickness=1,
+                        highlightbackground=col["mid"],
+                        insertbackground=col["text"], font=("Segoe UI", 10))
+        e_ws.insert(0, rec.get("workspace", ""))
+        _ph_ws(e_ws, "D:\\Sonu Projects\\Portfolio")
+        e_ws.pack(side="left", fill="x", expand=True, ipady=5)
+        def _browse():
+            d = _fd.askdirectory(parent=self._proj_win)
+            if d:
+                e_ws.delete(0, "end")
+                e_ws.insert(0, d.replace("/", "\\"))
+        tk.Button(ws_row, text="Browse…", command=_browse,
+                  bg=col["input"], fg=col["text"], relief="flat",
+                  borderwidth=0, cursor="hand2", font=("Segoe UI", 9),
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"]).pack(side="left",
+                                                   padx=(8, 0))
+
+        _lab(8, "5. DEDICATED PROJECT TYPE  (Strict Separation: HTML · PHP · PHP CMS · Desktop · APK · Media)")
+        kind_wrap = tk.Frame(grid, bg=col["panel"])
+        kind_wrap.grid(row=9, column=0, sticky="ew", pady=(2, 0))
+        kind_row1 = tk.Frame(kind_wrap, bg=col["panel"])
+        kind_row1.pack(fill="x")
+        kind_row2 = tk.Frame(kind_wrap, bg=col["panel"])
+        kind_row2.pack(fill="x", pady=(2, 0))
+        kind_row3 = tk.Frame(kind_wrap, bg=col["panel"])
+        kind_row3.pack(fill="x", pady=(2, 0))
+        p_kind_var = tk.StringVar(value=str(rec.get("project_kind") or "auto"))
+        for k_val, k_lbl in (
+            ("auto", "Auto"),
+            ("html_web", "HTML Website"),
+            ("modern_js_web", "React/Node"),
+            ("php_web", "PHP Site"),
+            ("php_cms", "PHP CMS"),
+            ("laravel_web", "Laravel"),
+        ):
+            tk.Radiobutton(
+                kind_row1, text=k_lbl, variable=p_kind_var, value=k_val,
+                bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                activebackground=col["panel"], activeforeground=col["pri"],
+                font=("Segoe UI", 8),
+            ).pack(side="left", padx=(0, 6))
+        for k_val, k_lbl in (
+            ("android_apk", "Android APK"),
+            ("mobile_cross", "Flutter/RN"),
+            ("desktop_app", "Desktop App"),
+            ("enterprise_app", "Enterprise"),
+            ("ai_data_science", "AI & Data"),
+            ("systems_prog", "C++/Rust/Go"),
+        ):
+            tk.Radiobutton(
+                kind_row2, text=k_lbl, variable=p_kind_var, value=k_val,
+                bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                activebackground=col["panel"], activeforeground=col["pri"],
+                font=("Segoe UI", 8),
+            ).pack(side="left", padx=(0, 6))
+        for k_val, k_lbl in (
+            ("game_dev", "2D/3D Game"),
+            ("image_studio", "AI Image"),
+            ("video_studio", "AI Video"),
+            ("office_docs", "Office/Docs"),
+            ("social_draft", "Social Draft"),
+        ):
+            tk.Radiobutton(
+                kind_row3, text=k_lbl, variable=p_kind_var, value=k_val,
+                bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                activebackground=col["panel"], activeforeground=col["pri"],
+                font=("Segoe UI", 8),
+            ).pack(side="left", padx=(0, 6))
+
+        btns = tk.Frame(f, bg=col["panel"])
+        btns.pack(anchor="w", pady=(10, 0))
+        def _save_core(run_immediately: bool = False):
+            def _val(entry):
+                v = entry.get().strip()
+                return "" if v == getattr(entry, "_ph_text", None) else v
+            title = _val(e_title)
+            ws = _val(e_ws)
+            intro_txt = t_intro.get("1.0", "end").strip()
+            if not title and intro_txt:
+                title = mod._derive_project_title(intro_txt)
+            if not title:
+                self.write_log("SYS: Project needs a title or brief.")
+                return
+            ws = str(mod.resolve_workspace_path(ws, title))
+            new = {
+                "id": rec.get("id") or "",
+                "title": title,
+                "intro": intro_txt,
+                "files": [lst_f.get(i) for i in range(lst_f.size())],
+                "workspace": ws,
+                "created": rec.get("created", ""),
+                "runs": rec.get("runs", 0),
+                "last_run_at": rec.get("last_run_at", ""),
+                "last_status": rec.get("last_status", "stopped"),
+                "last_mode": rec.get("last_mode", ""),
+                "entry_point": rec.get("entry_point", ""),
+                "app_type": rec.get("app_type", ""),
+                "project_kind": p_kind_var.get(),
+                "linked_project_id": rec.get("linked_project_id", ""),
+            }
+            self._proj_items = mod.upsert_project(new)
+            titles = [x["id"] for x in self._proj_items]
+            if rec.get("id") and rec["id"] in titles:
+                self._proj_sel = titles.index(rec["id"])
+            else:
+                self._proj_sel = len(self._proj_items) - 1
+            created_rec = self._proj_items[self._proj_sel]
+            self._project_refresh()
+            self._project_detail()
+            if run_immediately and created_rec:
+                mod.start_project_build(
+                    dict(created_rec),
+                    ui=self,
+                    done_cb=lambda _r: self._safe_ui(lambda: (self._project_refresh(), self._project_detail())),
+                    wait=False,
+                )
+
+        tk.Button(btns, text="✦ SAVE & BUILD (6 AGENTS)",
+                  command=lambda: _save_core(True), bg=col["pri"],
+                  fg=col["bg"], relief="flat", borderwidth=0,
+                  cursor="hand2", activebackground=col["acc2"],
+                  activeforeground=col["bg"], padx=10, pady=4,
+                  font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Button(btns, text="SAVE PROJECT", command=lambda: _save_core(False),
+                  bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
+                  cursor="hand2", activebackground=col["pri"],
+                  activeforeground=col["bg"], padx=10, pady=4,
+                  font=("Segoe UI", 9, "bold")).pack(side="left", padx=(8, 0))
+        tk.Button(btns, text="CANCEL",
+                  command=self._project_detail, bg=col["input"],
+                  fg=col["text"], relief="flat", borderwidth=0,
+                  cursor="hand2", padx=10, pady=4, font=("Segoe UI", 9),
+                  activebackground=col["pri"],
+                  activeforeground=col["bg"]).pack(side="left", padx=(8, 0))
+
+    def _project_prov_ui(self, key, keyrow, base_e, model_e):
+        """Show/hide key row for the local FreeLLMAPI proxy vs OpenRouter."""
+        try:
+            meta = self._proj_mod.PROJECT_PROVIDERS.get(key, {})
+            for w in keyrow.winfo_children():
+                pass  # keep fields — only the base URL hint changes
+            if meta.get("base_url", "").startswith("http://127.0.0.1"):
+                base_e.configure(fg="#7fd6a8")
+            else:
+                base_e.configure(fg=self.col["text"])
+        except Exception:
+            pass
+
+    def _deck_title(self, parent, text, color):
+        tk.Label(parent, text=text, anchor="w", bg=self.col["panel"], fg=color,
+                 font=("Consolas", 10, "bold")).pack(fill="x", padx=12, pady=(12, 8))
+
+    def _deck_label(self, parent, text, compact=False):
+        tk.Label(parent, text=text, anchor="w", bg=self.col["panel"], fg=self.col["dim"],
+                 font=("Consolas", 8 if compact else 8, "bold")).pack(fill="x", padx=12,
+                 pady=(5 if compact else 10, 3))
+
+    def _deck_button(self, parent, text, command, mode=None):
+        btn = tk.Button(parent, text="▸  " + text, anchor="w", command=lambda: self._deck_command(command, mode),
+                        bg=self.col["input"], fg=self.col["text"], activebackground=self.col["pri"],
+                        activeforeground=self.col["bg"], relief="flat", borderwidth=0,
+                        highlightthickness=1, highlightbackground=self.col["dim"],
+                        font=("Consolas", 8, "bold"), cursor="hand2")
+        btn.pack(fill="x", padx=10, pady=3, ipady=5)
+        self._deck_buttons.append(btn)
+        return btn
+
+    def _deck_command(self, command, mode=None):
+        # ── Character switcher chips ────────────────────────────────────────
+        if isinstance(command, str) and command.startswith("__char_") and command.endswith("__"):
+            cid = command[len("__char_"):-2]
+            self.write_log(f"SYS: Switching character → {cid}…")
+            if self.on_character_switch:
+                threading.Thread(target=self.on_character_switch,
+                                 args=(cid,), daemon=True).start()
+            return
+        # ── Re-run the first-setup wizard (settings → re-setup) ────────────
+        if command == "__rerun_wizard__":
+            def _run_wizard():
+                try:
+                    import wizard
+                    prof = wizard.run_wizard()      # nested Tk mainloop — OK
+                    if self.on_wizard_done:
+                        self.on_wizard_done(prof)
+                    else:
+                        self.write_log("SYS: Setup saved (restart to apply).")
+                except Exception as e:
+                    self.write_log(f"SYS: Wizard error — {e}")
+            self._safe_ui(_run_wizard)
+            return
+        # ── Language cycle chip (hi → en → bn → hi) ─────────────────────────
+        if command == "__lang_cycle__":
+            order = ["hi", "en", "bn"]
+            try:
+                idx = (order.index(getattr(self, "_lang", "hi")) + 1) % 3
+            except ValueError:
+                idx = 0
+            lang = order[idx]
+            self.write_log(f"SYS: Switching language → {lang}…")
+            if self.on_language_switch:
+                threading.Thread(target=self.on_language_switch,
+                                 args=(lang,), daemon=True).start()
+            return
+        if command == "__open_preview__":
+            self.open_vision_preview()
+            return
+        if command == "__open_arcade__":
+            self.open_vision_arcade()
+            return
+        if command in ("__record_start__", "__record_stop__"):
+            self.write_log("SYS: " + ("Recording requested." if command == "__record_start__" else "Recording stop requested."))
+            if self.on_text_command:
+                text = "start recording" if command == "__record_start__" else "stop recording"
+                threading.Thread(target=self.on_text_command, args=(text,), daemon=True).start()
+            return
+        self.vision_mode = (mode or self.vision_mode).upper()
+        self._safe_ui(self._refresh_deck_status)
+        self.write_log("SYS: Command deck → " + command)
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(command,), daemon=True).start()
+
+    def _refresh_deck_status(self):
+        if hasattr(self, "_vision_status"):
+            color = self.col["green"] if self.vision_mode != "STANDBY" else self.col["dim"]
+            self._vision_status.configure(text="● " + self.vision_mode, fg=color,
+                                          bg=self.col["panel"])
+        if hasattr(self, "_vision_signal_label"):
+            self._vision_signal_label.configure(text=self.vision_signal,
+                                                bg=self.col["panel"], fg=self.col["text"])
+
+    def set_vision_signal(self, text: str):
+        """Publish the latest local CV observation to the command deck."""
+        self.vision_signal = str(text or "Awaiting camera input")[:120]
+        self._safe_ui(self._refresh_deck_status)
+
+    def set_vision_detections(self, events):
+        """Show a compact object summary from the active detector."""
+        counts = {}
+        for event in events or []:
+            label = getattr(event, "label", "object")
+            counts[label] = counts.get(label, 0) + 1
+        if counts:
+            summary = "OBJECTS: " + ", ".join(
+                f"{count}× {label}" for label, count in counts.items()
+            )
+            self.set_vision_signal(summary)
+
+    def open_vision_preview(self):
+        """Open a live preview fed by the vision camera thread (auto-starts camera if idle)."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.open_vision_preview)
+            return
+        if self._preview_window is not None and self._preview_window.winfo_exists():
+            self._preview_window.lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.title("SonuAI Vision Preview · Privacy Blur")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=self.col["bg"])
+        win.geometry("700x560")
+        win.resizable(True, True)
+        label = tk.Label(win, text="Opening camera…", bg=self.col["bg"],
+                         fg=self.col["text"], font=("Consolas", 11))
+        label.pack(fill="both", expand=True, padx=12, pady=12)
+        self._preview_window = win
+        self._preview_label = label
+        self.vision_preview_open = True
+        started_by_preview = [False]
+
+        def _ensure_cam():
+            try:
+                from actions.vision_gesture import _service as _vs
+                _vs.configure(player=self)
+                if not _vs.is_running:
+                    started_by_preview[0] = True
+                    msg = _vs.start("preview")
+                    if not _vs.is_running and self._preview_label is not None:
+                        self._safe_ui(lambda: self._preview_label and self._preview_label.configure(text=msg))
+            except Exception as exc:
+                self._safe_ui(lambda: self._preview_label and self._preview_label.configure(
+                    text=f"Camera error: {exc}"))
+
+        threading.Thread(target=_ensure_cam, daemon=True, name="SonuPreviewCamInit").start()
+
+        def close():
+            self.vision_preview_open = False
+            self._preview_window = None
+            self._preview_label = None
+            if started_by_preview[0] and not getattr(self, "arcade_open", False):
+                try:
+                    from actions.vision_gesture import _service as _vs
+                    with _vs._lock:
+                        cur_m = _vs._mode
+                    if cur_m == "preview":
+                        _vs.stop()
+                except Exception:
+                    pass
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW", close)
+
+    def set_vision_frame(self, frame):
+        """Receive one privacy-filtered BGR frame from the camera thread."""
+        if not self.vision_preview_open or frame is None:
+            return
+        self._safe_ui(self._render_vision_frame, frame)
+
+    def open_vision_arcade(self):
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.open_vision_arcade)
+            return
+        if self._arcade_window is not None and self._arcade_window.winfo_exists():
+            self._arcade_window.lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.title("SonuAI Vision Arcade · Local CV")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=self.col["bg"])
+        win.geometry("1100x760")
+        win.minsize(900, 620)
+        try:
+            win.state("zoomed")
+        except tk.TclError:
+            pass
+        toolbar = tk.Frame(win, bg=self.col["panel"])
+        toolbar.pack(fill="x", padx=10, pady=10)
+        for label, game in [("FACE FILTER", "face_filter"),
+                            ("GESTURE PONG", "gesture_pong"),
+                            ("ORB HUNT", "orb_hunt"),
+                            ("ROCK PAPER SCISSORS", "rps"),
+                            ("SHAPE CREATOR", "shape_creator"),
+                            ("FLOOR IS LAVA", "floor_lava"),
+                            ("PLANET EXPLORER", "planet_explorer"),
+                            ("WHIRLPOOL", "whirlpool"),
+                            ("LASER DEFENSE", "laser_defense"),
+                            ("ARPEGGIATOR", "arpeggiator")]:
+            tk.Button(toolbar, text=label, command=lambda g=game: self._start_arcade_game(g),
+                      bg=self.col["input"], fg=self.col["text"], activebackground=self.col["pri"],
+                      activeforeground=self.col["bg"], relief="flat", font=("Consolas", 9, "bold"),
+                      cursor="hand2").pack(side="left", padx=3, ipady=7)
+        label = tk.Label(win, text="Waiting for camera frames…", bg=self.col["bg"],
+                         fg=self.col["text"], font=("Consolas", 11))
+        label.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self._arcade_window, self._arcade_label = win, label
+        self.arcade_open = True
+        self._start_arcade_game("face_filter")
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command,
+                             args=("start vision gesture",), daemon=True).start()
+
+        def close():
+            self.arcade_open = False
+            self._arcade_window = None
+            self._arcade_label = None
+            self._arcade.stop()
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW", close)
+
+    def _start_arcade_game(self, game):
+        self._arcade.start(game)
+        self.write_log("SYS: Vision Arcade → " + game)
+
+    def set_arcade_signal(self, gesture: str, x: float = 0.5):
+        if not self.arcade_open:
+            return
+        self._safe_ui(self._apply_arcade_signal, gesture, x)
+
+    def set_arcade_pose(self, arms_raised: bool, lean: float = 0.0):
+        if not self.arcade_open:
+            return
+        self._safe_ui(self._arcade.on_pose, arms_raised, lean)
+
+    def _apply_arcade_signal(self, gesture, x):
+        self._arcade.on_gesture(gesture, x)
+
+    def set_arcade_frame(self, frame):
+        if not self.arcade_open or frame is None:
+            return
+        self._safe_ui(self._render_arcade_frame, frame)
+
+    def _render_arcade_frame(self, frame):
+        if self._arcade_label is None:
+            return
+        try:
+            import cv2
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            image = Image.fromarray(rgb)
+            target_w = max(420, self._arcade_label.winfo_width() - 24)
+            target_h = max(300, self._arcade_label.winfo_height() - 24)
+            image = ImageOps.fit(image, (target_w, target_h), method=Image.Resampling.LANCZOS,
+                                 centering=(0.5, 0.5))
+            draw = ImageDraw.Draw(image)
+            state = self._arcade.state
+            hud_h = max(88, image.height // 8)
+            title_font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", max(18, image.width // 55))
+            msg_font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", max(15, image.width // 72))
+            draw.rectangle((0, 0, image.width, hud_h), fill="#001520", outline="#00d4ff", width=3)
+            draw.text((24, 14), f"{state.game.upper()}   SCORE {state.score}   LIVES {state.lives}",
+                      fill="#8ffcff", font=title_font, stroke_width=2, stroke_fill="#001520")
+            extra = f"  ROUND {state.rounds}  STREAK {state.streak}" if state.rounds else ""
+            draw.text((24, 14 + title_font.size + 8), state.message + extra,
+                      fill="#ffcc00", font=msg_font, stroke_width=1, stroke_fill="#001520")
+            if state.game == "floor_lava":
+                draw.rectangle((0, int(image.height * 0.82), image.width, image.height), fill="#8b1900")
+                draw.text((24, int(image.height * 0.86)), "LAVA", fill="#ffcc00", font=title_font)
+            elif state.game == "planet_explorer":
+                cx, cy = int(image.width * 0.72), int(image.height * 0.55)
+                draw.ellipse((cx - 100, cy - 100, cx + 100, cy + 100), outline="#38bdf8", width=5)
+                px = cx - 100 + int(state.planet_x * 200)
+                draw.line((cx, cy, px, cy - 130), fill="#ffcc00", width=3)
+            elif state.game == "laser_defense":
+                x = int(state.hand_x * image.width)
+                draw.line((x, image.height - 30, x, 80), fill="#ff3366", width=4)
+            elif state.game == "arpeggiator":
+                for i, note in enumerate(("C", "D", "E", "G", "A")):
+                    x = 30 + i * 70
+                    bar = 35 if note == state.note else 15
+                    draw.rectangle((x, image.height - 50 - bar, x + 42, image.height - 50), fill="#00d4ff")
+                    draw.text((x + 12, image.height - 42), note, fill="#001520", font=msg_font)
+            elif state.game == "shape_creator":
+                cx, cy = int(state.hand_x * image.width), int(image.height * 0.55)
+                if state.shape == "circle":
+                    draw.ellipse((cx - 45, cy - 45, cx + 45, cy + 45), outline="#00d4ff", width=5)
+                elif state.shape == "square":
+                    draw.rectangle((cx - 45, cy - 45, cx + 45, cy + 45), outline="#00d4ff", width=5)
+                else:
+                    draw.polygon((cx, cy - 55, cx - 55, cy + 45, cx + 55, cy + 45), outline="#00d4ff")
+            elif state.game == "orb_hunt":
+                cx, cy = int(state.target_x * image.width), int(image.height * 0.55)
+                radius = max(24, 48 - state.level * 2)
+                draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
+                             fill="#ff4fd8", outline="#fff3ff", width=4)
+                draw.ellipse((cx - radius // 3, cy - radius // 3,
+                              cx + radius // 3, cy + radius // 3), fill="#ffe66d")
+            self._arcade_image = ImageTk.PhotoImage(image)
+            self._arcade_label.configure(image=self._arcade_image, text="")
+        except Exception:
+            pass
+
+    def _render_vision_frame(self, frame):
+        if self._preview_label is None:
+            return
+        try:
+            import cv2
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            image = Image.fromarray(rgb)
+            target_w = max(320, self._preview_label.winfo_width() - 24)
+            target_h = max(240, self._preview_label.winfo_height() - 24)
+            image = ImageOps.contain(image, (target_w, target_h), method=Image.Resampling.LANCZOS)
+            self._preview_image = ImageTk.PhotoImage(image)
+            self._preview_label.configure(image=self._preview_image, text="")
+        except Exception:
+            pass
+
+    def _apply_deck_theme(self):
+        for deck in (getattr(self, "_left_deck", None), getattr(self, "_right_deck", None)):
+            if deck is not None:
+                deck.configure(bg=self.col["panel"], highlightbackground=self.col["mid"])
+                for widget in deck.winfo_children():
+                    try:
+                        widget.configure(bg=self.col["panel"])
+                    except tk.TclError:
+                        pass
+        for btn in getattr(self, "_deck_buttons", []):
+            btn.configure(bg=self.col["input"], fg=self.col["text"],
+                          activebackground=self.col["pri"], activeforeground=self.col["bg"],
+                          highlightbackground=self.col["dim"])
+        self._refresh_deck_status()
+
+    # ── Persona / connection (called from main.py) ───────────────────────────
+
+    def set_persona(self, mode: str, mood: str, voice: str):
+        self.persona_mode  = mode or "normal"
+        self.persona_mood  = mood or "calm"
+        self.persona_voice = voice or "Aoede"
+
+    # ── Character / language chips ──────────────────────────────────────────
+    def set_character(self, cid: str, face_path: str = "", theme: str = ""):
+        """Swap face art + theme when the companion character changes."""
+        self.character_id = cid or ""
+        if face_path:
+            self._face_path = str(face_path)
+            self.face_path = self._face_path
+            self._load_face(face_path)
+        if theme and theme in THEMES and theme != self._theme:
+            self.set_theme(theme)
+        # highlight the active character chip
+        for k, b in getattr(self, "_char_btns", {}).items():
+            try:
+                if k == cid:
+                    b.configure(bg=self.col["pri"], fg=self.col["bg"])
+                else:
+                    b.configure(bg=self.col["input"], fg=self.col["text"])
+            except Exception:
+                pass
+        try:
+            if getattr(self, "_ui_ready", False):
+                self.write_log(f"CHARACTER: {str(cid).upper()} face/theme applied.")
+        except Exception:
+            pass
+
+    def set_language_chip(self, lang: str):
+        """Update the 🌐 language chip text (hi | en | bn)."""
+        lang = str(lang or "hi").lower()
+        if lang not in ("hi", "en", "bn"):
+            lang = "hi"
+        self._lang = lang
+        names = {"hi": "हिन्दी", "en": "English", "bn": "বাংলা"}
+        mv = getattr(self, "_lang_var", None)
+        if mv is not None:
+            try:
+                mv.set(names[lang] + " \u25be")
+            except Exception:
+                pass
+        btn = getattr(self, "_lang_btn", None)
+        if btn is not None:
+            try:
+                btn.configure(text=f"🌐 LANGUAGE: {names[lang]}")
+            except Exception:
+                pass
+        # Refresh composer placeholder to match newly chosen language
+        try:
+            self._ph_text = self._composer_active_placeholder()
+            if getattr(self, "_ph_active", False) and getattr(self, "_agent_power", True):
+                box = getattr(self, "_input_text", None)
+                if box is not None and box.winfo_exists():
+                    box.configure(state="normal")
+                    box.delete("1.0", "end")
+                    box.insert("1.0", self._ph_text, ("ph",))
+        except Exception:
+            pass
+
+    def set_connection(self, ok: bool):
+        self.connected  = bool(ok)
+        self.connecting = False
+
+    def set_connecting(self, on: bool = True):
+        self.connecting = bool(on)
+
+    # ── Smooth 8x-LANCZOS Circular Stage Controls (v1.6.1) ──────────────────
+
+    def _build_mute_button(self):
+        # Stage voice row: ♬ voice (40x40) · big mic (58x58) · ■ stop (40x40)
+        # Uses `self.col["panel"]` background so ZERO dark rectangular box appears
+        # on top of the companion stage card!
+        self._btn_hover = {"mute": False, "silent": False, "stop": False}
+        panel_bg = self.col["panel"]
+        self._mute_canvas = tk.Canvas(
+            self.root, width=58, height=58,
+            bg=panel_bg, highlightthickness=0, borderwidth=0, cursor="hand2")
+        self._mute_canvas.bind("<Button-1>", lambda e: self._toggle_mute())
+        self._mute_canvas.bind("<Enter>", lambda e: self._set_stage_btn_hover("mute", True))
+        self._mute_canvas.bind("<Leave>", lambda e: self._set_stage_btn_hover("mute", False))
+
+        self._silent_canvas = tk.Canvas(
+            self.root, width=40, height=40,
+            bg=panel_bg, highlightthickness=0, borderwidth=0, cursor="hand2")
+        self._silent_canvas.bind("<Button-1>", lambda e: self._toggle_silent_mode())
+        self._silent_canvas.bind("<Enter>", lambda e: self._set_stage_btn_hover("silent", True))
+        self._silent_canvas.bind("<Leave>", lambda e: self._set_stage_btn_hover("silent", False))
+
+        self._stop_canvas = tk.Canvas(
+            self.root, width=40, height=40,
+            bg=panel_bg, highlightthickness=0, borderwidth=0, cursor="hand2")
+        self._stop_canvas.bind("<Button-1>", lambda e: self._toggle_stop())
+        self._stop_canvas.bind("<Enter>", lambda e: self._set_stage_btn_hover("stop", True))
+        self._stop_canvas.bind("<Leave>", lambda e: self._set_stage_btn_hover("stop", False))
+
+        for _w in (self._mute_canvas, self._silent_canvas, self._stop_canvas):
+            _w.place(x=-300, y=-300)
+        self._draw_mute_button()
+        self._draw_silent_button()
+        self._draw_stop_button()
+
+    def _set_stage_btn_hover(self, which: str, val: bool):
+        hb = getattr(self, "_btn_hover", None)
+        if hb is None:
+            self._btn_hover = hb = {"mute": False, "silent": False, "stop": False}
+        if hb.get(which) == val:
+            return
+        hb[which] = val
+        if which == "mute":
+            self._draw_mute_button()
+        elif which == "silent":
+            self._draw_silent_button()
+        elif which == "stop":
+            self._draw_stop_button()
+
+    def _draw_silent_button(self):
+        c = getattr(self, "_silent_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        col = self.col
+        p_on = getattr(self, "_agent_power", True)
+        hov = bool(getattr(self, "_btn_hover", {}).get("silent", False)) and p_on
+        c.configure(bg=col["panel"], cursor="hand2" if p_on else "arrow")
+        on = p_on and (not self.silent_mode)
+        ring = col["pri"] if on else (col["mutcol"] if p_on else col["mid"])
+        fill = "#281729" if (hov and on) else ("#211322" if on else col["input"])
+        fg = col["pri"] if on else col["dim"]
+        slash = "" if on else (col["mutcol"] if p_on else col["dim"])
+        photo = _icons.circle_control_photo(
+            "chime", size=40, fill_hex=fill, ring_hex=ring, icon_hex=fg,
+            slash_hex=slash, glow_hex=col["pri"] if (hov or on) else "",
+            surface_bg=col["panel"], hovered=hov, master=self.root,
+        )
+        if photo is not None:
+            self._silent_btn_img = photo
+            c.create_image(20, 20, image=photo)
+            return
+        c.create_oval(3, 3, 37, 37, outline=ring, fill=fill, width=2)
+        c.create_oval(14, 24, 20, 30, fill=fg, outline="")
+        c.create_line(20, 27, 20, 12, fill=fg, width=2)
+        c.create_line(20, 12, 26, 15, fill=fg, width=2, capstyle="round")
+        if slash:
+            c.create_line(11, 11, 29, 29, fill=slash, width=2, capstyle="round")
+
+    def _toggle_silent_mode(self):
+        if not getattr(self, "_agent_power", True):
+            return
+        # Voice output mute only — NEVER text-only; mic stays live.
+        self.silent_mode = not self.silent_mode
+        self._draw_silent_button()
+        if not self.muted and not self.speaking:
+            self.set_state("LISTENING")
+        self.write_log("SYS: Voice output muted." if self.silent_mode
+                       else "SYS: Voice output restored.")
+
+    def _draw_mute_button(self):
+        """Smooth 8x-LANCZOS circular mic control — zero jagged edges or dark box."""
+        c = self._mute_canvas
+        c.delete("all")
+        col = self.col
+        p_on = getattr(self, "_agent_power", True)
+        hov = bool(getattr(self, "_btn_hover", {}).get("mute", False)) and p_on
+        c.configure(bg=col["panel"], cursor="hand2" if p_on else "arrow")
+        if not p_on:
+            ring, body, slash_col, glow_col = col["mid"], "#1d1220", col["mutcol"], ""
+            mic_fg = col["dim"]
+        elif self.muted:
+            ring, body, slash_col, glow_col = col["mutcol"], "#2a101b", col["mutcol"], col["mutcol"]
+            mic_fg = col["mutcol"]
+        else:
+            ring = "#ff85b3" if hov else col["pri"]
+            body = "#ff7aa8" if hov else col["pri"]
+            slash_col = ""
+            glow_col = col["pri"]
+            mic_fg = col["bg"]
+        photo = _icons.circle_control_photo(
+            "mic", size=58, fill_hex=body, ring_hex=ring, icon_hex=mic_fg,
+            slash_hex=slash_col, glow_hex=glow_col,
+            surface_bg=col["panel"], hovered=hov, master=self.root,
+        )
+        if photo is not None:
+            self._mute_btn_img = photo
+            c.create_image(29, 29, image=photo)
+            return
+        c.create_oval(3, 3, 55, 55, outline=ring, fill=body, width=2)
+        cx = 29
+        c.create_oval(cx - 6, 15, cx + 6, 27, fill=mic_fg, outline="")
+        c.create_rectangle(cx - 6, 21, cx + 6, 27, fill=mic_fg, outline="")
+        c.create_arc(cx - 11, 18, cx + 11, 36, start=0, extent=-180,
+                     style="arc", outline=mic_fg, width=2)
+        c.create_line(cx, 36, cx, 41, fill=mic_fg, width=2)
+        c.create_line(cx - 8, 41, cx + 8, 41, fill=mic_fg, width=2)
+        if slash_col:
+            c.create_line(15, 15, 43, 43, fill=slash_col, width=3, capstyle="round")
+
+    def _toggle_mute(self):
+        if not getattr(self, "_agent_power", True):
+            self.write_log("SYS: Agent is OFF — press PC AGENT ON first.")
+            return
+        self.muted = not self.muted
+        self._draw_mute_button()
+        self._refresh_mini_dock()
+        if self.muted:
+            self.set_state("MUTED")
+            self.write_log("SYS: Microphone muted.")
+        else:
+            self.set_state("LISTENING")
+            self.write_log("SYS: Microphone active.")
+
+    # ── Keyboard input ────────────────────────────────────────────────────────
+
+
+    def _draw_stop_button(self):
+        c = getattr(self, "_stop_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        col = self.col
+        p_on = getattr(self, "_agent_power", True)
+        hov = bool(getattr(self, "_btn_hover", {}).get("stop", False)) and p_on
+        c.configure(bg=col["panel"], cursor="hand2" if p_on else "arrow")
+        ring = col["acc2"] if hov else (col["pri"] if (p_on and self.speaking) else col["mid"])
+        fill = "#291828" if hov else ("#221423" if p_on else col["input"])
+        fg = col["pri"] if (p_on and (hov or self.speaking)) else (col["text"] if p_on else col["dim"])
+        photo = _icons.circle_control_photo(
+            "stop", size=40, fill_hex=fill, ring_hex=ring, icon_hex=fg,
+            slash_hex="", glow_hex=col["acc2"] if (hov or self.speaking) else "",
+            surface_bg=col["panel"], hovered=hov, master=self.root,
+        )
+        if photo is not None:
+            self._stop_btn_img = photo
+            c.create_image(20, 20, image=photo)
+            return
+        c.create_oval(3, 3, 37, 37, outline=ring, fill=fill, width=2)
+        c.create_rectangle(14, 14, 26, 26, fill=fg, outline="")
+
+    def _toggle_stop(self):
+        if not getattr(self, "_agent_power", True):
+            return
+        try:
+            if callable(getattr(self, "on_stop", None)):
+                self.on_stop()
+        except Exception:
+            pass
+        self.write_log("SYS: Stopped.")
+        if not self.muted:
+            self.set_state("LISTENING")
+    def _on_bg_click(self, event):
+        """Hit-test template controls drawn on the background canvas."""
+        hit = getattr(self, "_hit", None) or {}
+        x, y = event.x, event.y
+
+        def inside(r):
+            return bool(r) and r[0] <= x <= r[2] and r[1] <= y <= r[3]
+
+        if inside(hit.get("char")):
+            self._orb_mode = False
+        elif inside(hit.get("orb")):
+            self._orb_mode = True
+        elif inside(hit.get("titon")):
+            self._open_developer_link()
+        elif inside(hit.get("stop_active_tasks")):
+            try:
+                from core.automation.task_supervisor import get_task_supervisor
+                stopped = get_task_supervisor().stop_by_domain("all")
+                if stopped:
+                    self.write_log(f"SYS: \U0001f6d1 Stopped {stopped} active background task(s).")
+            except Exception:
+                pass
+
+    def _update_geo(self):
+        """Recompute Rose zone geometry (GPU Studio stage avatar + lowered controls)."""
+        W, H = self.W, self.H
+        wx0, wx1 = self.SBW, W - self.CHW
+        self._wx0, self._wx1 = wx0, wx1
+        ct, cb = 96, H - 64
+        self._card = (wx0 + 14, ct, wx1 - 14, cb)
+        stage_w = max(200, wx1 - wx0)
+        card_h = max(320, cb - ct)
+
+        # Anchor greeting + wave + mic controls cleanly in the lower section of the card
+        # (with #speechReadiness box removed, controls sit comfortably lower with zero crowding!)
+        self._hint_y = cb - 50
+        self._btn_y  = self._hint_y - 54
+        self._wy     = self._btn_y - 26
+        self._iy     = self._wy - 56
+        self._fy     = self._iy - 12
+
+        # Center GPU Studio Avatar + 3 Concentric Orbital Rings (1.62x radius) in upper stage
+        avail_stage_h = max(180, (self._iy - 16) - (ct + 32))
+        max_face_by_orbit = int((avail_stage_h / 1.72))
+        self.FACE_SZ = max(132, min(int(stage_w * 0.28), int(card_h * 0.30), max_face_by_orbit, 224))
+        self.FCX = (wx0 + wx1) // 2
+        self.FCY = ct + 32 + avail_stage_h // 2
+        if hasattr(self, "pulse_r"):
+            self.pulse_r = [0.0, self.FACE_SZ * 0.26, self.FACE_SZ * 0.52]
+
+    # ── i18n table (hi / bn / en) — SONU AI live greetings ──
+    _I18N = {
+        "hi": ("नमस्ते, मैं SONU AI हूँ।",
+               "सोचने से करने तक, आपके साथ।"),
+        "bn": ("নমস্কার, আমি SONU AI।",
+               "ভাবনা থেকে কাজে, আপনার পাশে।"),
+        "en": ("Hello, I\u2019m SONU AI.",
+               "From a little thought to a little more done."),
+    }
+    _I18N_WELCOME = {
+        "hi": "नमस्ते! मैं SONU AI हूँ — आवाज़, पीसी और मोबाइल कंट्रोल के लिए हमेशा तैयार।",
+        "bn": "নমস্কার! আমি SONU AI — ভয়েস, পিসি এবং মোবাইল কন্ট্রোলের জন্য সবসময় প্রস্তুত।",
+        "en": "Hello! I am SONU AI — always running and ready for voice, PC, and mobile control.",
+    }
+
+    def _greeting_pair(self):
+        lang = getattr(self, "_lang", "hi")
+        g, s = self._I18N.get(lang, self._I18N["hi"])
+        return g, s
+
+    def _welcome_line(self):
+        lang = getattr(self, "_lang", "hi")
+        return self._I18N_WELCOME.get(lang, self._I18N_WELCOME["hi"])
+
+    def _voice_status_text(self):
+        """Template #speechReadiness — live speaker status."""
+        try:
+            if getattr(self, "_state", "") == "OFF":
+                return "Agent off \u2014 press ON to wake Sonu."
+            if getattr(self, "silent_mode", False):
+                return "Voice output muted \u2014 text replies stay on."
+            if getattr(self, "muted", False):
+                return "Microphone off \u2014 spoken replies still work."
+            return "Speaker ready \u2014 default output @ 24000 Hz."
+        except Exception:
+            return "Voice configuration not yet received."
+
+    def _build_chat_column(self):
+        """Rose right column: Conversation header, smooth vector chips, organized transcript."""
+        col = self.col
+        self.log_frame = tk.Frame(self.root, bg=col["panel"],
+                                  highlightbackground=col["mid"],
+                                  highlightthickness=1)
+        head = tk.Frame(self.log_frame, bg=col["panel"])
+        head.pack(fill="x", padx=14, pady=(14, 2))
+        _hl = tk.Frame(head, bg=col["panel"])
+        _hl.pack(side="left", fill="x", expand=True)
+        tk.Label(_hl, text="Conversation", bg=col["panel"], fg=col["text"],
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        tk.Label(_hl, text="Live Voice, PC & Mobile Transcript",
+                 bg=col["panel"], fg=col["dim"],
+                 font=("Segoe UI", 8)).pack(anchor="w")
+
+        self._chat_ui_icons = {}
+        try:
+            self._chat_ui_icons["plus"] = _icons.glyph_photo("plus", 15, col["text"], col["input"], master=self.root)
+            self._chat_ui_icons["gemini"] = _icons.glyph_photo("\u2728", 13, col["pri"], col["input"], master=self.root)
+            self._chat_ui_icons["dot_on"] = _icons.glyph_photo("dot_on", 13, col["green"], col["input"], master=self.root)
+            self._chat_ui_icons["dot_off"] = _icons.glyph_photo("dot_off", 13, col["mutcol"], col["input"], master=self.root)
+            self._chat_ui_icons["ai_badge"] = _icons.glyph_photo("ai_badge", 15, col["pri"], col["panel"], master=self.root)
+            self._chat_ui_icons["user_badge"] = _icons.glyph_photo("user_badge", 15, "#7dd3fc", col["panel"], master=self.root)
+            self._chat_ui_icons["sys_badge"] = _icons.glyph_photo("sys_badge", 13, col["acc2"], col["panel"], master=self.root)
+        except Exception:
+            self._chat_ui_icons = {}
+
+        _plus_ic = self._chat_ui_icons.get("plus")
+        if _plus_ic is not None:
+            tk.Button(head, image=_plus_ic, command=self._on_new_chat,
+                      bg=col["input"], fg=col["text"], relief="flat",
+                      borderwidth=0, cursor="hand2", padx=7, pady=7,
+                      activebackground=col["pri"], activeforeground=col["bg"],
+                      highlightthickness=1,
+                      highlightbackground=col["mid"]).pack(side="right")
+        else:
+            tk.Button(head, text="+", command=self._on_new_chat,
+                      bg=col["input"], fg=col["text"], relief="flat",
+                      borderwidth=0, cursor="hand2", font=("Segoe UI", 12, "bold"),
+                      activebackground=col["pri"], activeforeground=col["bg"],
+                      highlightthickness=1,
+                      highlightbackground=col["mid"]).pack(side="right")
+
+        chips = tk.Frame(self.log_frame, bg=col["panel"])
+        chips.pack(fill="x", padx=14, pady=(8, 6))
+        _gem_ic = self._chat_ui_icons.get("gemini")
+        tk.Button(chips, text=" Gemini", image=_gem_ic, compound="left",
+                  command=self._open_settings,
+                  bg=col["input"], fg=col["acc2"], relief="flat",
+                  borderwidth=0, cursor="hand2",
+                  font=("Segoe UI", 8, "bold"), padx=9, pady=4,
+                  activebackground=col["pri"], activeforeground=col["bg"],
+                  highlightthickness=1,
+                  highlightbackground=col["mid"]).pack(side="left", padx=(0, 6))
+        _dot_off = self._chat_ui_icons.get("dot_off")
+        self._agent_chip = tk.Button(
+            chips, text=" PC AGENT OFF", image=_dot_off, compound="left",
+            command=self._toggle_agent_chip,
+            bg=col["input"], fg=col["acc2"], relief="flat",
+            borderwidth=0, cursor="hand2",
+            font=("Segoe UI", 8, "bold"), padx=9, pady=4,
+            activebackground=col["pri"], activeforeground=col["bg"],
+            highlightthickness=1,
+            highlightbackground=col["mid"])
+        self._agent_chip.pack(side="left", padx=(0, 6))
+        self.log_text = tk.Text(self.log_frame, fg=col["text"],
+                                bg=col["panel"],
+                                insertbackground=col["text"], borderwidth=0,
+                                wrap="word", font=("Segoe UI", 10), padx=10, pady=6)
+        self.log_text.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.log_text.configure(state="disabled")
+        self.log_text.tag_config("you_hdr", foreground="#7dd3fc",
+                                 font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
+        self.log_text.tag_config("you", foreground="#f4eff2",
+                                 font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
+        self.log_text.tag_config("ai_hdr", foreground=col["pri"],
+                                 font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
+        self.log_text.tag_config("ai", foreground="#f5dce4",
+                                 font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
+        self.log_text.tag_config("sys", foreground=col["acc2"],
+                                 font=("Segoe UI", 8), lmargin1=8, lmargin2=20, spacing1=5, spacing3=5)
+        self.log_text.tag_config("err", foreground=col["red"],
+                                 font=("Segoe UI", 9), lmargin1=6, lmargin2=20, spacing1=4, spacing3=4)
+        self.log_text.tag_config("day", justify="center",
+                                 foreground=col["dim"], font=("Consolas", 7), spacing1=2, spacing3=6)
+        self.log_text.tag_config("meta", foreground=col["pri"],
+                                 font=("Segoe UI", 9, "bold"), spacing1=4, spacing3=2)
+        self.log_text.tag_config("msg", foreground=col["text"],
+                                 font=("Segoe UI", 9), lmargin1=22, lmargin2=22, spacing3=6)
+        self.log_text.tag_config("sugg", foreground=col["pri"],
+                                 font=("Segoe UI", 8), lmargin1=22, spacing1=2, spacing3=3)
+        self._seed_conversation()
+
+    # ── chat seeding / new chat / clean transcript (v2.5.4) ──
+
+    def _seed_conversation(self):
+        t = self.log_text
+        try:
+            self._stream_active = False
+            t.configure(state="normal")
+            t.delete("1.0", "end")
+            _ai_ic = getattr(self, "_chat_ui_icons", {}).get("ai_badge")
+            if _ai_ic is not None:
+                t.image_create("end", image=_ai_ic, padx=3)
+            t.insert("end", " SONU AI\n", ("meta",))
+            _wl = self._welcome_line()
+            t.insert("end", _wl + "\n\n", ("msg",))
+            self._seed_btn_icons = []
+            t.configure(state="disabled")
+        except Exception:
+            try:
+                t.configure(state="disabled")
+            except Exception:
+                pass
+
+    def _on_new_chat(self):
+        try:
+            self._seed_conversation()
+        except Exception:
+            pass
+
+    def _use_suggestion(self, text):
+        try:
+            if text == "__voice__":
+                self._toggle_mute()
+                return
+            if text == "__tools__":
+                self._open_tools()
+                return
+            if text == "__provider__":
+                self._open_settings()
+                return
+            self._ph_active = False
+            self._input_text.delete("1.0", "end")
+            self._input_text.insert("1.0", text)
+            self._on_input_submit()
+        except Exception:
+            pass
+
+    def _toggle_agent_chip(self):
+        """PC AGENT chip = the live-agent master switch (ON ↔ OFF)."""
+        if not callable(getattr(self, "on_agent_control", None)):
+            # No live engine attached (preview) — mirror locally.
+            self.set_agent_power(not self._agent_power)
+            return
+        if self._agent_power:
+            self.on_agent_control("off")
+        else:
+            self.on_agent_control("on")
+
+    def _build_topbar_controls(self):
+        """Rose top-right controls: language <select> + Settings gear."""
+        col = self.col
+        self._lang_var = tk.StringVar(master=self.root, value="\u0939\u093f\u0928\u094d\u0926\u0940 \u25be")
+        self._lang_menu = tk.OptionMenu(
+            self.root, self._lang_var,
+            "\u0939\u093f\u0928\u094d\u0926\u0940 \u25be",
+            "English \u25be", "\u09ac\u09be\u0982\u09b2\u09be \u25be",
+            command=self._on_lang_pick)
+        self._lang_menu.configure(bg=col["input"], fg=col["text"],
+                                  activebackground=col["pri"],
+                                  activeforeground=col["bg"],
+                                  relief="flat", borderwidth=0,
+                                  indicatoron=False,
+                                  highlightthickness=1,
+                                  highlightbackground=col["mid"],
+                                  font=("Segoe UI", 9), cursor="hand2",
+                                  width=10, anchor="w", padx=10)
+        # v1.5.2: original glyphs restored (\u2699 / \u26f6) — smooth.
+        self._topbar_icons = {}
+        try:
+            self._topbar_icons["gear"] = _icons.glyph_photo(
+                "\u2699", 16, col["text"], master=self.root)
+            self._topbar_icons["expand"] = _icons.glyph_photo(
+                "\u26f6", 16, col["text"], master=self.root)
+        except Exception:
+            self._topbar_icons = {}
+        _gear_kw = dict(command=self._open_settings, bg=col["input"],
+                        fg=col["text"], activebackground=col["pri"],
+                        activeforeground=col["bg"], relief="flat",
+                        borderwidth=0, highlightthickness=1,
+                        highlightbackground=col["mid"], cursor="hand2")
+        _fs_kw = dict(command=self._toggle_fullscreen, bg=col["input"],
+                      fg=col["text"], activebackground=col["pri"],
+                      activeforeground=col["bg"], relief="flat",
+                      borderwidth=0, highlightthickness=1,
+                      highlightbackground=col["mid"], cursor="hand2")
+        if self._topbar_icons:
+            self._settings_btn = tk.Button(self.root,
+                                           image=self._topbar_icons["gear"],
+                                           **_gear_kw)
+            self._fs_btn = tk.Button(self.root,
+                                     image=self._topbar_icons["expand"],
+                                     **_fs_kw)
+        else:
+            self._settings_btn = tk.Button(self.root, text="\u2699",
+                                           font=("Segoe UI", 13, "bold"),
+                                           width=3, **_gear_kw)
+            self._fs_btn = tk.Button(self.root, text="\u26f6",
+                                     font=("Segoe UI", 13, "bold"),
+                                     width=3, **_fs_kw)
+        self._gpu_engine = None
+        self._gpu_btn = tk.Button(
+            self.root,
+            text="\u2726 GPU 60FPS",
+            command=self.launch_gpu_studio,
+            bg=col["input"],
+            fg=col["pri"],
+            activebackground=col["pri"],
+            activeforeground=col["bg"],
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=col["mid"],
+            font=("Consolas", 8, "bold"),
+            cursor="hand2",
+        )
+
+    def launch_gpu_studio(self):
+        """Launch or focus the hardware-accelerated 60-120 FPS WebGL/Canvas2D
+        GPU Studio companion window (Roadmap #2)."""
+        try:
+            from core.ui.gpu_engine import GPUStudioEngine
+            if getattr(self, "_gpu_engine", None) is None:
+                self._gpu_engine = GPUStudioEngine(self)
+            res = self._gpu_engine.launch()
+            if res.get("ok"):
+                self.write_log(
+                    f"SYS: GPU-Accelerated 60FPS Studio active ({res.get('engine', 'gpu')})."
+                )
+        except Exception as e:
+            self.write_log(f"SYS: GPU Studio launch failed — {e}")
+
+    def _on_lang_pick(self, label=None):
+        label = (label or self._lang_var.get()).replace(" \u25be", "").strip()
+        names = {"\u0939\u093f\u0928\u094d\u0926\u0940": "hi", "English": "en",
+                 "\u09ac\u09be\u0982\u09b2\u09be": "bn"}
+        lang = names.get(label, "hi")
+        if lang == getattr(self, "_lang", "hi"):
+            return
+        self.write_log(f"SYS: Switching language \u2192 {lang}\u2026")
+        if self.on_language_switch:
+            threading.Thread(target=self.on_language_switch, args=(lang,),
+                             daemon=True).start()
+
+    def _open_settings(self, initial_tab: str = "general"):
+        """Settings dialog: General/AI keys + Telegram Bot + Connected Apps (900x600)."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_settings, initial_tab)
+            return
+        col = self.col
+        win = getattr(self, "_settings_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.deiconify()
+                    win.lift()
+                    if initial_tab in ("general", "telegram", "apps") and hasattr(self, "_settings_switch_tab"):
+                        self._settings_switch_tab(initial_tab)
+                    return
+            except Exception:
+                pass
+        win = tk.Toplevel(self.root)
+        self._settings_win = win
+        win.title("Sonu AI Agent \u2014 Settings")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=col["bg"])
+        win.resizable(False, False)
+        w, h = 900, 600      # v1.5.0: same page size as Projects
+        win.geometry(f"{w}x{h}+{max(20, self.W // 2 - w // 2)}+"
+                     f"{max(12, self.H // 2 - h // 2)}")
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+
+        # ── 900×600 fixed page — two columns, NO scrollbar (v1.6.0) ──
+        head = tk.Frame(win, bg=col["bg"])
+        head.pack(fill="x", padx=16, pady=(6, 1))
+        tk.Label(head, text="SETTINGS", bg=col["bg"], fg=col["pri"],
+                 font=("Consolas", 13, "bold")).pack(side="left")
+        tk.Label(head, text="Your companion. Your rules.",
+                 bg=col["bg"], fg=col["text"],
+                 font=("Segoe UI", 11)).pack(side="left", padx=(12, 0))
+
+        # Section tab switcher (General & AI | Apps | Telegram Bot) — zero height increase!
+        tab_bar = tk.Frame(head, bg=col["bg"])
+        tab_bar.pack(side="right")
+        self._set_tab_general_btn = tk.Button(
+            tab_bar, text="\u2699 General & AI",
+            command=lambda: _switch_tab("general"),
+            bg=col["pri"], fg="#120b14",
+            activebackground=col["acc2"], activeforeground="#120b14",
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+            cursor="hand2", padx=10, pady=1)
+        self._set_tab_general_btn.pack(side="left", padx=(0, 6))
+        self._set_tab_apps_btn = tk.Button(
+            tab_bar, text="\U0001f310 Apps",
+            command=lambda: _switch_tab("apps"),
+            bg=col["input"], fg=col["text"],
+            activebackground=col["pri"], activeforeground="#120b14",
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+            cursor="hand2", padx=10, pady=1)
+        self._set_tab_apps_btn.pack(side="left", padx=(0, 6))
+        self._set_tab_tg_btn = tk.Button(
+            tab_bar, text="\u2708 Telegram Bot",
+            command=lambda: _switch_tab("telegram"),
+            bg=col["input"], fg=col["text"],
+            activebackground=col["pri"], activeforeground="#120b14",
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+            cursor="hand2", padx=10, pady=1)
+        self._set_tab_tg_btn.pack(side="left")
+
+        # Pack Close/Done footer FIRST (side="bottom") so buttons never clip
+        drow = tk.Frame(win, bg=col["bg"])
+        drow.pack(side="bottom", fill="x", padx=16, pady=(1, 4))
+        tk.Button(drow, text="Close", command=win.destroy, bg=col["input"],
+                  fg=col["text"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  highlightthickness=1, highlightbackground=col["mid"],
+                  font=("Segoe UI", 9), cursor="hand2",
+                  padx=16, pady=2).pack(side="left")
+        tk.Button(drow, text="\U0001f310 Connected Apps",
+                  command=lambda: _switch_tab("apps"),
+                  bg=col["input"], fg=col["acc2"],
+                  activebackground=col["pri"], activeforeground="#120b14",
+                  relief="flat", borderwidth=0, highlightthickness=1,
+                  highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+                  cursor="hand2", padx=12, pady=2).pack(side="left", padx=(10, 0))
+        tk.Button(drow, text="\u2708 Telegram Bot Setup",
+                  command=lambda: _switch_tab("telegram"),
+                  bg=col["input"], fg=col["acc2"],
+                  activebackground=col["pri"], activeforeground="#120b14",
+                  relief="flat", borderwidth=0, highlightthickness=1,
+                  highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+                  cursor="hand2", padx=12, pady=2).pack(side="left", padx=(8, 0))
+        tk.Button(drow, text="Done", command=win.destroy, bg=col["pri"],
+                  fg="#120b14", activebackground=col["acc2"],
+                  activeforeground="#120b14", relief="flat", borderwidth=0,
+                  highlightthickness=1, highlightbackground=col["mid"],
+                  font=("Segoe UI", 9, "bold"), cursor="hand2",
+                  padx=18, pady=2).pack(side="right")
+
+        body = tk.Frame(win, bg=col["bg"])
+        body.pack(fill="both", expand=True)
+
+        def _switch_tab(tab_name: str):
+            for ch in body.winfo_children():
+                ch.destroy()
+            tname = tab_name if tab_name in ("general", "telegram", "apps") else "general"
+            self._settings_active_tab = tname
+            for btn, bkey in (
+                (self._set_tab_general_btn, "general"),
+                (self._set_tab_apps_btn, "apps"),
+                (self._set_tab_tg_btn, "telegram"),
+            ):
+                on = (tname == bkey)
+                btn.configure(
+                    bg=col["pri"] if on else col["input"],
+                    fg="#120b14" if on else col["text"],
+                )
+            if tname == "telegram":
+                self._build_settings_telegram_tab(body)
+            elif tname == "apps":
+                self._build_settings_apps_tab(body)
+            else:
+                _build_general_tab()
+
+        self._settings_switch_tab = _switch_tab
+
+        def _build_general_tab():
+            body.columnconfigure(0, weight=1, uniform="scol")
+            body.columnconfigure(1, weight=1, uniform="scol")
+            body.rowconfigure(0, weight=1)
+            left_col = tk.Frame(body, bg=col["bg"])
+            left_col.grid(row=0, column=0, sticky="nsew", padx=(16, 7))
+            right_col = tk.Frame(body, bg=col["bg"])
+            right_col.grid(row=0, column=1, sticky="nsew", padx=(7, 16))
+            self._populate_general_settings(left_col, right_col)
+
+        _switch_tab(initial_tab if initial_tab in ("general", "telegram", "apps") else "general")
+
+    def _populate_general_settings(self, left_col, right_col):
+        col = self.col
+        inner = left_col            # sections 1-4 build into the left column
+
+        # ── Intelligence: Gemini API key ──────────────────────────────────
+        sec = tk.Frame(inner, bg=col["panel"], highlightbackground=col["mid"],
+                       highlightthickness=1)
+        sec.pack(fill="x", pady=(2, 2))
+        tk.Label(sec, text="1 \u00b7 Gemini API key",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(4, 1))
+        tk.Label(sec,
+                 text="Free key: aistudio.google.com/apikey",
+                 bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+                 wraplength=400, justify="left").pack(anchor="w", padx=14)
+        self._set_api_entry = tk.Entry(
+            sec, show="*", font=("Consolas", 10), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            highlightcolor=col["pri"])
+        self._set_api_entry.pack(fill="x", padx=14, pady=(3, 2), ipady=3)
+        # ── Gemini text model: dropdown of FREE Gemini models ────────────
+        # Text/agent work only — the voice session model stays fixed so
+        # picking a different model can never break sound/voice.
+        try:
+            from providers import (GEMINI_TEXT_MODELS as _GT_MODELS,
+                                   load_config as _gcfg)
+        except Exception:
+            _GT_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash",
+                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+            _gcfg = None
+        mrowA = tk.Frame(sec, bg=col["panel"])
+        mrowA.pack(fill="x", padx=14, pady=(0, 2))
+        tk.Label(mrowA, text="Model", bg=col["panel"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="left")
+        _gmodels = list(_GT_MODELS)
+        _gcur = _GT_MODELS[0]
+        try:
+            if _gcfg is not None:
+                _gcur = _gcfg().get("gemini_text_model") or _GT_MODELS[0]
+                if _gcur and _gcur not in _gmodels:
+                    _gmodels.insert(0, _gcur)
+        except Exception:
+            pass
+        self._gemini_model_var = tk.StringVar(master=self.root, value=_gcur)
+        self._gemini_model_menu = tk.OptionMenu(
+            mrowA, self._gemini_model_var, *_gmodels,
+            command=self._settings_pick_gemini_model)
+        self._gemini_model_menu.configure(
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            font=("Consolas", 9), cursor="hand2")
+        self._gemini_model_menu.pack(side="left", padx=(6, 0), fill="x",
+                                     expand=True, ipady=1)
+        try:
+            self._gemini_model_menu["menu"].configure(
+                bg=col["input"], fg=col["text"],
+                activebackground=col["pri"], activeforeground=col["bg"],
+                font=("Consolas", 9))
+        except Exception:
+            pass
+        row = tk.Frame(sec, bg=col["panel"])
+        row.pack(fill="x", padx=14, pady=(1, 4))
+        tk.Button(row, text="SAVE KEY", command=self._settings_save_api,
+                  bg=col["bg"], fg=col["pri"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  font=("Segoe UI", 9, "bold"), cursor="hand2",
+                  padx=10, pady=3).pack(side="left")
+        tk.Button(row, text="Gemini \u2197",
+                  command=lambda: self._open_url(
+                      "https://aistudio.google.com/apikey"),
+                  bg=col["input"], fg=col["text"],
+                  activebackground=col["pri"], activeforeground=col["bg"],
+                  relief="flat", borderwidth=0, highlightthickness=1,
+                  highlightbackground=col["mid"],
+                  font=("Segoe UI", 9), cursor="hand2",
+                  padx=10, pady=3).pack(side="left", padx=(8, 0))
+        self._api_status = tk.Label(row, text="", bg=col["panel"],
+                                    fg=col["green"], font=("Segoe UI", 9))
+        self._api_status.pack(side="left", padx=10)
+        try:
+            if self._api_keys_exist():
+                _lock_note = ""
+                try:
+                    # v1.5.6 (Phase-A): show that keys are DPAPI-encrypted.
+                    from core.security import keyring as _kr
+                    if _kr.file_is_secured(API_FILE):
+                        _lock_note = " \U0001F512 DPAPI"
+                except Exception:
+                    pass
+                self._api_status.configure(
+                    text="\u2713 key saved \u2014 type to replace"
+                         + _lock_note,
+                    fg=col["green"])
+        except Exception:
+            pass
+
+        # ── Privacy: live screen visibility (v1.5.6, INV-3) ──────────────
+        # OFF stops the screen feed entirely; voice/text keep working.
+        # Default ON — seeing the screen is how the agent follows
+        # instructions (the v1.5.2 live-screen contract).
+        secPriv = tk.Frame(inner, bg=col["panel"], highlightbackground=col["mid"],
+                           highlightthickness=1)
+        secPriv.pack(fill="x", pady=1)
+        tk.Label(secPriv, text="Privacy \u00b7 screen visibility",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(2, 0))
+        prow = tk.Frame(secPriv, bg=col["panel"])
+        prow.pack(fill="x", padx=14, pady=(0, 2))
+        _sv = True
+        try:
+            import user_profile as _up
+            _sv = bool(_up.get_profile().get("privacy_screen_visible", True))
+        except Exception:
+            pass
+        self._screen_vis_var = tk.BooleanVar(master=self.root, value=_sv)
+        tk.Checkbutton(prow, text="Let Sonu see my screen live", borderwidth=0, highlightthickness=0,
+                       variable=self._screen_vis_var, bg=col["panel"],
+                       fg=col["text"], selectcolor=col["input"],
+                       activebackground=col["panel"],
+                       activeforeground=col["text"],
+                       font=("Segoe UI", 9), cursor="hand2",
+                       command=self._settings_toggle_screen).pack(side="left")
+        self._privacy_status = tk.Label(prow, text="", bg=col["panel"],
+                                        fg=col["green"], font=("Segoe UI", 9))
+        self._privacy_status.pack(side="right")
+
+
+        # ── Agent brain: Google (default) / Groq ─────────────────────────
+        # Dual-provider router: voice+vision always Google; Groq only
+        # handles plan + heavy agent text when enabled. Default OFF.
+        secB = tk.Frame(inner, bg=col["panel"], highlightbackground=col["mid"],
+                        highlightthickness=1)
+        secB.pack(fill="x", pady=2)
+        tk.Label(secB, text="2 \u00b7 Agent brain (dual API)",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(4, 1))
+        tk.Label(secB,
+                 text="Voice/vision: Google \u00b7 Heavy text: Groq",
+                 bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+                 wraplength=400, justify="left").pack(anchor="w", padx=14)
+        brow = tk.Frame(secB, bg=col["panel"])
+        brow.pack(fill="x", padx=14, pady=(3, 2))
+        self._brain_var = tk.StringVar(master=self.root, value="google")
+        try:
+            from providers import load_config as _pcfg
+            _pc = _pcfg()
+            self._brain_var = tk.StringVar(
+                master=self.root, value=_pc.get("agent_brain", "google"))
+        except Exception:
+            pass
+        tk.Radiobutton(brow, text="Google (default)", borderwidth=0, highlightthickness=0,
+                       variable=self._brain_var, value="google",
+                       bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                       activebackground=col["panel"], activeforeground=col["text"],
+                       font=("Segoe UI", 9), cursor="hand2",
+                       command=self._settings_pick_brain).pack(side="left")
+        tk.Radiobutton(brow, text="Groq", borderwidth=0, highlightthickness=0,
+                       variable=self._brain_var, value="groq",
+                       bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                       activebackground=col["panel"], activeforeground=col["text"],
+                       font=("Segoe UI", 9), cursor="hand2",
+                       command=self._settings_pick_brain).pack(side="left", padx=(12, 0))
+        self._brain_status = tk.Label(brow, text="", bg=col["panel"],
+                                      fg=col["green"], font=("Segoe UI", 9))
+        self._brain_status.pack(side="right")
+        # Groq key + model row
+        # v1.5.1: key + model share one row — keeps the 900×600 page
+        # free of any scroll/clipping.
+        grow = tk.Frame(secB, bg=col["panel"])
+        grow.pack(fill="x", padx=14, pady=(3, 2))
+        self._grok_key_entry = tk.Entry(
+            grow, show="*", font=("Consolas", 10), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            highlightcolor=col["pri"])
+        self._grok_key_entry.pack(side="left", fill="x", expand=True,
+                                  ipady=2)
+        mrow = grow
+        tk.Label(mrow, text="Model", bg=col["panel"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
+        # Free-model dropdown (Groq catalog 2026-12).  Retired ids such as
+        # llama-3.3-70b-versatile are migrated to current free replacements
+        # by providers.load_config() before they reach this list.
+        try:
+            from providers import GROQ_MODELS as _GQ_MODELS, migrate_groq_model
+        except Exception:
+            _GQ_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b",
+                          "qwen/qwen3.8-27b")
+            def migrate_groq_model(m): return m
+        self._grok_model_var = tk.StringVar(master=self.root, value=_GQ_MODELS[0])
+        _gqcur = _GQ_MODELS[0]
+        try:
+            _pc2 = _pcfg()
+            if _pc2.get("groq_api_key"):
+                self._grok_key_entry.insert(0, _pc2["groq_api_key"])
+            _gqcur = migrate_groq_model(
+                _pc2.get("groq_model") or _GQ_MODELS[0])
+            if _gqcur and _gqcur not in _GQ_MODELS:
+                self._grok_model_custom = _gqcur
+        except Exception:
+            pass
+        _gqlist = list(_GQ_MODELS)
+        _gqcur = migrate_groq_model(_gqcur)
+        if _gqcur and _gqcur not in _gqlist:
+            _gqlist.insert(0, _gqcur)   # custom saved model stays pickable
+        self._grok_model_var.set(_gqcur or _GQ_MODELS[0])
+        self._grok_model_menu = tk.OptionMenu(
+            mrow, self._grok_model_var, *_gqlist)
+        self._grok_model_menu.configure(
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            font=("Consolas", 9), cursor="hand2")
+        self._grok_model_menu.pack(side="left", padx=(6, 0), ipady=1)
+        try:
+            self._grok_model_menu["menu"].configure(
+                bg=col["input"], fg=col["text"],
+                activebackground=col["pri"], activeforeground=col["bg"],
+                font=("Consolas", 9))
+        except Exception:
+            pass
+        try:
+            if _pc2.get("groq_api_key"):
+                self._brain_status.configure(
+                    text="\u2713 Groq key saved", fg=col["green"])
+            else:
+                self._brain_status.configure(
+                    text="key required for Groq", fg=col["dim"])
+        except Exception:
+            pass
+        brow2 = tk.Frame(secB, bg=col["panel"])
+        brow2.pack(fill="x", padx=14, pady=(1, 3))
+        tk.Button(brow2, text="SAVE GROQ", command=self._settings_save_grok,
+                  bg=col["bg"], fg=col["pri"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  font=("Segoe UI", 9, "bold"), cursor="hand2",
+                  padx=10, pady=1).pack(side="left")
+        tk.Button(brow2, text="Groq \u2197",
+                  command=lambda: self._open_url("https://console.groq.com/keys"),
+                  bg=col["input"], fg=col["text"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  highlightthickness=1, highlightbackground=col["mid"],
+                  font=("Segoe UI", 9), cursor="hand2",
+                  padx=10, pady=1).pack(side="left", padx=(8, 0))
+
+        # ── Language ──────────────────────────────────────────────────────
+        sec2 = tk.Frame(inner, bg=col["panel"], highlightbackground=col["mid"],
+                        highlightthickness=1)
+        sec2.pack(fill="x", pady=1)
+        tk.Label(sec2, text="3 \u00b7 Conversation language", bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(2, 1))
+        lrow = tk.Frame(sec2, bg=col["panel"])
+        lrow.pack(fill="x", padx=14, pady=(0, 4))
+        disp = {"hi": "\u0939\u093f\u0928\u094d\u0926\u0940",
+                "en": "English", "bn": "\u09ac\u09be\u0982\u09b2\u09be"}
+        try:
+          for code in ("hi", "en", "bn"):
+            b = tk.Button(
+                lrow, text=disp[code], relief="flat", borderwidth=0,
+                cursor="hand2", font=("Segoe UI", 9, "bold"),
+                bg=col["pri"] if code == self._lang else col["input"],
+                fg=col["bg"] if code == self._lang else col["text"],
+                activebackground=col["pri"], activeforeground=col["bg"],
+                highlightthickness=1, highlightbackground=col["mid"],
+                padx=10, pady=2,
+                command=lambda c=code, d=disp[code]: self._settings_pick_lang(c, d))
+            b.pack(side="left", padx=(0, 6))
+        except Exception as _e:
+            print(f"[SONUAI] ⚠️ settings language row: {_e}")
+
+
+        # ── Companion ─────────────────────────────────────────────────────
+        sec3 = tk.Frame(right_col, bg=col["panel"],
+                        highlightbackground=col["mid"],
+                        highlightthickness=1)
+        sec3.pack(fill="x", pady=2)
+        s3h = tk.Frame(sec3, bg=col["panel"])
+        s3h.pack(fill="x", padx=14, pady=(5, 3))
+        tk.Label(s3h, text="4 \u00b7 Companion", bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(s3h, text="Separate memory per companion", bg=col["panel"],
+                 fg=col["dim"], font=("Segoe UI", 9)).pack(side="right")
+        crow = tk.Frame(sec3, bg=col["panel"])
+        crow.pack(fill="x", padx=14, pady=(0, 2))
+        crow2 = tk.Frame(sec3, bg=col["panel"])
+        crow2.pack(fill="x", padx=14, pady=(0, 2))
+        try:
+          emojis = {"bestfriend": ("\U0001f49b", "Best Friend"),
+                  "girlfriend": ("\U0001f497", "Girlfriend"),
+                  "daughter": ("\U0001f33f", "Daughter"),
+                  "sister": ("\U0001f30a", "Sister")}
+          subs = {"bestfriend": "Zephyr \u00b7 crazy_friend",
+                "girlfriend": "Zephyr \u00b7 romantic",
+                "daughter": "Zephyr \u00b7 gentle \u00b7 age guard <13",
+                "sister": "Zephyr \u00b7 friendly"}
+          for _i, cid in enumerate(("bestfriend", "girlfriend",
+                                    "daughter", "sister")):
+              sel = (cid == getattr(self, "character_id", ""))
+              _emo, _nm = emojis[cid]
+              _row = crow if _i < 2 else crow2
+              _b = tk.Frame(_row, bg=col["pri"] if sel else col["input"],
+                            highlightbackground=col["mid"], highlightthickness=1,
+                            cursor="hand2")
+              tk.Label(_b, text=f"{_emo} {_nm}",
+                       bg=col["pri"] if sel else col["input"],
+                       fg=col["bg"] if sel else col["text"],
+                       font=("Segoe UI", 9, "bold")).pack(
+                  anchor="w", padx=7, pady=(5, 0))
+              tk.Label(_b, text=subs[cid],
+                       bg=col["pri"] if sel else col["input"],
+                       fg=col["dim"] if not sel else col["bg"],
+                       font=("Segoe UI", 9)).pack(
+                  anchor="w", padx=7, pady=(0, 5))
+              _b.bind("<Button-1>",
+                      lambda e, c=cid: self._deck_command(f"__char_{c}__"))
+              for _ch in _b.winfo_children():
+                  _ch.bind("<Button-1>",
+                           lambda e, c=cid: self._deck_command(f"__char_{c}__"))
+              _b.pack(side="left", padx=(0, 5))
+        except Exception as _e:
+            print(f"[SONUAI] ⚠️ settings companion row: {_e}")
+
+        # ── Project AI provider (project work ONLY) ──────────────────────
+        # Dual simultaneous configuration: OpenRouter + FreeLLMAPI both stay
+        # configured & active simultaneously with automatic failover!
+        secP = tk.Frame(right_col, bg=col["panel"],
+                        highlightbackground=col["mid"],
+                        highlightthickness=1)
+        secP.pack(fill="x", pady=1)
+        phead = tk.Frame(secP, bg=col["panel"])
+        phead.pack(fill="x", padx=12, pady=(3, 1))
+        tk.Label(phead, text="5 \u00b7 Project AI provider",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(phead, text="Dual Active Failover",
+                 bg=col["panel"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="right")
+
+        try:
+            import projects as _pmods
+            _dcfg = _pmods.load_dual_provider_config()
+            _or_free = list(_pmods.OPENROUTER_FREE_MODELS)
+            _or_default = _pmods.OPENROUTER_DEFAULT_FREE
+            _fl_models = list(getattr(_pmods, "FREELLMAPI_MODELS", ["auto", "auto:fast"]))
+        except Exception:
+            _pmods = None
+            _dcfg = {}
+            _or_free = ["nvidia/nemotron-3-ultra-253b-v1:free", "qwen/qwen3-coder-480b-a35b:free"]
+            _or_default = _or_free[0]
+            _fl_models = ["auto", "auto:fast"]
+        self._proj_free_models = _or_free
+
+        try:
+            import tkinter.ttk as _ttk
+        except Exception:
+            _ttk = None
+        if _ttk is not None:
+            style = _ttk.Style()
+            try:
+                style.configure("Rose.TCombobox", fieldbackground=col["input"],
+                                background=col["panel"], foreground=col["text"],
+                                arrowcolor=col["pri"], bordercolor=col["inp_border"])
+                style.map("Rose.TCombobox",
+                          fieldbackground=[("readonly", col["input"])],
+                          selectbackground=[("readonly", col["input"])],
+                          foreground=[("readonly", col["text"])],
+                          selectforeground=[("readonly", col["text"])])
+            except Exception:
+                pass
+
+        # Row 1: OpenRouter (primary) — Key + Model + Test (pack right button BEFORE expand=True!)
+        or_r = tk.Frame(secP, bg=col["panel"])
+        or_r.pack(fill="x", padx=10, pady=1)
+        self._or_enabled_var = tk.BooleanVar(
+            master=self.root, value=bool(_dcfg.get("openrouter_enabled", True))
+        )
+        tk.Checkbutton(
+            or_r, text="OpenRouter (primary)", variable=self._or_enabled_var,
+            borderwidth=0, highlightthickness=0, bg=col["panel"], fg=col["pri"],
+            selectcolor=col["input"], activebackground=col["panel"],
+            activeforeground=col["pri"], font=("Segoe UI", 9),
+        ).pack(side="left")
+        _or_test_btn = tk.Button(
+            or_r, text="\u26a1",
+            bg=col["input"], fg=col["acc2"], relief="flat", borderwidth=0,
+            cursor="hand2", highlightthickness=1, highlightbackground=col["mid"],
+            font=("Consolas", 8, "bold"), padx=5, pady=0,
+        )
+        _or_test_btn.pack(side="right")
+        self._set_or_key = tk.Entry(
+            or_r, show="\u2022", font=("Consolas", 8), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            width=9, highlightthickness=1,
+            highlightbackground=col["inp_border"], highlightcolor=col["pri"])
+        self._set_or_key.insert(0, str(_dcfg.get("openrouter_api_key") or ""))
+        self._set_or_key.pack(side="left", padx=(4, 4), ipady=0)
+        self._set_proj_key = self._set_or_key
+        if _ttk is not None:
+            self._set_or_model = _ttk.Combobox(
+                or_r, values=_or_free, width=10,
+                style="Rose.TCombobox", font=("Consolas", 8))
+            self._set_or_model.set(str(_dcfg.get("openrouter_model") or _or_default))
+        else:
+            self._set_or_model = tk.Entry(
+                or_r, font=("Consolas", 8), bg=col["input"], fg=col["text"],
+                insertbackground=col["text"], borderwidth=0, width=10,
+                highlightthickness=1, highlightbackground=col["inp_border"])
+            self._set_or_model.insert(0, str(_dcfg.get("openrouter_model") or _or_default))
+        self._set_or_model.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._set_proj_model = self._set_or_model
+
+        # Row 2: FreeLLMAPI (auto-failover) — Key + Model + URL + Test
+        fl_r = tk.Frame(secP, bg=col["panel"])
+        fl_r.pack(fill="x", padx=10, pady=1)
+        self._fl_enabled_var = tk.BooleanVar(
+            master=self.root, value=bool(_dcfg.get("freellmapi_enabled", True))
+        )
+        tk.Checkbutton(
+            fl_r, text="FreeLLMAPI", variable=self._fl_enabled_var,
+            borderwidth=0, highlightthickness=0, bg=col["panel"], fg=col["acc2"],
+            selectcolor=col["input"], activebackground=col["panel"],
+            activeforeground=col["acc2"], font=("Segoe UI", 9),
+        ).pack(side="left")
+        _fl_test_btn = tk.Button(
+            fl_r, text="\u26a1",
+            bg=col["input"], fg=col["acc2"], relief="flat", borderwidth=0,
+            cursor="hand2", highlightthickness=1, highlightbackground=col["mid"],
+            font=("Consolas", 8, "bold"), padx=5, pady=0,
+        )
+        _fl_test_btn.pack(side="right")
+        self._set_fl_key = tk.Entry(
+            fl_r, show="\u2022", font=("Consolas", 8), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            width=7, highlightthickness=1,
+            highlightbackground=col["inp_border"], highlightcolor=col["pri"])
+        self._set_fl_key.insert(0, str(_dcfg.get("freellmapi_api_key") or ""))
+        self._set_fl_key.pack(side="left", padx=(4, 4), ipady=0)
+        if _ttk is not None:
+            self._set_fl_model = _ttk.Combobox(
+                fl_r, values=_fl_models, width=6,
+                style="Rose.TCombobox", font=("Consolas", 8))
+            self._set_fl_model.set(str(_dcfg.get("freellmapi_model") or "auto"))
+        else:
+            self._set_fl_model = tk.Entry(
+                fl_r, font=("Consolas", 8), bg=col["input"], fg=col["text"],
+                insertbackground=col["text"], borderwidth=0, width=6,
+                highlightthickness=1, highlightbackground=col["inp_border"])
+            self._set_fl_model.insert(0, str(_dcfg.get("freellmapi_model") or "auto"))
+        self._set_fl_model.pack(side="left", padx=(0, 4))
+        self._set_fl_base = tk.Entry(
+            fl_r, font=("Consolas", 8), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            width=12, highlightthickness=1,
+            highlightbackground=col["inp_border"], highlightcolor=col["pri"])
+        self._set_fl_base.insert(
+            0, str(_dcfg.get("freellmapi_base_url") or "http://127.0.0.1:31415/v1"))
+        self._set_fl_base.pack(side="left", fill="x", expand=True, padx=(0, 4), ipady=0)
+        self._set_proj_base = self._set_fl_base
+
+        _prio_init = str(_dcfg.get("priority") or "openrouter_first")
+        self._proj_prio_var = tk.StringVar(
+            master=self.root,
+            value="FreeLLM\u2192OR" if _prio_init == "freellmapi_first" else "OR\u2192FreeLLM",
+        )
+
+        def _collect_dual_payload() -> dict:
+            try:
+                or_m = self._set_or_model.get().strip()
+            except Exception:
+                or_m = _or_default
+            try:
+                fl_m = self._set_fl_model.get().strip()
+            except Exception:
+                fl_m = "auto"
+            prio_raw = self._proj_prio_var.get()
+            prio_key = "freellmapi_first" if prio_raw.startswith("FreeLLM") else "openrouter_first"
+            return {
+                "priority": prio_key,
+                "openrouter_enabled": bool(self._or_enabled_var.get()),
+                "openrouter_api_key": self._set_or_key.get().strip(),
+                "openrouter_base_url": str(_dcfg.get("openrouter_base_url") or "https://openrouter.ai/api/v1"),
+                "openrouter_model": or_m or _or_default,
+                "freellmapi_enabled": bool(self._fl_enabled_var.get()),
+                "freellmapi_api_key": self._set_fl_key.get().strip(),
+                "freellmapi_base_url": self._set_fl_base.get().strip() or "http://127.0.0.1:31415/v1",
+                "freellmapi_model": fl_m or "auto",
+            }
+
+        def _save_proj_provider():
+            payload = _collect_dual_payload()
+            try:
+                import projects as _pm_save
+                _pm_save.save_dual_provider_config(payload)
+                if _pstat_lbl.winfo_exists():
+                    _pstat_lbl.configure(text="\u2713 Both active", fg=col["green"])
+                self.write_log(
+                    "SYS: Dual Project AI providers saved (OpenRouter + FreeLLMAPI simultaneous failover active)."
+                )
+            except Exception as exc:
+                if _pstat_lbl.winfo_exists():
+                    _pstat_lbl.configure(text=f"Err: {str(exc)[:18]}", fg=col["red"])
+
+        def _test_proj_provider(which_prov: str = "openrouter"):
+            payload = _collect_dual_payload()
+            if which_prov == "openrouter":
+                key_v = payload["openrouter_api_key"]
+                base_v = payload["openrouter_base_url"]
+                mod_v = payload["openrouter_model"]
+            else:
+                key_v = payload["freellmapi_api_key"]
+                base_v = payload["freellmapi_base_url"]
+                mod_v = payload["freellmapi_model"]
+            if _pstat_lbl.winfo_exists():
+                _pstat_lbl.configure(text=f"\u23f3 {which_prov}\u2026", fg=col["acc2"])
+
+            def _twork():
+                resolved_b = ""
+                try:
+                    import projects as _pm_test
+                    res = _pm_test.test_project_provider_connection(
+                        provider=which_prov, api_key=key_v, base_url=base_v, model=mod_v
+                    )
+                    ok, msg = bool(res[0]), str(res[1])
+                    resolved_b = str(res[2]) if len(res) > 2 else ""
+                except Exception as exc:
+                    ok, msg = False, str(exc)
+
+                def _show():
+                    if ok and which_prov == "freellmapi" and resolved_b and self._set_fl_base.winfo_exists():
+                        cur_b = self._set_fl_base.get().strip().rstrip("/")
+                        if resolved_b.rstrip("/") != cur_b:
+                            self._set_fl_base.delete(0, "end")
+                            self._set_fl_base.insert(0, resolved_b)
+                    if _pstat_lbl.winfo_exists():
+                        short = msg if len(msg) <= 24 else (msg[:23] + "\u2026")
+                        _pstat_lbl.configure(
+                            text=short,
+                            fg=col["green"] if ok else col["red"],
+                        )
+                    self.write_log(f"SYS: Project provider test ({which_prov}): {msg}")
+                self._safe_ui(_show)
+
+            threading.Thread(target=_twork, daemon=True).start()
+
+        _or_test_btn.configure(command=lambda: _test_proj_provider("openrouter"))
+        _fl_test_btn.configure(command=lambda: _test_proj_provider("freellmapi"))
+
+        psave_row = tk.Frame(secP, bg=col["panel"])
+        psave_row.pack(fill="x", padx=10, pady=(1, 3))
+        tk.Button(psave_row, text="\u2713 Save project provider",
+                  command=_save_proj_provider, bg=col["pri"], fg=col["bg"],
+                  relief="flat", borderwidth=0, cursor="hand2",
+                  activebackground=col["acc2"],
+                  activeforeground=col["bg"],
+                  font=("Segoe UI", 9, "bold"), padx=8, pady=0).pack(side="left")
+        _prio_menu = tk.OptionMenu(
+            psave_row, self._proj_prio_var,
+            "OR\u2192FreeLLM", "FreeLLM\u2192OR",
+        )
+        _prio_menu.configure(
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            font=("Consolas", 8), cursor="hand2", pady=0,
+        )
+        _prio_menu.pack(side="left", padx=(6, 0))
+        _pstat_lbl = tk.Label(psave_row, text="", bg=col["panel"], fg=col["dim"],
+                              font=("Consolas", 8))
+        _pstat_lbl.pack(side="left", padx=(6, 0))
+
+        # ── Tools + wizard (settings-only controls) ──────────────────────
+        sec4 = tk.Frame(right_col, bg=col["panel"],
+                        highlightbackground=col["mid"],
+                        highlightthickness=1)
+        sec4.pack(fill="x", pady=2)
+        tk.Label(sec4, text="6 \u00b7 Setup & Voice", bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(5, 2))
+        arow = tk.Frame(sec4, bg=col["panel"])
+        arow.pack(fill="x", padx=14, pady=(0, 3))
+        tk.Button(
+            arow, text="\u21ba Re-run setup wizard",
+            command=self._settings_rerun_wizard, relief="flat", borderwidth=0,
+            cursor="hand2", font=("Segoe UI", 9, "bold"), bg=col["input"],
+            fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], highlightthickness=1,
+            highlightbackground=col["mid"]).pack(side="left", ipadx=8, ipady=1)
+        # ── 7 · Advanced (v1.5.1) — live audio tuning, saved to config ────
+        # Advanced · voice timing (v1.5.1) — applied LIVE to the session
+        arow2 = tk.Frame(sec4, bg=col["panel"])
+        arow2.pack(fill="x", padx=14, pady=(1, 5))
+        tk.Label(arow2, text="Barge-in", bg=col["panel"], fg=col["dim"],
+                 font=("Segoe UI", 9)).pack(side="left")
+        self._adv_sens_var = tk.StringVar(master=self.root, value="Standard")
+        try:
+            import providers as _adv_pv
+            _adv_saved = str(_adv_pv.load_config().get("barge_sensitivity")
+                             or "standard").lower()
+        except Exception:
+            _adv_saved = "standard"
+        _sens_map = {"low": "Relaxed", "standard": "Standard",
+                     "high": "Keen"}
+        self._adv_sens_var.set(_sens_map.get(_adv_saved, "Standard"))
+        self._adv_sens_menu = tk.OptionMenu(
+            arow2, self._adv_sens_var, "Relaxed", "Standard", "Keen",
+            command=lambda _v: None)
+        self._adv_sens_menu.configure(
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            font=("Consolas", 9), cursor="hand2")
+        self._adv_sens_menu.pack(side="left", padx=(6, 0), ipady=0)
+        self._adv_fast_var = tk.BooleanVar(master=self.root, value=True)
+        try:
+            import providers as _adv_pv2
+            self._adv_fast_var.set(bool(
+                _adv_pv2.load_config().get("voice_fast_handoff", True)))
+        except Exception:
+            pass
+        tk.Checkbutton(arow2, text="Fast mic handoff", borderwidth=0, highlightthickness=0, variable=self._adv_fast_var,
+                       bg=col["panel"], fg=col["text"], selectcolor=col["input"],
+                       activebackground=col["panel"], activeforeground=col["text"],
+                       font=("Segoe UI", 9), cursor="hand2").pack(
+            side="left", padx=(16, 0))
+
+        def _save_advanced():
+            """Persist + apply live (main.SonuAILive.apply_advanced_settings)."""
+            try:
+                import providers as _advp
+                inv = {v: k for k, v in _sens_map.items()}
+                cfg = _advp.load_config()
+                cfg["barge_sensitivity"] = inv.get(
+                    self._adv_sens_var.get(), "standard")
+                cfg["voice_fast_handoff"] = bool(self._adv_fast_var.get())
+                _advp.save_config(cfg)
+                cb = getattr(self, "on_advanced_change", None)
+                if cb is not None:
+                    cb({"barge_sensitivity": cfg["barge_sensitivity"],
+                        "voice_fast_handoff": cfg["voice_fast_handoff"]})
+                self.write_log("SYS: Advanced voice settings applied.")
+            except Exception as _e:
+                print(f"[SONUAI] \u26a0\ufe0f advanced save: {_e}")
+        tk.Button(arow, text="\u2713 Apply advanced",
+                  command=_save_advanced, bg=col["pri"], fg=col["bg"],
+                  relief="flat", borderwidth=0, cursor="hand2",
+                  activebackground=col["acc2"], activeforeground=col["bg"],
+                  font=("Segoe UI", 9, "bold"), padx=10, pady=4).pack(
+            side="right")
+
+    def _build_settings_telegram_tab(self, body):
+        """Full Telegram Bot Token & Remote Access configuration tab (900x600,
+        DPAPI-encrypted, zero scrollbars, zero clipping up to 150% DPI)."""
+        col = self.col
+        body.columnconfigure(0, weight=1, uniform="tgcol")
+        body.columnconfigure(1, weight=1, uniform="tgcol")
+        body.rowconfigure(0, weight=1)
+        left_col = tk.Frame(body, bg=col["bg"])
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(16, 7))
+        right_col = tk.Frame(body, bg=col["bg"])
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(7, 16))
+
+        try:
+            from core.security import keyring as _kr
+            saved_cfg = _kr.load_json(API_FILE)
+        except Exception:
+            saved_cfg = {}
+        cur_tok = str(saved_cfg.get("telegram_bot_token") or "").strip()
+        cur_cid = str(
+            saved_cfg.get("telegram_chat_id")
+            or saved_cfg.get("telegram_allowed_id")
+            or ""
+        ).strip()
+
+        # ── Left Card 1: Telegram Bot Token ──────────────────────────────
+        c_tok = tk.Frame(left_col, bg=col["panel"],
+                         highlightbackground=col["mid"], highlightthickness=1)
+        c_tok.pack(fill="x", pady=(4, 6))
+        tk.Label(c_tok, text="1 \u00b7 Telegram Bot Token (@BotFather)",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(8, 2))
+        tk.Label(c_tok,
+                 text="Create a bot in Telegram via @BotFather (/newbot) and paste the HTTP API token below. Stored encrypted via Windows DPAPI.",
+                 bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+                 wraplength=400, justify="left").pack(anchor="w", padx=14)
+
+        tok_row = tk.Frame(c_tok, bg=col["panel"])
+        tok_row.pack(fill="x", padx=14, pady=(6, 4))
+        self._set_tg_token_entry = tk.Entry(
+            tok_row, show="\u2022", font=("Consolas", 10), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            highlightcolor=col["pri"])
+        self._set_tg_token_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        if cur_tok:
+            self._set_tg_token_entry.insert(0, cur_tok)
+
+        _show_state = {"vis": False}
+
+        def _toggle_tok_vis():
+            _show_state["vis"] = not _show_state["vis"]
+            self._set_tg_token_entry.configure(
+                show="" if _show_state["vis"] else "\u2022")
+            show_btn.configure(text="Hide" if _show_state["vis"] else "Show")
+
+        show_btn = tk.Button(
+            tok_row, text="Show", command=_toggle_tok_vis,
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=8, pady=2)
+        show_btn.pack(side="left", padx=(6, 0))
+
+        def _paste_tok():
+            try:
+                clip = self.root.clipboard_get().strip()
+                if clip:
+                    self._set_tg_token_entry.delete(0, "end")
+                    self._set_tg_token_entry.insert(0, clip)
+            except Exception:
+                pass
+
+        tk.Button(
+            tok_row, text="Paste", command=_paste_tok,
+            bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=8, pady=2
+        ).pack(side="left", padx=(6, 0))
+
+        bf_row = tk.Frame(c_tok, bg=col["panel"])
+        bf_row.pack(fill="x", padx=14, pady=(2, 8))
+
+        def _copy_botfather():
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append("@BotFather")
+                _set_tg_status("\u2713 Copied @BotFather \u2014 search it in Telegram and send /newbot.", col["acc2"])
+            except Exception:
+                pass
+
+        tk.Button(
+            bf_row, text="Copy @BotFather",
+            command=_copy_botfather,
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=10, pady=2
+        ).pack(side="left")
+        tk.Label(bf_row, text="\U0001f512 DPAPI Vault",
+                 bg=col["panel"], fg=col["green"],
+                 font=("Consolas", 8)).pack(side="right")
+
+        # ── Left Card 2: Allowed Chat / User ID ──────────────────────────
+        c_cid = tk.Frame(left_col, bg=col["panel"],
+                         highlightbackground=col["mid"], highlightthickness=1)
+        c_cid.pack(fill="x", pady=(0, 6))
+        tk.Label(c_cid, text="2 \u00b7 Allowed Telegram Chat / User ID",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(8, 2))
+        tk.Label(c_cid,
+                 text="Restricts bot access to YOUR Telegram account only. Send '/start' to your bot on Telegram, then click Auto-Detect.",
+                 bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+                 wraplength=400, justify="left").pack(anchor="w", padx=14)
+
+        cid_row = tk.Frame(c_cid, bg=col["panel"])
+        cid_row.pack(fill="x", padx=14, pady=(6, 8))
+        self._set_tg_chat_entry = tk.Entry(
+            cid_row, font=("Consolas", 10), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+            highlightcolor=col["pri"])
+        self._set_tg_chat_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        if cur_cid:
+            self._set_tg_chat_entry.insert(0, cur_cid)
+
+        # ── Right Card 1: Connection Status & Live Controls ──────────────
+        c_act = tk.Frame(right_col, bg=col["panel"],
+                         highlightbackground=col["mid"], highlightthickness=1)
+        c_act.pack(fill="x", pady=(4, 6))
+        tk.Label(c_act, text="3 \u00b7 Connection & Live Activation",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(8, 2))
+
+        self._tg_status_lbl = tk.Label(
+            c_act,
+            text=("\u25cf Token saved \u2014 click Save & Connect to verify"
+                  if cur_tok else "\u25cb Telegram Bot not configured yet"),
+            bg=col["panel"],
+            fg=col["green"] if cur_tok else col["dim"],
+            font=("Segoe UI", 9, "bold"), wraplength=400, justify="left")
+        self._tg_status_lbl.pack(anchor="w", padx=14, pady=(4, 6))
+
+        def _set_tg_status(txt: str, color: str):
+            def _u():
+                lbl = getattr(self, "_tg_status_lbl", None)
+                if lbl is not None and lbl.winfo_exists():
+                    lbl.configure(text=txt, fg=color)
+            self._safe_ui(_u)
+
+        def _auto_detect_id():
+            tok = self._set_tg_token_entry.get().strip()
+            if not tok or ":" not in tok:
+                _set_tg_status("\u2717 Paste a valid BotFather token first (e.g. 123456:ABC...)", col["red"])
+                return
+            _set_tg_status("\u23f3 Checking recent messages sent to your bot\u2026", col["acc2"])
+
+            def _work():
+                try:
+                    import telegram_bot as _tgb
+                    info = _tgb.get_bot_info(tok)
+                    if not info:
+                        _set_tg_status("\u2717 Invalid Bot Token — check @BotFather.", col["red"])
+                        return
+                    cid, who = _tgb.detect_latest_chat_id(tok)
+                    if cid:
+                        def _fill():
+                            if self._set_tg_chat_entry.winfo_exists():
+                                self._set_tg_chat_entry.delete(0, "end")
+                                self._set_tg_chat_entry.insert(0, cid)
+                        self._safe_ui(_fill)
+                        _set_tg_status(
+                            f"\u2713 Detected Chat ID {cid} ({who}) on @{info.get('username', 'bot')}!",
+                            col["green"],
+                        )
+                    else:
+                        _set_tg_status(
+                            f"\u2139 Bot @{info.get('username', 'bot')} is valid! Send '/start' to it on Telegram, then click Auto-Detect again.",
+                            col["acc2"],
+                        )
+                except Exception as exc:
+                    _set_tg_status(f"\u2717 Auto-detect error: {exc}", col["red"])
+
+            threading.Thread(target=_work, daemon=True).start()
+
+        tk.Button(
+            cid_row, text="Auto-Detect ID", command=_auto_detect_id,
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4
+        ).pack(side="left", padx=(8, 0))
+
+        def _save_and_connect():
+            tok = self._set_tg_token_entry.get().strip()
+            cid = self._set_tg_chat_entry.get().strip()
+            if not tok or ":" not in tok:
+                _set_tg_status("\u2717 Enter a valid Telegram Bot Token (contains ':').", col["red"])
+                return
+            if cid and not cid.lstrip("-").isdigit():
+                _set_tg_status("\u2717 Chat ID must be numeric (or leave empty to auto-detect).", col["red"])
+                return
+            _set_tg_status("\u23f3 Saving & connecting to Telegram\u2026", col["acc2"])
+
+            def _work():
+                try:
+                    import telegram_bot as _tgb
+                    from core.security import keyring as _kr
+                    info = _tgb.get_bot_info(tok)
+                    if not info:
+                        _set_tg_status("\u2717 Telegram rejected token (getMe failed).", col["red"])
+                        return
+                    det_cid = cid
+                    if not det_cid:
+                        found_id, _ = _tgb.detect_latest_chat_id(tok)
+                        if found_id:
+                            det_cid = found_id
+                            self._safe_ui(lambda: (
+                                self._set_tg_chat_entry.winfo_exists()
+                                and (self._set_tg_chat_entry.delete(0, "end"),
+                                     self._set_tg_chat_entry.insert(0, det_cid))
+                            ))
+                    cfg = _kr.load_json(API_FILE)
+                    cfg["telegram_bot_token"] = tok
+                    cfg["telegram_chat_id"] = det_cid
+                    if det_cid:
+                        cfg["telegram_allowed_id"] = det_cid
+                    _kr.save_json(API_FILE, cfg)
+                    _tgb.set_bot_commands(tok)
+                    cb = getattr(self, "on_telegram_config_change", None)
+                    if callable(cb):
+                        cb()
+                    uname = info.get("username") or info.get("first_name") or "bot"
+                    _set_tg_status(
+                        f"\u2713 Connected live to @{uname}"
+                        + (f" (Chat ID: {det_cid}) \U0001f512 DPAPI" if det_cid
+                           else " \u2014 send /start in Telegram to pair Chat ID"),
+                        col["green"],
+                    )
+                    self.write_log(f"SYS: Telegram Bot @{uname} saved & connected.")
+                except Exception as exc:
+                    _set_tg_status(f"\u2717 Save failed: {exc}", col["red"])
+
+            threading.Thread(target=_work, daemon=True).start()
+
+        def _send_test():
+            tok = self._set_tg_token_entry.get().strip()
+            cid = self._set_tg_chat_entry.get().strip()
+            if not tok or not cid:
+                _set_tg_status("\u2717 Enter Bot Token + Chat ID (or click Auto-Detect) first.", col["red"])
+                return
+            _set_tg_status("\u23f3 Sending test message\u2026", col["acc2"])
+
+            def _work():
+                try:
+                    import telegram_bot as _tgb
+                    ok = _tgb.send_message(
+                        tok, cid,
+                        f"\u2705 <b>Sonu AI Agent v{APP_VERSION}</b> is connected to your Telegram!\n"
+                        "Send text or voice notes in Bangla, Hindi, or English — Sonu replies in both text and voice! \U0001f399\ufe0f",
+                        parse_mode="HTML",
+                    )
+                    if ok:
+                        _set_tg_status("\u2713 Test message delivered to your Telegram!", col["green"])
+                    else:
+                        _set_tg_status("\u2717 Could not send — open your bot in Telegram and press Start first.", col["red"])
+                except Exception as exc:
+                    _set_tg_status(f"\u2717 Test error: {exc}", col["red"])
+
+            threading.Thread(target=_work, daemon=True).start()
+
+        def _disconnect_bot():
+            try:
+                from core.security import keyring as _kr
+                cfg = _kr.load_json(API_FILE)
+                cfg.pop("telegram_bot_token", None)
+                cfg.pop("telegram_chat_id", None)
+                cfg.pop("telegram_allowed_id", None)
+                _kr.save_json(API_FILE, cfg)
+                self._set_tg_token_entry.delete(0, "end")
+                self._set_tg_chat_entry.delete(0, "end")
+                cb = getattr(self, "on_telegram_config_change", None)
+                if callable(cb):
+                    cb()
+                _set_tg_status("\u25cb Telegram Bot disconnected & cleared.", col["dim"])
+                self.write_log("SYS: Telegram Bot disconnected.")
+            except Exception as exc:
+                _set_tg_status(f"\u2717 Clear error: {exc}", col["red"])
+
+        _vrep_state = {"on": bool(saved_cfg.get("telegram_voice_reply", True))}
+
+        def _toggle_tg_voice_reply():
+            _vrep_state["on"] = not _vrep_state["on"]
+            try:
+                from core.security import keyring as _kr
+                cfg = _kr.load_json(API_FILE)
+                cfg["telegram_voice_reply"] = _vrep_state["on"]
+                _kr.save_json(API_FILE, cfg)
+            except Exception:
+                pass
+            vrep_btn.configure(
+                text=("\U0001f399 Voice: ON" if _vrep_state["on"] else "\U0001f507 Voice: OFF"),
+                fg=col["green"] if _vrep_state["on"] else col["dim"],
+            )
+            _set_tg_status(
+                "\u2713 Voice Replies enabled (text + audio)." if _vrep_state["on"]
+                else "\u25cb Voice Replies muted (text only).",
+                col["green"] if _vrep_state["on"] else col["dim"],
+            )
+
+        act_row = tk.Frame(c_act, bg=col["panel"])
+        act_row.pack(fill="x", padx=14, pady=(2, 8))
+        tk.Button(
+            act_row, text="\u2713 Save & Connect", command=_save_and_connect,
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=10, pady=4
+        ).pack(side="left")
+        tk.Button(
+            act_row, text="Send Test", command=_send_test,
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=8, pady=4
+        ).pack(side="left", padx=(6, 0))
+        vrep_btn = tk.Button(
+            act_row,
+            text=("\U0001f399 Voice: ON" if _vrep_state["on"] else "\U0001f507 Voice: OFF"),
+            command=_toggle_tg_voice_reply,
+            bg=col["input"],
+            fg=col["green"] if _vrep_state["on"] else col["dim"],
+            activebackground=col["pri"], activeforeground="#120b14",
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4,
+        )
+        vrep_btn.pack(side="left", padx=(6, 0))
+        tk.Button(
+            act_row, text="Disconnect", command=_disconnect_bot,
+            bg="#351624", fg=col["mutcol"], activebackground="#521d33",
+            activeforeground="#ffffff", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4
+        ).pack(side="right")
+
+        # ── Right Card 2: Capabilities & Remote Commands ─────────────────
+        c_help = tk.Frame(right_col, bg=col["panel"],
+                          highlightbackground=col["mid"], highlightthickness=1)
+        c_help.pack(fill="x", pady=(0, 6))
+        tk.Label(c_help, text="4 \u00b7 Remote Bot Capabilities",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(
+            anchor="w", padx=14, pady=(8, 4))
+        tk.Label(
+            c_help,
+            text=(
+                "\u2022 Chat in Bangla, Hindi, English, Banglish & Hinglish (text + voice)\n"
+                "\u2022 Automatic neural Voice Replies (sendVoice) + /voicereply toggle\n"
+                "\u2022 /status \u00b7 /screenshot \u00b7 /mute \u00b7 /unmute \u00b7 /mode\n"
+                "\u2022 Full PC tool control & Connected Apps (YouTube, Gmail, WhatsApp)"
+            ),
+            bg=col["panel"], fg=col["text"], font=("Segoe UI", 9),
+            justify="left", wraplength=400,
+        ).pack(anchor="w", padx=14, pady=(0, 8))
+
+    def _open_url(self, url: str):
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    def _settings_pick_lang(self, code, display):
+        try:
+            self._lang_var.set(display)
+        except Exception:
+            pass
+        if code == getattr(self, "_lang", "hi"):
+            return
+        self.write_log(f"SYS: Switching language \u2192 {code}\u2026")
+        if self.on_language_switch:
+            threading.Thread(target=self.on_language_switch, args=(code,),
+                             daemon=True).start()
+
+    def _build_settings_apps_tab(self, body):
+        """Settings -> Apps Hub (900x600, DPI-safe scrollable): Connect Google (Gmail,
+        YouTube, Drive, Calendar, Home, Maps), WhatsApp (QR / Browser), Telegram
+        (QR / Browser — directly below WhatsApp), Facebook, Messenger, and companion apps."""
+        col = self.col
+        apps_canvas = tk.Canvas(body, bg=col["bg"], highlightthickness=0, borderwidth=0)
+        apps_vbar = tk.Scrollbar(body, orient="vertical", command=apps_canvas.yview)
+        apps_inner = tk.Frame(apps_canvas, bg=col["bg"])
+        apps_win_id = apps_canvas.create_window((0, 0), window=apps_inner, anchor="nw")
+        apps_canvas.configure(yscrollcommand=apps_vbar.set)
+        apps_canvas.pack(side="left", fill="both", expand=True)
+        apps_vbar.pack(side="right", fill="y")
+
+        def _sync_apps_scroll(_ev=None):
+            try:
+                apps_canvas.configure(scrollregion=apps_canvas.bbox("all"))
+            except Exception:
+                pass
+
+        def _sync_apps_width(ev):
+            try:
+                apps_canvas.itemconfigure(apps_win_id, width=ev.width)
+            except Exception:
+                pass
+
+        apps_inner.bind("<Configure>", _sync_apps_scroll)
+        apps_canvas.bind("<Configure>", _sync_apps_width)
+
+        apps_inner.columnconfigure(0, weight=1, uniform="appcol")
+        apps_inner.columnconfigure(1, weight=1, uniform="appcol")
+        apps_inner.rowconfigure(0, weight=1)
+        left_col = tk.Frame(apps_inner, bg=col["bg"])
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(16, 7))
+        right_col = tk.Frame(apps_inner, bg=col["bg"])
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(7, 16))
+
+        try:
+            import connected_apps as _ca
+            st = _ca.get_apps_status()
+        except Exception:
+            _ca = None
+            st = {"chrome_installed": False, "preferred_browser": "Default Browser", "apps": {}}
+
+        apps_map = st.get("apps", {})
+        browser_name = st.get("preferred_browser") or "Default Browser"
+        chrome_ok = bool(st.get("chrome_installed"))
+
+        self._apps_badge_refs = []
+
+        def _badge(parent, text, bcol):
+            try:
+                ph = _icons.brand_badge_photo(
+                    text, size=24, badge_bg=bcol, fg="#ffffff",
+                    surface_bg=col["panel"], master=self.root,
+                )
+            except Exception:
+                ph = None
+            if ph is not None:
+                self._apps_badge_refs.append(ph)
+                lbl = tk.Label(parent, image=ph, bg=col["panel"], borderwidth=0)
+            else:
+                lbl = tk.Label(parent, text=text, bg=bcol, fg="#ffffff",
+                               font=("Consolas", 9, "bold"), padx=5, pady=1)
+            return lbl
+
+        def _set_app_feedback(msg: str, color: str | None = None):
+            def _u():
+                lbl = getattr(self, "_apps_feedback_lbl", None)
+                if lbl is not None and lbl.winfo_exists():
+                    lbl.configure(text=msg, fg=color or col["acc2"])
+            self._safe_ui(_u)
+
+        def _refresh_apps_tab():
+            if getattr(self, "_settings_active_tab", "") == "apps":
+                sw = getattr(self, "_settings_switch_tab", None)
+                if callable(sw):
+                    self._safe_ui(lambda: sw("apps"))
+
+        # ── LEFT CARD 1: Google Unified Suite (6 Services) ────────────────
+        g_info = apps_map.get("google", {})
+        g_conn = bool(g_info.get("connected") or g_info.get("oauth_ready"))
+        g_email = g_info.get("email") or ""
+
+        c_goog = tk.Frame(left_col, bg=col["panel"],
+                          highlightbackground=col["mid"], highlightthickness=1)
+        c_goog.pack(fill="x", pady=(4, 6))
+        ghdr = tk.Frame(c_goog, bg=col["panel"])
+        ghdr.pack(fill="x", padx=12, pady=(7, 2))
+        _badge(ghdr, "G", "#4285F4").pack(side="left", padx=(0, 8))
+        tk.Label(ghdr, text="1 \u00b7 Google Unified Suite",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            ghdr,
+            text=("\u25cf Connected" + (f" ({g_email[:18]})" if g_email else "")
+                  if g_conn else "\u25cb Not signed in"),
+            bg=col["panel"],
+            fg=col["green"] if g_conn else col["dim"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_goog,
+            text="One Google login connects Gmail, YouTube, Drive, Calendar, Home & Maps in Chrome (or Default Browser).",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 4))
+
+        def _google_browser_login():
+            if _ca is None:
+                return
+            ok, b_used = _ca.connect_google_unified()
+            _set_app_feedback(
+                f"\u2713 Opened Google Unified Login in {b_used}!" if ok
+                else "\u2717 Could not launch browser.",
+                col["green"] if ok else col["red"],
+            )
+            _refresh_apps_tab()
+
+        def _google_oauth_sync():
+            _set_app_feedback("\u23f3 Launching Google OAuth consent in browser\u2026", col["acc2"])
+
+            def _owork():
+                try:
+                    import google_oauth
+                    if not google_oauth.is_configured():
+                        if _ca is not None:
+                            _ca.connect_google_unified()
+                        _set_app_feedback(
+                            "\u2713 Opened Google Sign-In in browser (add google_client_id/secret in api_keys.json for background OAuth).",
+                            col["green"],
+                        )
+                        _refresh_apps_tab()
+                        return
+                    res = google_oauth.auth_browser()
+                    if res and res.get("ok"):
+                        _set_app_feedback(f"\u2713 Google OAuth API connected ({res.get('email') or 'all scopes'})!", col["green"])
+                    else:
+                        _set_app_feedback(f"\u2717 Google OAuth not completed: {(res or {}).get('error', 'cancelled')}", col["red"])
+                    _refresh_apps_tab()
+                except Exception as exc:
+                    _set_app_feedback(f"\u2717 Google login error: {exc}", col["red"])
+
+            threading.Thread(target=_owork, daemon=True).start()
+
+        def _open_g_svc(svc_key: str, label_txt: str):
+            if _ca is None:
+                return
+            res = _ca.open_google_service(svc_key)
+            ok = bool(res.get("ok")) if isinstance(res, dict) else bool(res[0])
+            b_used = (res.get("browser") if isinstance(res, dict) else res[1]) or browser_name
+            _set_app_feedback(
+                f"\u2713 Opened {label_txt} in {b_used}." if ok else f"\u2717 Failed to open {label_txt}.",
+                col["green"] if ok else col["red"],
+            )
+            _refresh_apps_tab()
+
+        g_act = tk.Frame(c_goog, bg=col["panel"])
+        g_act.pack(fill="x", padx=12, pady=(2, 5))
+        tk.Button(
+            g_act, text="\U0001f510 Google Login", command=_google_browser_login,
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=3,
+        ).pack(side="left")
+        tk.Button(
+            g_act, text="\U0001f511 OAuth API Sync", command=_google_oauth_sync,
+            bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=9, pady=3,
+        ).pack(side="left", padx=(6, 0))
+        if g_conn and _ca is not None:
+            tk.Button(
+                g_act, text="Disconnect",
+                command=lambda: (_ca.disconnect_app("google"), _refresh_apps_tab()),
+                bg="#351624", fg=col["mutcol"], relief="flat", borderwidth=0,
+                font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=3,
+            ).pack(side="right")
+
+        g_grid = tk.Frame(c_goog, bg=col["panel"])
+        g_grid.pack(fill="x", padx=12, pady=(2, 8))
+        for ci in range(3):
+            g_grid.columnconfigure(ci, weight=1, uniform="gsvc")
+        g_services = [
+            ("gmail",       "\u2709 Gmail"),
+            ("youtube",     "\u25b6 YouTube"),
+            ("drive",       "\U0001f4c1 Drive"),
+            ("calendar",    "\U0001f4c5 Calendar"),
+            ("google_home", "\U0001f3e0 Home"),
+            ("maps",        "\U0001f4cd Maps"),
+        ]
+        for idx, (skey, slbl) in enumerate(g_services):
+            r, c = divmod(idx, 3)
+            tk.Button(
+                g_grid, text=slbl,
+                command=lambda k=skey, l=slbl: _open_g_svc(k, l),
+                bg=col["input"], fg=col["text"],
+                activebackground=col["pri"], activeforeground="#120b14",
+                relief="flat", borderwidth=0, highlightthickness=1,
+                highlightbackground=col["mid"],
+                font=("Segoe UI", 8, "bold"), cursor="hand2", pady=3,
+            ).grid(row=r, column=c, sticky="ew",
+                   padx=(0 if c == 0 else 4, 0), pady=(0 if r == 0 else 4, 0))
+
+        # ── LEFT CARD 2: Facebook & Messenger ─────────────────────────────
+        fb_conn = bool(apps_map.get("facebook", {}).get("connected"))
+        ms_conn = bool(apps_map.get("messenger", {}).get("connected"))
+
+        c_meta = tk.Frame(left_col, bg=col["panel"],
+                          highlightbackground=col["mid"], highlightthickness=1)
+        c_meta.pack(fill="x", pady=(0, 6))
+        mhdr = tk.Frame(c_meta, bg=col["panel"])
+        mhdr.pack(fill="x", padx=12, pady=(7, 2))
+        _badge(mhdr, "f", "#1877F2").pack(side="left", padx=(0, 4))
+        _badge(mhdr, "M", "#0099FF").pack(side="left", padx=(0, 8))
+        tk.Label(mhdr, text="4 \u00b7 Facebook & Messenger",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            mhdr,
+            text=("\u25cf Active" if (fb_conn or ms_conn) else "\u25cb Ready"),
+            bg=col["panel"],
+            fg=col["green"] if (fb_conn or ms_conn) else col["dim"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_meta,
+            text="Sign in once in Chrome / Default Browser so Sonu can open feeds, notifications & Messenger chats.",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 5))
+
+        fb_row = tk.Frame(c_meta, bg=col["panel"])
+        fb_row.pack(fill="x", padx=12, pady=(0, 4))
+        tk.Button(
+            fb_row, text="Connect Facebook",
+            command=lambda: _ca and (_ca.open_facebook("login"), _set_app_feedback("\u2713 Facebook opened in browser!", col["green"]), _refresh_apps_tab()),
+            bg="#1877F2", fg="#ffffff", activebackground="#3b8eff",
+            activeforeground="#ffffff", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=3,
+        ).pack(side="left")
+        tk.Button(
+            fb_row, text="Open Feed",
+            command=lambda: _ca and (_ca.open_facebook("home"), _set_app_feedback("\u2713 Opened Facebook Feed.", col["green"])),
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=9, pady=3,
+        ).pack(side="left", padx=(6, 0))
+        tk.Button(
+            fb_row, text="FB Messages",
+            command=lambda: _ca and (_ca.open_facebook("messages"), _set_app_feedback("\u2713 Opened Facebook Messages.", col["green"])),
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=9, pady=3,
+        ).pack(side="left", padx=(6, 0))
+
+        ms_row = tk.Frame(c_meta, bg=col["panel"])
+        ms_row.pack(fill="x", padx=12, pady=(2, 8))
+        tk.Button(
+            ms_row, text="Connect Messenger",
+            command=lambda: _ca and (_ca.open_messenger(), _set_app_feedback("\u2713 Messenger opened in browser!", col["green"]), _refresh_apps_tab()),
+            bg="#0084FF", fg="#ffffff", activebackground="#339dff",
+            activeforeground="#ffffff", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=3,
+        ).pack(side="left")
+        tk.Button(
+            ms_row, text="Open Chats",
+            command=lambda: _ca and (_ca.open_messenger(), _set_app_feedback("\u2713 Opened Messenger Chats.", col["green"])),
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=3,
+        ).pack(side="left", padx=(6, 0))
+
+        # ── RIGHT CARD 1: WhatsApp Connect (QR Code · Browser Login Only) ──
+        wa_info = apps_map.get("whatsapp", {})
+        wa_conn = bool(wa_info.get("connected"))
+        wa_phone = str(wa_info.get("phone") or "").strip().lstrip("+")
+
+        c_wa = tk.Frame(right_col, bg=col["panel"],
+                        highlightbackground=col["mid"], highlightthickness=1)
+        c_wa.pack(fill="x", pady=(4, 6))
+        whdr = tk.Frame(c_wa, bg=col["panel"])
+        whdr.pack(fill="x", padx=12, pady=(7, 2))
+        _badge(whdr, "W", "#25D366").pack(side="left", padx=(0, 8))
+        tk.Label(whdr, text="2 \u00b7 WhatsApp Connect",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            whdr,
+            text=("\u25cf Linked" if wa_conn else "\u25cb Not linked"),
+            bg=col["panel"],
+            fg=col["green"] if wa_conn else col["dim"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_wa,
+            text="Connect WhatsApp via Live QR Code scan or direct Browser Login:",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 6))
+
+        wa_btn_row = tk.Frame(c_wa, bg=col["panel"])
+        wa_btn_row.pack(fill="x", padx=12, pady=(0, 10))
+        tk.Button(
+            wa_btn_row, text="\U0001f4f1 Scan QR Code",
+            command=self._open_whatsapp_qr_modal,
+            bg="#25D366", fg="#0b1a10", activebackground="#4be383",
+            activeforeground="#0b1a10", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left")
+        tk.Button(
+            wa_btn_row, text="\U0001f310 Browser Login",
+            command=lambda: _ca and (_ca.whatsapp_open_browser(), _set_app_feedback(f"\u2713 Opened WhatsApp Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left", padx=(6, 0))
+        if wa_conn and _ca is not None:
+            tk.Button(
+                wa_btn_row, text="Unlink",
+                command=lambda: (_ca.disconnect_app("whatsapp"), _refresh_apps_tab()),
+                bg="#351624", fg=col["mutcol"], relief="flat", borderwidth=0,
+                font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4,
+            ).pack(side="right")
+
+        # ── RIGHT CARD 2: Telegram Connect (Directly Below WhatsApp — QR Code · Browser Login) ──
+        tg_info = apps_map.get("telegram", {})
+        tg_conn = bool(tg_info.get("connected"))
+
+        c_tg = tk.Frame(right_col, bg=col["panel"],
+                        highlightbackground=col["mid"], highlightthickness=1)
+        c_tg.pack(fill="x", pady=(0, 6))
+        thdr = tk.Frame(c_tg, bg=col["panel"])
+        thdr.pack(fill="x", padx=12, pady=(7, 2))
+        _badge(thdr, "TG", "#2AABEE").pack(side="left", padx=(0, 8))
+        tk.Label(thdr, text="3 \u00b7 Telegram Connect",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            thdr,
+            text=("\u25cf Linked" if tg_conn else "\u25cb Not linked"),
+            bg=col["panel"],
+            fg=col["green"] if tg_conn else col["dim"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_tg,
+            text="Connect Telegram via Live QR Code scan or direct Browser Login:",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 6))
+
+        tg_btn_row = tk.Frame(c_tg, bg=col["panel"])
+        tg_btn_row.pack(fill="x", padx=12, pady=(0, 8))
+        tk.Button(
+            tg_btn_row, text="\U0001f4f1 Scan QR Code",
+            command=self._open_telegram_qr_modal,
+            bg="#2AABEE", fg="#071620", activebackground="#54c1f7",
+            activeforeground="#071620", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left")
+        tk.Button(
+            tg_btn_row, text="\U0001f310 Browser Login",
+            command=lambda: _ca and (_ca.telegram_open_browser(), _set_app_feedback(f"\u2713 Opened Telegram Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left", padx=(6, 0))
+        if tg_conn and _ca is not None:
+            tk.Button(
+                tg_btn_row, text="Unlink",
+                command=lambda: (_ca.disconnect_app("telegram"), _refresh_apps_tab()),
+                bg="#351624", fg=col["mutcol"], relief="flat", borderwidth=0,
+                font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4,
+            ).pack(side="right")
+
+        # ── RIGHT CARD 4: Sonu Mobile Connect (QR Code Phone Pairing + Headphones) ──
+        mob_snap = {"connected": False, "paired_count": 0, "primary_device": None}
+        try:
+            from core.mobile.mobile_bridge import get_mobile_bridge
+            mob_snap = get_mobile_bridge().get_status_snapshot()
+        except Exception:
+            pass
+        mob_live = bool(mob_snap.get("connected"))
+        mob_paired_n = int(mob_snap.get("paired_count") or 0)
+        mob_dev = mob_snap.get("primary_device") or {}
+        mob_tun_on = bool(mob_snap.get("tunnel_active"))
+        if mob_live:
+            _m_route = str(mob_dev.get("audio_route") or "")
+            _m_net = str(mob_dev.get("network_type") or "").upper()
+            _m_icon = "\U0001f3a7" if "headset" in _m_route else "\U0001f4f1"
+            _net_tag = f" \u00b7 {_m_net}" if _m_net else (" \u00b7 EDGE WSS" if mob_tun_on else " \u00b7 LAN")
+            mob_badge_txt = f"\u25cf {_m_icon} {str(mob_dev.get('device_name') or 'Connected')[:15]} ({mob_dev.get('battery_pct', 100)}%){_net_tag}"
+            mob_badge_fg = col["green"]
+        elif mob_paired_n > 0:
+            mob_badge_txt = f"\u25cf Paired ({mob_paired_n}) \u00b7 {'Anywhere WSS Ready' if mob_tun_on else 'Auto-Reconnect'}"
+            mob_badge_fg = col["acc2"]
+        else:
+            mob_badge_txt = "\u25cb Ready (Wi-Fi + 4G/5G Edge)" if mob_tun_on else "\u25cb Ready to Pair"
+            mob_badge_fg = col["green"] if mob_tun_on else col["dim"]
+
+        c_mob = tk.Frame(right_col, bg=col["panel"],
+                         highlightbackground=col["mid"], highlightthickness=1)
+        c_mob.pack(fill="x", pady=(0, 6))
+        mhdr = tk.Frame(c_mob, bg=col["panel"])
+        mhdr.pack(fill="x", padx=12, pady=(7, 2))
+        _badge(mhdr, "MOB", "#10B981").pack(side="left", padx=(0, 8))
+        tk.Label(mhdr, text="4 \u00b7 Sonu Mobile Connect (Hybrid Edge)",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            mhdr,
+            text=mob_badge_txt,
+            bg=col["panel"],
+            fg=mob_badge_fg,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_mob,
+            text="1-Time QR Pairing (Wi-Fi or 4G/5G Mobile Data) \u2014 Screen, Camera, Control & Headphones:",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 4))
+
+        mob_btn_row = tk.Frame(c_mob, bg=col["panel"])
+        mob_btn_row.pack(fill="x", padx=12, pady=(0, 8))
+        tk.Button(
+            mob_btn_row, text="\U0001f4f1 Scan QR Code",
+            command=self.open_mobile_connect_modal,
+            bg="#10B981", fg="#051b14", activebackground="#34D399",
+            activeforeground="#051b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left")
+
+        def _export_companion_apk():
+            try:
+                import shutil as _sh
+                from core.mobile.mobile_bridge import find_bundled_companion_apk, get_mobile_bridge
+                apk_src = find_bundled_companion_apk()
+                url_dl = get_mobile_bridge().get_pairing_url().replace("/pair?", "/download/SonuMobile-Companion.apk?")
+                if apk_src is not None and apk_src.is_file():
+                    dl_dir = Path.home() / "Downloads"
+                    dl_dir.mkdir(parents=True, exist_ok=True)
+                    dst = dl_dir / "SonuMobile-Companion.apk"
+                    _sh.copy2(apk_src, dst)
+                    _set_app_feedback(f"\u2713 Saved {dst.name} to Downloads (& Wi-Fi download active)!", col["green"])
+                else:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(url_dl)
+                    _set_app_feedback("\u2713 Copied Mobile Companion Wi-Fi URL to clipboard!", col["green"])
+            except Exception as _ae:
+                _set_app_feedback(f"APK export note: {_ae}", col["red"])
+
+        tk.Button(
+            mob_btn_row, text="\U0001f4f2 Get Android APK",
+            command=_export_companion_apk,
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        ).pack(side="left", padx=(6, 0))
+        if mob_paired_n > 0:
+            tk.Button(
+                mob_btn_row, text="Unpair",
+                command=lambda: (__import__("core.mobile.mobile_bridge", fromlist=["get_mobile_bridge"]).get_mobile_bridge().unpair_device(), _refresh_apps_tab()),
+                bg="#351624", fg=col["mutcol"], relief="flat", borderwidth=0,
+                font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4,
+            ).pack(side="right")
+
+        # ── RIGHT CARD 5: Companion Apps & Browser Engine Status ──────────
+        c_comp = tk.Frame(right_col, bg=col["panel"],
+                          highlightbackground=col["mid"], highlightthickness=1)
+        c_comp.pack(fill="x", pady=(0, 6))
+        chdr = tk.Frame(c_comp, bg=col["panel"])
+        chdr.pack(fill="x", padx=12, pady=(7, 2))
+        tk.Label(chdr, text="5 \u00b7 More Apps & Browser Engine",
+                 bg=col["panel"], fg=col["acc2"],
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        tk.Label(
+            chdr,
+            text=("\u25cf Google Chrome" if chrome_ok else "\u25cf Default Browser"),
+            bg=col["panel"],
+            fg=col["green"] if chrome_ok else col["acc2"],
+            font=("Consolas", 8, "bold"),
+        ).pack(side="right")
+
+        tk.Label(
+            c_comp,
+            text=("Chrome detected — all logins launch in Google Chrome."
+                  if chrome_ok else
+                  "Chrome not found — logins automatically open in your Default Browser."),
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 5))
+
+        comp_grid = tk.Frame(c_comp, bg=col["panel"])
+        comp_grid.pack(fill="x", padx=12, pady=(0, 6))
+        for ci in range(5):
+            comp_grid.columnconfigure(ci, weight=1, uniform="comp")
+        extra_apps = [
+            ("Instagram", lambda: _ca and _ca.open_instagram()),
+            ("GitHub",    lambda: _ca and _ca.open_github()),
+            ("LinkedIn",  lambda: _ca and _ca.open_linkedin()),
+            ("X / Post",  lambda: _ca and _ca.open_x()),
+            ("Discord",   lambda: _ca and _ca.open_discord()),
+        ]
+        for ci, (albl, afn) in enumerate(extra_apps):
+            def _run_extra(fn=afn, lb=albl):
+                res = fn()
+                b_used = res[1] if isinstance(res, tuple) and len(res) > 1 else browser_name
+                _set_app_feedback(f"\u2713 Opened {lb} in {b_used}.", col["green"])
+            tk.Button(
+                comp_grid, text=albl, command=_run_extra,
+                bg=col["input"], fg=col["text"],
+                activebackground=col["pri"], activeforeground="#120b14",
+                relief="flat", borderwidth=0, highlightthickness=1,
+                highlightbackground=col["mid"],
+                font=("Segoe UI", 8, "bold"), cursor="hand2", pady=3,
+            ).grid(row=0, column=ci, sticky="ew", padx=(0 if ci == 0 else 4, 0))
+
+        # ── Quick Test Message & Live Session Verification ──
+        q_row = tk.Frame(c_comp, bg=col["panel"])
+        q_row.pack(fill="x", padx=12, pady=(2, 4))
+        q_plat_var = tk.StringVar(master=self.root, value="whatsapp")
+
+        def _verify_sessions_now():
+            if _ca is None:
+                return
+            _set_app_feedback("\u23f3 Checking active Chrome/Edge sessions\u2026", col["acc2"])
+            def _vw():
+                found = _ca.verify_live_sessions()
+                ok_names = [k for k, v in found.items() if v]
+                if ok_names:
+                    _set_app_feedback(f"\u2713 Verified live sessions: {', '.join(ok_names)}", col["green"])
+                    _refresh_apps_tab()
+                else:
+                    _set_app_feedback("Open WhatsApp / Messenger above and sign in once in Chrome.", col["acc2"])
+            threading.Thread(target=_vw, daemon=True).start()
+
+        tk.Button(
+            q_row, text="Verify", command=_verify_sessions_now,
+            bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=7, pady=2,
+        ).pack(side="right", padx=(4, 0))
+
+        def _send_quick_test():
+            if _ca is None:
+                return
+            rec = q_to_entry.get().strip()
+            msg = q_msg_entry.get().strip() or "Hello from Sonu AI!"
+            plat = q_plat_var.get()
+            if not rec:
+                _set_app_feedback("\u2717 Enter a contact name or phone number first.", col["red"])
+                return
+            _set_app_feedback(f"\u23f3 Sending {plat} message to {rec}\u2026", col["acc2"])
+            def _sw():
+                out_msg = _ca.send_social_message(plat, rec, msg)
+                ok_s = out_msg.lower().startswith("message sent")
+                _set_app_feedback(out_msg[:95], col["green"] if ok_s else col["acc2"])
+                if ok_s:
+                    _refresh_apps_tab()
+            threading.Thread(target=_sw, daemon=True).start()
+
+        tk.Button(
+            q_row, text="Send", command=_send_quick_test,
+            bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=8, pady=2,
+        ).pack(side="right", padx=(4, 0))
+
+        q_menu = tk.OptionMenu(q_row, q_plat_var, "whatsapp", "telegram", "messenger", "facebook", "instagram", "discord")
+        q_menu.configure(
+            bg=col["input"], fg=col["text"], activebackground=col["pri"],
+            activeforeground="#120b14", relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Consolas", 8), cursor="hand2", pady=0,
+        )
+        q_menu.pack(side="left", padx=(0, 4))
+
+        q_to_entry = tk.Entry(
+            q_row, width=11, font=("Consolas", 9), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+        )
+        q_to_entry.pack(side="left", ipady=2, padx=(0, 4))
+        q_to_entry.insert(0, f"+{wa_phone}" if wa_phone else "")
+
+        q_msg_entry = tk.Entry(
+            q_row, font=("Segoe UI", 9), bg=col["input"],
+            fg=col["text"], insertbackground=col["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=col["inp_border"],
+        )
+        q_msg_entry.pack(side="left", fill="x", expand=True, ipady=2)
+        q_msg_entry.insert(0, "Hi from Sonu AI!")
+
+        self._apps_feedback_lbl = tk.Label(
+            c_comp,
+            text=f"\u2713 Ready \u00b7 Persistent Engine: {browser_name}",
+            bg=col["panel"], fg=col["acc2"],
+            font=("Segoe UI", 9, "bold"), wraplength=400, justify="left",
+        )
+        self._apps_feedback_lbl.pack(anchor="w", padx=12, pady=(2, 6))
+
+    def _open_whatsapp_qr_modal(self):
+        """Live WhatsApp QR pairing modal: renders live QR code from persistent
+        Playwright browser context, with instant one-click Chrome fallback."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_whatsapp_qr_modal)
+            return
+        col = self.col
+        old = getattr(self, "_wa_qr_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    return
+            except Exception:
+                pass
+
+        qwin = tk.Toplevel(self.root)
+        self._wa_qr_win = qwin
+        qwin.title("Sonu AI Agent \u2014 WhatsApp QR Login")
+        _apply_window_identity(qwin, qwin.title())
+        qwin.configure(bg=col["bg"])
+        qwin.resizable(False, False)
+        qw, qh = 430, 470
+        qwin.geometry(f"{qw}x{qh}+{max(40, self.W // 2 - qw // 2)}+{max(30, self.H // 2 - qh // 2)}")
+
+        tk.Label(qwin, text="WHATSAPP QR PAIRING", bg=col["bg"], fg="#25D366",
+                 font=("Consolas", 12, "bold")).pack(pady=(12, 2))
+        tk.Label(
+            qwin,
+            text="Open WhatsApp on your phone \u2192 Linked Devices \u2192 Link a Device",
+            bg=col["bg"], fg=col["text"], font=("Segoe UI", 9),
+            wraplength=395, justify="center",
+        ).pack(pady=(0, 8))
+
+        qr_box = tk.Label(
+            qwin, text="Loading live WhatsApp QR\u2026",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 10),
+            width=36, height=15, relief="flat",
+            highlightthickness=1, highlightbackground=col["mid"],
+        )
+        qr_box.pack(padx=24, pady=4)
+
+        st_lbl = tk.Label(
+            qwin, text="\u23f3 Starting secure WhatsApp Web session\u2026",
+            bg=col["bg"], fg=col["acc2"], font=("Segoe UI", 9, "bold"),
+            wraplength=395,
+        )
+        st_lbl.pack(pady=(6, 6))
+
+        def _on_qr_img(png_bytes: bytes):
+            def _u():
+                if not qwin.winfo_exists():
+                    return
+                try:
+                    import io as _io
+                    im = Image.open(_io.BytesIO(png_bytes)).resize((270, 270))
+                    ph = ImageTk.PhotoImage(im, master=qwin)
+                    self._wa_qr_photo = ph
+                    qr_box.configure(image=ph, text="", width=270, height=270)
+                except Exception:
+                    pass
+            self._safe_ui(_u)
+
+        def _on_qr_status(state_or_msg: str, maybe_msg: str | None = None):
+            state = state_or_msg if maybe_msg is not None else "info"
+            message = maybe_msg if maybe_msg is not None else state_or_msg
+            def _u():
+                if not qwin.winfo_exists():
+                    return
+                fg = col["green"] if state == "connected" else (col["red"] if state == "error" else col["acc2"])
+                st_lbl.configure(text=message, fg=fg)
+                if state == "connected":
+                    sw = getattr(self, "_settings_switch_tab", None)
+                    if callable(sw) and getattr(self, "_settings_active_tab", "") == "apps":
+                        sw("apps")
+            self._safe_ui(_u)
+
+        session_ref = {"s": None}
+        try:
+            import connected_apps as _ca
+            sess = _ca.WhatsAppQRSession(
+                on_qr=_on_qr_img,
+                on_status=_on_qr_status,
+                on_connected=lambda: _on_qr_status("connected", "\u2713 WhatsApp Linked & Active!"),
+            )
+            session_ref["s"] = sess
+            sess.start()
+        except Exception as exc:
+            st_lbl.configure(text=f"Browser QR fallback ready: {exc}", fg=col["acc2"])
+
+        def _close_qr():
+            if session_ref["s"] is not None:
+                try:
+                    session_ref["s"].stop()
+                except Exception:
+                    pass
+            try:
+                qwin.destroy()
+            except Exception:
+                pass
+
+        qwin.protocol("WM_DELETE_WINDOW", _close_qr)
+
+        brow = tk.Frame(qwin, bg=col["bg"])
+        brow.pack(fill="x", padx=24, pady=(6, 10))
+        tk.Button(
+            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            command=lambda: (__import__("connected_apps").whatsapp_open_browser(), _close_qr()),
+            bg="#25D366", fg="#0b1a10", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
+        ).pack(side="left")
+        tk.Button(
+            brow, text="Close", command=_close_qr,
+            bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=14, pady=5,
+        ).pack(side="right")
+
+    def _open_telegram_qr_modal(self):
+        """Live Telegram QR pairing modal: streams live QR code from Sonu's persistent
+        Chrome/Edge CDP tab, with instant one-click Browser Login fallback."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_telegram_qr_modal)
+            return
+        col = self.col
+        old = getattr(self, "_tg_qr_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    return
+            except Exception:
+                pass
+
+        qwin = tk.Toplevel(self.root)
+        self._tg_qr_win = qwin
+        qwin.title("Sonu AI Agent \u2014 Telegram QR Login")
+        _apply_window_identity(qwin, qwin.title())
+        qwin.configure(bg=col["bg"])
+        qwin.resizable(False, False)
+        qw, qh = 430, 470
+        qwin.geometry(f"{qw}x{qh}+{max(40, self.W // 2 - qw // 2)}+{max(30, self.H // 2 - qh // 2)}")
+
+        tk.Label(qwin, text="TELEGRAM QR PAIRING", bg=col["bg"], fg="#2AABEE",
+                 font=("Consolas", 12, "bold")).pack(pady=(12, 2))
+        tk.Label(
+            qwin,
+            text="Open Telegram on your phone \u2192 Settings \u2192 Devices \u2192 Link Desktop Device",
+            bg=col["bg"], fg=col["text"], font=("Segoe UI", 9),
+            wraplength=395, justify="center",
+        ).pack(pady=(0, 8))
+
+        qr_box = tk.Label(
+            qwin, text="Loading live Telegram QR\u2026",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 10),
+            width=36, height=15, relief="flat",
+            highlightthickness=1, highlightbackground=col["mid"],
+        )
+        qr_box.pack(padx=24, pady=4)
+
+        st_lbl = tk.Label(
+            qwin, text="\u23f3 Starting secure Telegram Web session\u2026",
+            bg=col["bg"], fg=col["acc2"], font=("Segoe UI", 9, "bold"),
+            wraplength=395,
+        )
+        st_lbl.pack(pady=(6, 6))
+
+        def _on_qr_img(png_bytes: bytes):
+            def _u():
+                if not qwin.winfo_exists():
+                    return
+                try:
+                    import io as _io
+                    im = Image.open(_io.BytesIO(png_bytes)).resize((270, 270))
+                    ph = ImageTk.PhotoImage(im, master=qwin)
+                    self._tg_qr_photo = ph
+                    qr_box.configure(image=ph, text="", width=270, height=270)
+                except Exception:
+                    pass
+            self._safe_ui(_u)
+
+        def _on_qr_status(state_or_msg: str, maybe_msg: str | None = None):
+            state = state_or_msg if maybe_msg is not None else "info"
+            message = maybe_msg if maybe_msg is not None else state_or_msg
+            def _u():
+                if not qwin.winfo_exists():
+                    return
+                fg = col["green"] if state == "connected" else (col["red"] if state == "error" else col["acc2"])
+                st_lbl.configure(text=message, fg=fg)
+                if state == "connected":
+                    sw = getattr(self, "_settings_switch_tab", None)
+                    if callable(sw) and getattr(self, "_settings_active_tab", "") == "apps":
+                        sw("apps")
+            self._safe_ui(_u)
+
+        session_ref = {"s": None}
+        try:
+            import connected_apps as _ca
+            sess = _ca.TelegramQRSession(
+                on_qr=_on_qr_img,
+                on_status=_on_qr_status,
+                on_connected=lambda: _on_qr_status("connected", "\u2713 Telegram Linked & Active!"),
+            )
+            session_ref["s"] = sess
+            sess.start()
+        except Exception as exc:
+            st_lbl.configure(text=f"Browser QR fallback ready: {exc}", fg=col["acc2"])
+
+        def _close_qr():
+            if session_ref["s"] is not None:
+                try:
+                    session_ref["s"].stop()
+                except Exception:
+                    pass
+            try:
+                qwin.destroy()
+            except Exception:
+                pass
+
+        qwin.protocol("WM_DELETE_WINDOW", _close_qr)
+
+        brow = tk.Frame(qwin, bg=col["bg"])
+        brow.pack(fill="x", padx=24, pady=(6, 10))
+        tk.Button(
+            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            command=lambda: (__import__("connected_apps").telegram_open_browser(), _close_qr()),
+            bg="#2AABEE", fg="#071620", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
+        ).pack(side="left")
+        tk.Button(
+            brow, text="Close", command=_close_qr,
+            bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=14, pady=5,
+        ).pack(side="right")
+
+    def on_mobile_bridge_status(self, snap: dict):
+        """Live UI callback invoked when a phone pairs, disconnects, or switches headphone route."""
+        def _u():
+            sw = getattr(self, "_settings_switch_tab", None)
+            if callable(sw) and getattr(self, "_settings_active_tab", "") == "apps":
+                try:
+                    sw("apps")
+                except Exception:
+                    pass
+        self._safe_ui(_u)
+
+    def open_mobile_connect_modal(self):
+        """Live SONU AI Mobile Connect QR Code Pairing & 1-to-1 Device Lock Modal (`v2.5.3`):
+        Displays a scannable ISO-18004 QR Code for first-time pairing, then permanently binds
+        to that single phone (1-to-1 Device Lock) with automatic zero-scan reconnection."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.open_mobile_connect_modal)
+            return
+        col = self.col
+        old = getattr(self, "_mob_qr_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    return
+            except Exception:
+                pass
+
+        qwin = tk.Toplevel(self.root)
+        self._mob_qr_win = qwin
+        qwin.title("SONU AI \u2014 Mobile Connect (1-to-1 Device Bond)")
+        _apply_window_identity(qwin, qwin.title())
+        qwin.configure(bg=col["bg"])
+        qwin.resizable(False, False)
+        qw, qh = 470, 560
+        qwin.geometry(f"{qw}x{qh}+{max(40, self.W // 2 - qw // 2)}+{max(30, self.H // 2 - qh // 2)}")
+
+        tk.Label(
+            qwin, text="SONU AI MOBILE \u00b7 1-TO-1 PERMANENT BOND",
+            bg=col["bg"], fg="#10B981", font=("Consolas", 12, "bold"),
+        ).pack(pady=(12, 2))
+        tk.Label(
+            qwin,
+            text=(
+                "Scan QR once to permanently bind your phone (Wi-Fi + 4G/5G Mobile Data).\n"
+                "Once bound, NO second device can connect and your phone auto-reconnects forever!"
+            ),
+            bg=col["bg"], fg=col["text"], font=("Segoe UI", 9),
+            wraplength=435, justify="center",
+        ).pack(pady=(0, 8))
+
+        qr_box = tk.Label(
+            qwin, text="Generating secure QR Code\u2026",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 10),
+            width=36, height=14, relief="flat",
+            highlightthickness=1, highlightbackground=col["mid"],
+        )
+        qr_box.pack(padx=24, pady=4)
+
+        url_lbl = tk.Label(
+            qwin, text="", bg=col["bg"], fg=col["dim"],
+            font=("Consolas", 8), wraplength=420, justify="center",
+        )
+        url_lbl.pack(pady=(2, 2))
+
+        st_lbl = tk.Label(
+            qwin, text="\u23f3 Waiting for phone to scan QR Code\u2026",
+            bg=col["bg"], fg=col["acc2"], font=("Segoe UI", 9, "bold"),
+            wraplength=420, justify="center",
+        )
+        st_lbl.pack(pady=(4, 6))
+
+        last_qr_wan = {"wan": ""}
+
+        def _render_current_qr():
+            try:
+                import io as _io
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                mb = get_mobile_bridge()
+                snap_now = mb.get_status_snapshot()
+                last_qr_wan["wan"] = str(snap_now.get("wan_url") or "")
+                pair_url = mb.get_pairing_url()
+                png_b = mb.get_pairing_qr_png(box_size=7)
+                _nearest = getattr(getattr(Image, "Resampling", Image), "NEAREST", 0)
+                im = Image.open(_io.BytesIO(png_b)).resize((270, 270), _nearest)
+                ph = ImageTk.PhotoImage(im, master=qwin)
+                self._mob_qr_photo = ph
+                qr_box.configure(image=ph, text="", width=270, height=270)
+                url_lbl.configure(text=pair_url)
+            except Exception as _qe:
+                st_lbl.configure(text=f"QR error: {_qe}", fg=col["red"])
+
+        _render_current_qr()
+
+        poll_alive = {"run": True}
+
+        def _poll_device_status():
+            if not poll_alive["run"] or not qwin.winfo_exists():
+                return
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                snap = get_mobile_bridge().get_status_snapshot()
+                cur_wan = str(snap.get("wan_url") or "")
+                if cur_wan != last_qr_wan["wan"]:
+                    _render_current_qr()
+                if snap.get("connected") and snap.get("primary_device"):
+                    d = snap["primary_device"]
+                    route = {
+                        "bluetooth_headset": "Bluetooth Earbuds",
+                        "wired_headset": "Wired Headphones",
+                        "phone_earpiece": "Earpiece",
+                        "phone_speaker": "Phone Speaker",
+                    }.get(str(d.get("audio_route") or ""), "Auto Audio")
+                    st_lbl.configure(
+                        text=(
+                            f"LOCKED 1-TO-1 & ONLINE: {d.get('device_name')} ({d.get('model')}) \u00b7 "
+                            f"{d.get('battery_pct', 100)}% \u00b7 {route} \u00b7 "
+                            f"{str(d.get('network_type') or 'Online').upper()}"
+                        ),
+                        fg=col["green"],
+                    )
+                elif snap.get("device_locked"):
+                    st_lbl.configure(
+                        text=(
+                            f"Permanently Bound to: {snap.get('bound_device_name') or 'Bound Phone'} "
+                            "\u2014 Auto-Reconnecting (2nd devices blocked; click Unbind to switch phones)."
+                        ),
+                        fg="#38BDF8",
+                    )
+                else:
+                    tun_txt = (
+                        f" + Free Cloud WSS ({snap.get('tunnel_provider')})"
+                        if snap.get("tunnel_active")
+                        else " + STUN/Dead-Drop Active"
+                    )
+                    st_lbl.configure(
+                        text=f"Ready on LAN {snap.get('lan_ip')}:{snap.get('port')}{tun_txt} \u2014 Scan QR Code once!",
+                        fg=col["acc2"],
+                    )
+            except Exception:
+                pass
+            if poll_alive["run"] and qwin.winfo_exists():
+                qwin.after(1500, _poll_device_status)
+
+        qwin.after(600, _poll_device_status)
+
+        def _close_mob_qr():
+            poll_alive["run"] = False
+            try:
+                qwin.destroy()
+            except Exception:
+                pass
+
+        qwin.protocol("WM_DELETE_WINDOW", _close_mob_qr)
+
+        brow = tk.Frame(qwin, bg=col["bg"])
+        brow.pack(fill="x", padx=24, pady=(6, 10))
+
+        def _copy_pair_url():
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                u = get_mobile_bridge().get_pairing_url()
+                self.root.clipboard_clear()
+                self.root.clipboard_append(u)
+                st_lbl.configure(text="\u2713 Copied Pairing Link to clipboard!", fg=col["green"])
+            except Exception:
+                pass
+
+        def _regen_qr():
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                get_mobile_bridge().regenerate_pair_token()
+                _render_current_qr()
+                st_lbl.configure(text="\u2713 Unbound old phone & generated fresh 256-bit QR Code!", fg=col["green"])
+            except Exception:
+                pass
+
+        tk.Button(
+            brow, text="Copy Link", command=_copy_pair_url,
+            bg="#10B981", fg="#051b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
+        ).pack(side="left")
+        tk.Button(
+            brow, text="Unbind / New QR", command=_regen_qr,
+            bg=col["pri"], fg="#120b14", relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
+        ).pack(side="left", padx=(8, 0))
+        tk.Button(
+            brow, text="Close", command=_close_mob_qr,
+            bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 9), cursor="hand2", padx=14, pady=5,
+        ).pack(side="right")
+
+    def _settings_rerun_wizard(self):
+        try:
+            self._settings_win.destroy()
+        except Exception:
+            pass
+        self._deck_command("__rerun_wizard__")
+
+    def _settings_toggle_screen(self):
+        """v1.5.6 INV-3: persist the live-screen privacy toggle. The agent's
+        screen feed stops/starts on the very next tick — voice is untouched."""
+        try:
+            import user_profile as _up
+            _up.save_profile({"privacy_screen_visible":
+                              bool(self._screen_vis_var.get())})
+            try:
+                self.write_log(
+                    "SYS: Screen visibility " +
+                    ("ON — Sonu sees your screen (live)." if
+                     self._screen_vis_var.get() else
+                     "OFF — Sonu cannot see your screen."))
+            except Exception:
+                pass
+            self._privacy_status.configure(
+                text="\u2713 saved", fg=self.col.get("green", "#7fd6a8"))
+        except Exception:
+            pass
+
+
+    def _settings_pick_brain(self):
+        """Toggle agent brain route; Groq requires a saved key."""
+        try:
+            from providers import set_brain, groq_configured
+            choice = self._brain_var.get()
+            if choice == "groq" and not groq_configured():
+                # keep radio on google until a key exists
+                self._brain_var.set("google")
+                if getattr(self, "_brain_status", None) is not None:
+                    self._brain_status.configure(
+                        text="\u2717 save a Groq key first", fg=self.col["red"])
+                return
+            set_brain(choice)
+            if getattr(self, "_brain_status", None) is not None:
+                if choice == "groq":
+                    self._brain_status.configure(
+                        text="\u2713 Groq active for plan + text",
+                        fg=self.col["green"])
+                else:
+                    self._brain_status.configure(
+                        text="Google (default) \u2014 all workloads",
+                        fg=self.col["green"])
+            self.write_log(f"SYS: Agent brain -> {choice} (Settings).")
+        except Exception as e:
+            print(f"[UI] brain toggle failed: {e}")
+
+    def _settings_pick_gemini_model(self, choice=None):
+        """Persist the selected free Gemini text model immediately."""
+        try:
+            from providers import save_config as _psave
+            m = (self._gemini_model_var.get() or "").strip()
+            if m:
+                _psave({"gemini_text_model": m})
+                self.write_log(f"SYS: Gemini text model -> {m} (Settings).")
+                if getattr(self, "_api_status", None) is not None:
+                    self._api_status.configure(
+                        text=f"\u2713 model saved \u2014 {m}",
+                        fg=self.col["green"])
+        except Exception as e:
+            print(f"[UI] gemini model save failed: {e}")
+
+    def _settings_save_grok(self):
+        """Persist Groq API key + model; does not enable the toggle alone."""
+        raw = (self._grok_key_entry.get() or "").strip()
+        try:
+            from providers import migrate_groq_model as _mgm
+        except Exception:
+            def _mgm(m): return m
+        model = _mgm((self._grok_model_var.get() or "").strip()) \
+            or "openai/gpt-oss-120b"
+        if not raw:
+            if getattr(self, "_brain_status", None) is not None:
+                self._brain_status.configure(
+                    text="\u2717 Enter a Groq API key first", fg=self.col["red"])
+            return
+        try:
+            from providers import set_grok_key, CONFIG_PATH as _PV_PATH
+            from core.security import keyring as _kr
+            set_grok_key(raw, model=model)
+            _gbadge = " 🔒 DPAPI" if _kr.file_is_secured(_PV_PATH) else ""
+            if getattr(self, "_brain_status", None) is not None:
+                self._brain_status.configure(
+                    text="\u2713 Groq key saved" + _gbadge, fg=self.col["green"])
+            self.write_log("SYS: Groq API key saved (Settings).")
+        except Exception as e:
+            if getattr(self, "_brain_status", None) is not None:
+                self._brain_status.configure(
+                    text=f"\u2717 save failed: {e}", fg=self.col["red"])
+
+    def _settings_save_api(self):
+        raw = self._set_api_entry.get().strip()
+        if not raw or set(raw) <= set("\u2022\u00b7. "):
+            self._api_status.configure(
+                text="\u2717 Enter an API key first", fg=self.col["red"])
+            return
+        try:
+            from core.security import keyring as _kr
+            cfg = _kr.load_json(API_FILE)
+            cfg["gemini_api_key"] = raw
+            _kr.save_json(API_FILE, cfg)
+            _badge = " 🔒 DPAPI" if _kr.file_is_secured(API_FILE) else ""
+            if getattr(self, "setup_frame", None) is not None:
+                try:
+                    self.setup_frame.destroy()
+                    self.setup_frame = None
+                except Exception:
+                    pass
+            self._api_key_ready = True
+            self._api_status.configure(text="✓ saved" + _badge,
+                                       fg=self.col["green"])
+            self.write_log("SYS: Gemini API key saved (Settings).")
+        except Exception as e:
+            self._api_status.configure(text=f"\u2717 {e}",
+                                       fg=self.col["red"])
+
+    # ── Customizable Bottom-Right Composer Suite (v1.5.8) ──────────────────
+
+    _COMPOSER_DEFAULTS = {
+        "font_size": 10,              # 9 | 10 | 12 | 14
+        "height_mode": "standard",    # compact (44) | standard (54) | expanded (76)
+        "send_mode": "enter",         # enter | ctrl_enter
+        "border_style": "rose",       # rose | glow | matte | gold
+        "placeholder": "",            # custom placeholder ("" -> default)
+        "quick_prompts": [
+            "Summarize what is on my screen right now",
+            "Check my PC health, CPU & RAM status",
+            "Give me today's daily briefing",
+            "Translate my clipboard text to Bangla",
+        ],
+    }
+
+    def _load_composer_cfg(self) -> dict:
+        cfg = dict(self._COMPOSER_DEFAULTS)
+        cfg["quick_prompts"] = list(self._COMPOSER_DEFAULTS["quick_prompts"])
+        try:
+            import user_profile as _up
+            raw = _up._read_json(_up.PROFILE_PATH).get("composer")
+            if isinstance(raw, dict):
+                if raw.get("font_size") in (9, 10, 12, 14):
+                    cfg["font_size"] = int(raw["font_size"])
+                if raw.get("height_mode") in ("compact", "standard", "expanded"):
+                    cfg["height_mode"] = str(raw["height_mode"])
+                if raw.get("send_mode") in ("enter", "ctrl_enter"):
+                    cfg["send_mode"] = str(raw["send_mode"])
+                if raw.get("border_style") in ("rose", "glow", "matte", "gold"):
+                    cfg["border_style"] = str(raw["border_style"])
+                if isinstance(raw.get("placeholder"), str):
+                    cfg["placeholder"] = raw["placeholder"][:90]
+                if isinstance(raw.get("quick_prompts"), list) and raw["quick_prompts"]:
+                    cfg["quick_prompts"] = [str(x)[:160] for x in raw["quick_prompts"][:10] if str(x).strip()]
+        except Exception:
+            pass
+        return cfg
+
+    def _save_composer_cfg(self):
+        try:
+            import user_profile as _up
+            _up.save_profile({"composer": dict(self._composer_cfg)})
+        except Exception:
+            pass
+
+    def _composer_box_height(self) -> int:
+        hm = (getattr(self, "_composer_cfg", None) or {}).get("height_mode", "standard")
+        return 86 if hm == "compact" else (112 if hm == "expanded" else 96)
+
+    def _composer_active_placeholder(self) -> str:
+        if not getattr(self, "_agent_power", True):
+            return "\U0001f512 Agent is OFF \u2014 Turn ON to type or speak\u2026"
+        custom = ((getattr(self, "_composer_cfg", None) or {}).get("placeholder") or "").strip()
+        if custom:
+            return custom
+        lang = str(getattr(self, "_lang", "hi") or "hi").lower()
+        if lang == "hi":
+            return "Sonu \u0938\u0947 \u0915\u0939\u0947\u0902\u2026"
+        if lang == "bn":
+            return "Sonu-\u0995\u09c7 \u09ac\u09b2\u09c1\u09a8\u2026"
+        return "Tell Sonu\u2026"
+
+    def _composer_hint_string(self) -> str:
+        if not getattr(self, "_agent_power", True):
+            return "\U0001f512 AGENT OFF \u00b7 LOCKED"
+        sm = (getattr(self, "_composer_cfg", None) or {}).get("send_mode", "enter")
+        base = "CTRL+ENTER TO SEND" if sm == "ctrl_enter" else "ENTER TO SEND"
+        txt = self._get_input()
+        n = len(txt)
+        if n > 0:
+            return f"{base} \u00b7 {n}"
+        return base
+
+    def _open_composer_plus_menu(self):
+        """Clean popup menu on the '+' button inside the unified composer card
+        (replaces the old clutter bar above the composer)."""
+        if not getattr(self, "_agent_power", True):
+            return
+        col = self.col
+        m = tk.Menu(
+            self.root, tearoff=0,
+            bg=col["panel"], fg=col["text"],
+            activebackground=col["pri"], activeforeground="#120b14",
+            font=("Segoe UI", 9), relief="flat", borderwidth=1,
+        )
+        m.add_command(label="\U0001f4cb  Paste from clipboard", command=self._composer_paste)
+        m.add_command(label="\u26a1  Quick prompts\u2026", command=self._open_quick_prompts_menu)
+        m.add_command(label="\U0001f9f9  Clear text", command=self._composer_clear)
+        m.add_separator()
+        m.add_command(label="\u25b1  Open Projects", command=self._nav_projects)
+        try:
+            btn = getattr(self, "_attach_btn", None)
+            bx = btn.winfo_rootx() if btn else self.root.winfo_pointerx()
+            by = (btn.winfo_rooty() - 118) if btn else self.root.winfo_pointery()
+            m.tk_popup(bx, max(20, by))
+        finally:
+            m.grab_release()
+
+    def _draw_composer_plus_pill(self, hover: bool = False):
+        """Render a perfectly centered 4x-supersampled '+' icon button
+        on the bottom-left of the unified composer card (matches new.png)."""
+        cv = getattr(self, "_attach_canvas", None)
+        if cv is None or not cv.winfo_exists():
+            return
+        cv.delete("all")
+        p_on = getattr(self, "_agent_power", True)
+        card_fill = "#181018" if p_on else "#140d14"
+        cv.configure(bg=card_fill, cursor="hand2" if p_on else "arrow")
+        if hover and p_on:
+            self._rrect(cv, 1, 1, 27, 27, 7, "#2a1b29", "#5c3752", 1)
+        fg_hex = "#6e5869" if not p_on else ("#f6dce9" if hover else "#cbb3c4")
+        key = ("plus_vec", fg_hex)
+        if key not in self._composer_icons:
+            S = 4
+            sz = 20
+            im = Image.new("RGBA", (sz * S, sz * S), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            mid = (sz * S) // 2
+            arm = 5 * S
+            w = max(2, int(1.8 * S))
+            rgb = tuple(int(fg_hex[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+            d.rounded_rectangle([mid - arm, mid - w // 2, mid + arm, mid + w // 2],
+                                radius=w // 2, fill=rgb)
+            d.rounded_rectangle([mid - w // 2, mid - arm, mid + w // 2, mid + arm],
+                                radius=w // 2, fill=rgb)
+            im = im.resize((sz, sz), Image.LANCZOS)
+            self._composer_icons[key] = ImageTk.PhotoImage(im, master=cv)
+        cv.create_image(14, 14, image=self._composer_icons[key])
+
+    def _draw_composer_send_pill(self, hover: bool = False):
+        """Render smooth 4x-supersampled rose rounded-square '↗' send button
+        matching new.png inside the bottom-right of the unified composer card."""
+        cv = getattr(self, "_send_canvas", None)
+        if cv is None or not cv.winfo_exists():
+            return
+        cv.delete("all")
+        p_on = getattr(self, "_agent_power", True)
+        card_fill = "#181018" if p_on else "#140d14"
+        cv.configure(bg=card_fill, cursor="hand2" if p_on else "arrow")
+        if not p_on:
+            fill_hex, bd_hex, fg_hex = "#261824", "#3d293a", "#6e5869"
+        elif hover:
+            fill_hex, bd_hex, fg_hex = "#a64c78", "#e9a0c0", "#ffffff"
+        else:
+            fill_hex, bd_hex, fg_hex = "#8d4166", "#c2789d", "#ffe9f6"
+        self._rrect(cv, 1, 1, 33, 29, 8, fill_hex, bd_hex, 1)
+        try:
+            key = ("send_arrow", fg_hex)
+            if key not in self._composer_icons:
+                self._composer_icons[key] = _icons.glyph_photo(
+                    "\u2197", 14, fg_hex, master=self.root)
+            cv.create_image(17, 15, image=self._composer_icons[key])
+        except Exception:
+            cv.create_text(17, 15, text="\u2197", fill=fg_hex,
+                           font=("Segoe UI", 11, "bold"))
+
+    def _build_input_bar(self, lw: int, y: int):
+        # Unified sleek 2-tier rounded card composer matching new.png (v1.5.9).
+        # Top toolbar & Customize button removed per user request.
+        col = self.col
+        self._composer_cfg = self._load_composer_cfg()
+        self._inp_focused  = False
+        self._cmp_bar      = None
+        self._cmp_paste_btn  = None
+        self._cmp_clear_btn  = None
+        self._cmp_prompt_btn = None
+        self._cmp_cust_btn   = None
+
+        card_bg = "#181018"
+        x0      = self.W - self.CHW + 12
+        cw      = self.CHW - 24
+        card_h  = self._composer_box_height()
+
+        self._input_text = tk.Text(
+            self.root,
+            fg=col["text"], bg=card_bg,
+            insertbackground=col["pri"],
+            selectbackground="#6d2b4e",
+            selectforeground="#ffffff",
+            borderwidth=0,
+            font=("Segoe UI", int(self._composer_cfg.get("font_size", 10))),
+            wrap="word",
+            height=2,
+            padx=6, pady=4,
+            undo=True,
+            highlightthickness=0,   # rounded bar is drawn on the bg canvas
+            highlightcolor=col["pri"],
+        )
+        self._input_text.bind("<Return>", self._on_return_key)
+        self._input_text.bind("<KP_Enter>", self._on_return_key)
+        self._input_text.bind("<Control-Return>", self._on_input_submit)
+        self._input_text.bind("<Control-KP_Enter>", self._on_input_submit)
+        self._input_text.bind("<Shift-Return>", self._on_newline)
+        self._input_text.bind("<Shift-KP_Enter>", self._on_newline)
+        self._input_text.bind("<Control-a>", self._on_select_all)
+        self._input_text.bind("<Control-A>", self._on_select_all)
+        self._input_text.bind("<Up>", self._on_hist_prev)
+        self._input_text.bind("<Down>", self._on_hist_next)
+        self._input_text.bind("<Button-3>", self._show_input_context_menu)
+
+        # Placeholder lives INSIDE the Text widget.
+        self._ph_text   = self._composer_active_placeholder()
+        self._ph_active = True
+        try:
+            self._input_text.insert("1.0", self._ph_text, ("ph",))
+            self._input_text.tag_configure("ph", foreground="#8e7789")
+        except Exception:
+            pass
+        self._input_text.bind("<Key>", self._on_input_key)
+        self._input_text.bind("<<Paste>>", self._on_input_paste_guard)
+        self._input_text.bind("<FocusIn>", self._on_input_focus)
+        self._input_text.bind("<FocusOut>", self._on_input_blur)
+        self._input_text.bind("<KeyRelease>", self._sync_placeholder)
+        self._input_text.bind("<ButtonRelease-1>", self._sync_placeholder)
+
+        self._cmd_history = []
+        self._hist_idx    = -1
+        self._draft       = ""
+
+        # Smooth-rendered glyph images (4x supersample + LANCZOS).
+        self._composer_icons = {}
+        try:
+            self._composer_icons["plus"] = _icons.photo(
+                "plus", 15, "#cdb5c6", master=self.root)
+        except Exception:
+            self._composer_icons = {}
+
+        # Bottom-left crisp anti-aliased '+' button inside the unified rounded card
+        self._attach_canvas = tk.Canvas(
+            self.root, width=28, height=28, bg=card_bg,
+            highlightthickness=0, borderwidth=0, relief="flat", cursor="hand2",
+        )
+        self._attach_btn = self._attach_canvas
+        self._attach_canvas.bind("<Button-1>", lambda _e: self._open_composer_plus_menu())
+        self._attach_canvas.bind("<Enter>", lambda _e: self._draw_composer_plus_pill(True))
+        self._attach_canvas.bind("<Leave>", lambda _e: self._draw_composer_plus_pill(False))
+        self._draw_composer_plus_pill(False)
+
+        # Bottom-center 'ENTER TO SEND' subtle hint label inside the card
+        self._send_hint = tk.Label(
+            self.root, text=self._composer_hint_string(),
+            bg=card_bg, fg="#887083", font=("Consolas", 7),
+            anchor="center",
+        )
+
+        # Bottom-right smooth anti-aliased rounded-square '↗' send pill
+        self._send_canvas = tk.Canvas(
+            self.root, width=34, height=30, bg=card_bg,
+            highlightthickness=0, borderwidth=0, cursor="hand2",
+        )
+        self._send_btn = None
+        self._send_canvas.bind(
+            "<Button-1>",
+            lambda e: self._on_input_submit(e) if getattr(self, "_agent_power", True) else None,
+        )
+        self._send_canvas.bind("<Enter>", lambda _e: self._draw_composer_send_pill(True))
+        self._send_canvas.bind("<Leave>", lambda _e: self._draw_composer_send_pill(False))
+        self._draw_composer_send_pill(False)
+
+        # Initial placement (refined immediately by _relayout)
+        cy = self.H - 92 - card_h
+        self._input_text.place(x=x0 + 10, y=cy + 8, width=cw - 20, height=card_h - 46)
+        self._attach_btn.place(x=x0 + 10, y=cy + card_h - 35, width=28, height=28)
+        self._send_hint.place(x=x0 + 46, y=cy + card_h - 29, width=cw - 96, height=18)
+        self._send_canvas.place(x=x0 + cw - 44, y=cy + card_h - 37, width=34, height=30)
+
+        # Bottom-right clickable TITON developer credit (URL hidden; click opens browser)
+        self._titon_footer_lbl = tk.Label(
+            self.root, text="TITON",
+            bg=col["panel"], fg=col["acc2"],
+            font=("Consolas", 7, "bold"), cursor="hand2", padx=0, pady=0,
+        )
+        self._titon_footer_lbl.bind("<Button-1>", self._open_developer_link)
+        self._titon_footer_lbl.bind("<Enter>", lambda _e: self._titon_footer_lbl.configure(
+            fg=self.col["pri"], font=("Consolas", 7, "bold", "underline")))
+        self._titon_footer_lbl.bind("<Leave>", lambda _e: self._titon_footer_lbl.configure(
+            fg=self.col["acc2"], font=("Consolas", 7, "bold")))
+
+    def _on_return_key(self, event=None):
+        if not getattr(self, "_agent_power", True):
+            return "break"
+        sm = (getattr(self, "_composer_cfg", None) or {}).get("send_mode", "enter")
+        if sm == "ctrl_enter":
+            return self._on_newline(event)
+        return self._on_input_submit(event)
+
+    def _on_select_all(self, _event=None):
+        if not getattr(self, "_agent_power", True) or getattr(self, "_ph_active", False):
+            return "break"
+        try:
+            self._input_text.tag_add("sel", "1.0", "end-1c")
+        except Exception:
+            pass
+        return "break"
+
+    def _on_input_paste_guard(self, _event=None):
+        if not getattr(self, "_agent_power", True):
+            return "break"
+        if getattr(self, "_ph_active", False):
+            try:
+                self._input_text.delete("1.0", "end")
+                self._ph_active = False
+            except Exception:
+                pass
+        self.root.after(10, self._update_composer_hint)
+
+    def _composer_paste(self):
+        if not getattr(self, "_agent_power", True):
+            return
+        try:
+            clip = self.root.clipboard_get()
+            if not clip:
+                return
+            if getattr(self, "_ph_active", False):
+                self._input_text.delete("1.0", "end")
+                self._ph_active = False
+            self._input_text.insert(tk.INSERT, clip)
+            self._input_text.focus_set()
+            self._update_composer_hint()
+        except Exception:
+            pass
+
+    def _composer_clear(self):
+        if not getattr(self, "_agent_power", True):
+            return
+        self._set_input("")
+        self._update_composer_hint()
+
+    def _show_input_context_menu(self, event):
+        if not getattr(self, "_agent_power", True):
+            return "break"
+        col = self.col
+        m = tk.Menu(self.root, tearoff=0, bg=col["input"], fg=col["text"],
+                    activebackground=col["pri"], activeforeground=col["bg"],
+                    font=("Segoe UI", 9))
+        m.add_command(label="Cut", command=lambda: self._input_text.event_generate("<<Cut>>"))
+        m.add_command(label="Copy", command=lambda: self._input_text.event_generate("<<Copy>>"))
+        m.add_command(label="Paste", command=self._composer_paste)
+        m.add_command(label="Select All", command=self._on_select_all)
+        m.add_separator()
+        m.add_command(label="Clear Text", command=self._composer_clear)
+        m.add_command(label="\u2699 Customize Text Box\u2026", command=self._open_composer_customizer)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+        return "break"
+
+    def _open_quick_prompts_menu(self):
+        if not getattr(self, "_agent_power", True):
+            return
+        col = self.col
+        m = tk.Menu(self.root, tearoff=0, bg=col["input"], fg=col["text"],
+                    activebackground=col["pri"], activeforeground=col["bg"],
+                    font=("Segoe UI", 9))
+        prompts = (self._composer_cfg.get("quick_prompts")
+                   or self._COMPOSER_DEFAULTS["quick_prompts"])
+        for p in prompts:
+            def _pick(_p=p):
+                self._set_input(_p)
+                self._input_text.focus_set()
+                self._update_composer_hint()
+            lbl = p if len(p) <= 44 else p[:41] + "\u2026"
+            m.add_command(label=f"\u26a1 {lbl}", command=_pick)
+        cur = self._get_input().strip()
+        if cur:
+            m.add_separator()
+            def _save_cur():
+                lst = list(self._composer_cfg.get("quick_prompts") or [])
+                if cur not in lst:
+                    lst.insert(0, cur[:140])
+                    self._composer_cfg["quick_prompts"] = lst[:10]
+                    self._save_composer_cfg()
+                    self.write_log("SYS: Saved current draft to Quick Prompts.")
+            m.add_command(label="\uff0b Save current text to Quick Prompts", command=_save_cur)
+        try:
+            bx = self._cmp_prompt_btn.winfo_rootx()
+            by = self._cmp_prompt_btn.winfo_rooty() - 8
+            m.tk_popup(bx, by)
+        finally:
+            m.grab_release()
+
+    def _apply_composer_cfg_live(self):
+        try:
+            fs = int(self._composer_cfg.get("font_size", 10))
+            self._input_text.configure(font=("Segoe UI", fs))
+            self._ph_text = self._composer_active_placeholder()
+            if getattr(self, "_ph_active", False) and getattr(self, "_agent_power", True):
+                self._input_text.configure(state="normal")
+                self._input_text.delete("1.0", "end")
+                self._input_text.insert("1.0", self._ph_text, ("ph",))
+            self._relayout()
+            self._update_composer_hint()
+        except Exception:
+            pass
+
+    def _open_composer_customizer(self):
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_composer_customizer)
+            return
+        if not getattr(self, "_agent_power", True):
+            return
+        old = getattr(self, "_cmp_cust_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_force()
+                    return
+            except Exception:
+                pass
+        col = self.col
+        win = tk.Toplevel(self.root)
+        self._cmp_cust_win = win
+        win.withdraw()
+        win.title("Customize Text Composer — Sonu AI")
+        win.configure(bg=col["bg"])
+        win.resizable(False, False)
+        cw, ch = 420, 350
+        rx = max(20, self.root.winfo_rootx() + self.W - cw - 24)
+        ry = max(20, self.root.winfo_rooty() + self.H - ch - 170)
+        win.geometry(f"{cw}x{ch}+{rx}+{ry}")
+        try:
+            from core.ui.window_chrome import apply_dark_chrome
+            apply_dark_chrome(win, icon_dir=BASE_DIR / "assets")
+        except Exception:
+            pass
+
+        wrap = tk.Frame(win, bg=col["panel"], highlightbackground=col["pri"],
+                        highlightthickness=1, padx=16, pady=14)
+        wrap.pack(fill="both", expand=True, padx=10, pady=10)
+
+        tk.Label(wrap, text="\u2726 TEXT BOX CUSTOMIZATION", bg=col["panel"],
+                 fg=col["pri"], font=("Consolas", 10, "bold")).pack(anchor="w")
+        tk.Label(wrap, text="Personalize font size, box height, send shortcut & glow style.",
+                 bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 10))
+
+        def _seg_row(parent, label, options, cur_val, on_pick):
+            row = tk.Frame(parent, bg=col["panel"])
+            row.pack(fill="x", pady=5)
+            tk.Label(row, text=label, width=13, anchor="w", bg=col["panel"],
+                     fg=col["text"], font=("Segoe UI", 9, "bold")).pack(side="left")
+            btns = {}
+            def _sel(val):
+                on_pick(val)
+                for k, b in btns.items():
+                    act = (k == val)
+                    b.configure(bg=col["pri"] if act else col["input"],
+                                fg=col["bg"] if act else col["text"])
+            for val, title in options:
+                act = (val == cur_val)
+                b = tk.Button(
+                    row, text=title, command=lambda v=val: _sel(v),
+                    bg=col["pri"] if act else col["input"],
+                    fg=col["bg"] if act else col["text"],
+                    activebackground=col["pri"], activeforeground=col["bg"],
+                    relief="flat", borderwidth=0, cursor="hand2",
+                    font=("Segoe UI", 8, "bold"), padx=8, pady=3,
+                )
+                b.pack(side="left", padx=2)
+                btns[val] = b
+
+        _seg_row(
+            wrap, "Font Size",
+            [(9, "S (9)"), (10, "M (10)"), (12, "L (12)"), (14, "XL (14)")],
+            self._composer_cfg.get("font_size", 10),
+            lambda v: (self._composer_cfg.__setitem__("font_size", v),
+                       self._save_composer_cfg(), self._apply_composer_cfg_live()),
+        )
+        _seg_row(
+            wrap, "Box Height",
+            [("compact", "Compact"), ("standard", "Standard"), ("expanded", "Tall")],
+            self._composer_cfg.get("height_mode", "standard"),
+            lambda v: (self._composer_cfg.__setitem__("height_mode", v),
+                       self._save_composer_cfg(), self._apply_composer_cfg_live()),
+        )
+        _seg_row(
+            wrap, "Send Key",
+            [("enter", "Enter \u21b5"), ("ctrl_enter", "Ctrl+Enter")],
+            self._composer_cfg.get("send_mode", "enter"),
+            lambda v: (self._composer_cfg.__setitem__("send_mode", v),
+                       self._save_composer_cfg(), self._apply_composer_cfg_live()),
+        )
+        _seg_row(
+            wrap, "Border Style",
+            [("rose", "Rose"), ("glow", "Neon"), ("matte", "Matte"), ("gold", "Gold")],
+            self._composer_cfg.get("border_style", "rose"),
+            lambda v: (self._composer_cfg.__setitem__("border_style", v),
+                       self._save_composer_cfg(), self._apply_composer_cfg_live()),
+        )
+
+        ph_row = tk.Frame(wrap, bg=col["panel"])
+        ph_row.pack(fill="x", pady=(8, 4))
+        tk.Label(ph_row, text="Placeholder", width=13, anchor="w", bg=col["panel"],
+                 fg=col["text"], font=("Segoe UI", 9, "bold")).pack(side="left")
+        ph_ent = tk.Entry(ph_row, bg=col["input"], fg=col["text"],
+                          insertbackground=col["pri"], relief="flat",
+                          highlightthickness=1, highlightbackground=col["mid"],
+                          font=("Segoe UI", 9))
+        ph_ent.pack(side="left", fill="x", expand=True, ipady=3)
+        ph_ent.insert(0, self._composer_cfg.get("placeholder", ""))
+
+        foot = tk.Frame(wrap, bg=col["panel"])
+        foot.pack(fill="x", pady=(14, 0))
+
+        def _reset_defaults():
+            self._composer_cfg = dict(self._COMPOSER_DEFAULTS)
+            self._composer_cfg["quick_prompts"] = list(self._COMPOSER_DEFAULTS["quick_prompts"])
+            self._save_composer_cfg()
+            self._apply_composer_cfg_live()
+            win.destroy()
+
+        def _save_close():
+            self._composer_cfg["placeholder"] = ph_ent.get().strip()[:90]
+            self._save_composer_cfg()
+            self._apply_composer_cfg_live()
+            win.destroy()
+
+        tk.Button(
+            foot, text="Reset Default", command=_reset_defaults,
+            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), padx=10, pady=5, cursor="hand2",
+        ).pack(side="left")
+        tk.Button(
+            foot, text="\u2713 Save & Done", command=_save_close,
+            bg="#9a3d6b", fg="#ffe9f6", activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 9, "bold"), padx=14, pady=5, cursor="hand2",
+        ).pack(side="right")
+
+        win.deiconify()
+        win.lift()
+        try:
+            from core.ui.window_chrome import apply_dark_chrome
+            win.after(40, lambda: apply_dark_chrome(win, icon_dir=BASE_DIR / "assets"))
+        except Exception:
+            pass
+
+    def _update_composer_hint(self):
+        lbl = getattr(self, "_send_hint", None)
+        if lbl is not None:
+            try:
+                lbl.configure(text=self._composer_hint_string())
+            except Exception:
+                pass
+
+    def _on_input_key(self, event):
+        if not getattr(self, "_agent_power", True):
+            return "break"
+        # First keystroke removes the in-widget placeholder before insert.
+        if not getattr(self, "_ph_active", False):
+            return
+        nav = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L",
+               "Alt_R", "Left", "Right", "Up", "Down", "Home", "End",
+               "Prior", "Next", "Escape", "Tab", "Caps_Lock"}
+        if event.keysym in nav:
+            return
+        # Ignore bare Ctrl/Alt shortcuts other than paste/printable input
+        if (event.state & 0x4) and event.keysym.lower() in ("c", "a"):
+            return
+        try:
+            self._input_text.delete("1.0", "end")
+            self._ph_active = False
+        except Exception:
+            pass
+
+    def _on_input_focus(self, event=None):
+        if not getattr(self, "_agent_power", True):
+            return "break"
+        self._inp_focused = True
+        try:
+            if not self._input_text.get("1.0", "end-1c").strip():
+                if not self._ph_active:
+                    self._ph_text = self._composer_active_placeholder()
+                    self._input_text.insert("1.0", self._ph_text, ("ph",))
+                    self._ph_active = True
+        except Exception:
+            pass
+
+    def _on_input_blur(self, event=None):
+        self._inp_focused = False
+        self._sync_placeholder()
+
+    def _sync_placeholder(self, event=None):
+        if not getattr(self, "_agent_power", True):
+            return
+        try:
+            if not getattr(self, "_ph_active", False):
+                if not self._input_text.get("1.0", "end-1c").strip():
+                    self._ph_text = self._composer_active_placeholder()
+                    self._input_text.insert("1.0", self._ph_text, ("ph",))
+                    self._ph_active = True
+                    self._input_text.mark_set(tk.INSERT, "1.0")
+            self._update_composer_hint()
+        except Exception:
+            pass
+
+    def _toggle_fullscreen(self):
+        try:
+            if str(self.root.state()) == "zoomed":
+                self.root.state("normal")
+            else:
+                self.root.state("zoomed")
+        except Exception:
+            try:
+                cur = bool(self.root.attributes("-fullscreen"))
+                self.root.attributes("-fullscreen", not cur)
+            except Exception:
+                pass
+
+    def _relayout(self):
+        W, H = self.W, self.H
+        self._update_geo()
+        wx1 = self._wx1
+
+        # sidebar
+        self._left_deck.place(x=0, y=0, width=self.SBW, height=H)
+
+        # Unified rounded card composer geometry matching new.png (v1.5.9)
+        card_h = self._composer_box_height()
+        iy = H - 92 - card_h
+        chat_h = max(160, iy - 10)
+
+        # chat column
+        self.log_frame.place(x=W - self.CHW, y=0,
+                             width=self.CHW, height=chat_h)
+
+        # unified composer card + internal bottom row (+ · ENTER TO SEND · ↗)
+        x0 = W - self.CHW + 12
+        cw = self.CHW - 24
+        self._geo_inp_bar = (x0, iy, x0 + cw, iy + card_h)
+        self._geo_send = None
+        self._input_text.place(
+            x=x0 + 10, y=iy + 8,
+            width=max(80, cw - 20), height=max(32, card_h - 46),
+        )
+        if getattr(self, "_attach_btn", None) is not None:
+            self._attach_btn.place(
+                x=x0 + 10, y=iy + card_h - 35, width=28, height=28,
+            )
+        if getattr(self, "_send_hint", None) is not None:
+            self._send_hint.place(
+                x=x0 + 44, y=iy + card_h - 29,
+                width=max(60, cw - 92), height=18,
+            )
+            self._sync_placeholder()
+        if getattr(self, "_send_canvas", None) is not None:
+            self._send_canvas.place(
+                x=x0 + cw - 44, y=iy + card_h - 37, width=34, height=30,
+            )
+        if getattr(self, "_titon_footer_lbl", None) is not None:
+            self._titon_footer_lbl.place(x=W - 12, y=H - 28, anchor="e")
+
+        # stage voice row (v1.6.1 smooth 8x-LANCZOS circles: 40px · 58px · 40px)
+        self._mute_canvas.place(x=self.FCX - 29, y=self._btn_y - 11, width=58, height=58)
+        if getattr(self, "_silent_canvas", None) is not None:
+            self._silent_canvas.place(x=self.FCX - 87, y=self._btn_y - 2, width=40, height=40)
+        if getattr(self, "_stop_canvas", None) is not None:
+            self._stop_canvas.place(x=self.FCX + 47, y=self._btn_y - 2, width=40, height=40)
+
+        # topbar controls
+        if getattr(self, "_gpu_btn", None) is not None:
+            self._gpu_btn.place(x=wx1 - 344, y=16, width=90, height=30)
+        if getattr(self, "_lang_menu", None) is not None:
+            self._lang_menu.place(x=wx1 - 246, y=16, width=120, height=30)
+        if getattr(self, "_settings_btn", None) is not None:
+            self._settings_btn.place(x=wx1 - 70, y=16, width=34, height=30)
+        if getattr(self, "_fs_btn", None) is not None:
+            self._fs_btn.place(x=wx1 - 122, y=16, width=34, height=30)
+
+        # Desktop tools window position
+        try:
+            if not self._tools_win.winfo_viewable():
+                # 900x600 — same page size as Projects (v1.5.0 work order)
+                self._tools_win.geometry(
+                    f"900x600+{max(8, (W - 900) // 2)}+"
+                    f"{max(20, (H - 600) // 2)}")
+        except Exception:
+            pass
+
+    def _on_configure(self, event=None):
+        if event is None or event.widget is not self.root:
+            return
+        if event.width == self.W and event.height == self.H:
+            return
+        self.W = event.width
+        self.H = event.height
+        self.bg.configure(width=self.W, height=self.H)
+        self._relayout()
+
+    def _get_input(self) -> str:
+        if not getattr(self, "_agent_power", True):
+            return ""
+        if getattr(self, "_ph_active", False):
+            return ""
+        return self._input_text.get("1.0", "end-1c")
+
+    def _set_input(self, text: str):
+        if not getattr(self, "_agent_power", True):
+            return
+        self._input_text.configure(state="normal")
+        self._input_text.delete("1.0", tk.END)
+        if text:
+            self._input_text.insert("1.0", text)
+            self._ph_active = False
+        else:
+            try:
+                self._ph_text = self._composer_active_placeholder()
+                self._input_text.insert("1.0", self._ph_text, ("ph",))
+                self._ph_active = True
+            except Exception:
+                self._ph_active = False
+        self._input_text.mark_set(tk.INSERT, "end-1c")
+        self._update_composer_hint()
+
+    def _on_newline(self, event=None):
+        self._input_text.insert(tk.INSERT, "\n")
+        return "break"
+
+    def _on_hist_prev(self, event=None):
+        if not self._cmd_history:
+            return "break"
+        if self._hist_idx == -1:
+            self._draft    = self._get_input()
+            self._hist_idx = len(self._cmd_history)
+        if self._hist_idx > 0:
+            self._hist_idx -= 1
+            self._set_input(self._cmd_history[self._hist_idx])
+        return "break"
+
+    def _on_hist_next(self, event=None):
+        if self._hist_idx == -1:
+            return "break"
+        if self._hist_idx < len(self._cmd_history) - 1:
+            self._hist_idx += 1
+            self._set_input(self._cmd_history[self._hist_idx])
+        else:
+            self._hist_idx = -1
+            self._set_input(self._draft)
+        return "break"
+
+    def _on_input_submit(self, event=None):
+        text = self._get_input().strip()
+        if not text:
+            return "break"
+        if not getattr(self, "_agent_power", True):
+            self.write_log("SYS: Agent is OFF — press PC AGENT ON first.")
+            return "break"
+        self._set_input("")
+        self._cmd_history.append(text)
+        if len(self._cmd_history) > 50:
+            del self._cmd_history[0]
+        self._hist_idx = -1
+        self._draft    = ""
+        self.write_log(f"You: {text}")
+        if self.on_text_command:
+            threading.Thread(
+                target=self.on_text_command,
+                args=(text,),
+                daemon=True
+            ).start()
+        return "break"
+
+    def _on_clear_log(self):
+        self._safe_ui(self._clear_log)
+
+    def _clear_log(self):
+        self.typing_queue.clear()
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", tk.END)
+        self.log_text.configure(state="disabled")
+
+    # ── State management ─────────────────────────────────────────────────────
+
+    def _safe_ui(self, fn, *args):
+        """Run a UI mutation on the Tk main thread only (thread-safe)."""
+        if threading.current_thread() is self._main_thread:
+            return fn(*args)
+        self._ui_deferred.append((fn, args))
+
+    def record_job_duration(self, duration_s: float, label: str = ""):
+        """Record real measured execution duration for the bottom `LAST JOB` telemetry slot."""
+        try:
+            d = max(0.01, float(duration_s))
+            if d < 10.0:
+                fmt = f"{d:.2f}s"
+            elif d < 60.0:
+                fmt = f"{d:.1f}s"
+            else:
+                mins = int(d // 60)
+                secs = int(round(d % 60))
+                fmt = f"{mins}m {secs:02d}s"
+            self._last_job_dur_str = fmt
+            if label:
+                self._last_job_label = "MEASURED DURATION"
+        except Exception:
+            pass
+
+    def set_state(self, state: str):
+        self._safe_ui(self._set_state, state)
+
+    def _set_state(self, state: str):
+        """
+        Called from main.py.
+        state: LISTENING | SPEAKING | THINKING | MUTED | ONLINE | PROCESSING | OFF
+        """
+        # Hard invariant (v1.5.8): while Agent is OFF, state can NEVER leave OFF.
+        if not getattr(self, "_agent_power", True):
+            state = "OFF"
+        prev_state = getattr(self, "_state", "")
+        if state in ("THINKING", "PROCESSING"):
+            if getattr(self, "_active_job_t0", None) is None:
+                self._active_job_t0 = time.perf_counter()
+        elif prev_state in ("THINKING", "PROCESSING") and getattr(self, "_active_job_t0", None) is not None:
+            dur = time.perf_counter() - float(self._active_job_t0)
+            self._active_job_t0 = None
+            if dur >= 0.02:
+                self.record_job_duration(dur, prev_state)
+        self._state = state
+        if state == "MUTED":
+            self.status_text = "MUTED"
+            self.speaking    = False
+        elif state == "SPEAKING":
+            self.status_text = "SPEAKING"
+            self.speaking    = True
+        elif state == "THINKING":
+            self.status_text = "THINKING"
+            self.speaking    = False
+        elif state == "LISTENING":
+            self.status_text = "LISTENING"
+            self.speaking    = False
+        elif state == "PROCESSING":
+            self.status_text = "PROCESSING"
+            self.speaking    = False
+        elif state == "OFF":
+            self.status_text = "AGENT OFF"
+            self.speaking    = False
+            self._lvl_mic    = 0.0
+            self._lvl_out    = 0.0
+        else:
+            self.status_text = "ONLINE"
+            self.speaking    = False
+
+    def set_agent_power(self, on: bool):
+        """Master agent switch (PC AGENT chip ↔ main.py agent_on/off).
+
+        OFF → ALL systems off: mic off, wave off, avatar shaded, textbox &
+              composer buttons completely locked.
+        ON  → shade lifts, mic/voice controls restored, textbox ready.
+        """
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.set_agent_power, on)
+            return
+        self._agent_power = bool(on)
+        if not on:
+            self.speaking = False
+            self._lvl_mic = 0.0
+            self._lvl_out = 0.0
+            self.connecting = False
+            self.connected = False
+        chip = getattr(self, "_agent_chip", None)
+        try:
+            if chip is not None and chip.winfo_exists():
+                ic_map = getattr(self, "_chat_ui_icons", {})
+                if on:
+                    chip.configure(
+                        text=" PC AGENT ON",
+                        image=ic_map.get("dot_on") or "",
+                        compound="left",
+                        fg=self.col["green"],
+                    )
+                else:
+                    chip.configure(
+                        text=" PC AGENT OFF",
+                        image=ic_map.get("dot_off") or "",
+                        compound="left",
+                        fg=self.col["mutcol"],
+                    )
+        except Exception:
+            pass
+        self._apply_input_power()
+        self._draw_mute_button()
+        self._draw_silent_button()
+        self._draw_stop_button()
+        self._refresh_mini_dock()
+        if not on:
+            self.set_state("OFF")
+
+    def _apply_input_power(self):
+        """Textbox & composer controls follow agent power: 100% locked while OFF."""
+        box = getattr(self, "_input_text", None)
+        if box is None:
+            return
+        try:
+            card_fill = "#181018" if self._agent_power else "#140d14"
+            if self._agent_power:
+                box.configure(state="normal",
+                              bg=card_fill,
+                              fg=self.col["text"],
+                              insertbackground=self.col["pri"],
+                              cursor="xterm")
+                self._ph_text = self._composer_active_placeholder()
+                box.delete("1.0", "end")
+                box.insert("1.0", self._ph_text, ("ph",))
+                self._ph_active = True
+            else:
+                cw = getattr(self, "_cmp_cust_win", None)
+                if cw is not None:
+                    try:
+                        cw.destroy()
+                    except Exception:
+                        pass
+                self._inp_focused = False
+                box.configure(state="normal", bg=card_fill)
+                box.delete("1.0", "end")
+                self._ph_text = self._composer_active_placeholder()
+                box.insert("1.0", self._ph_text, ("ph",))
+                self._ph_active = True
+                box.configure(state="disabled",
+                              fg=self.col["dim"],
+                              insertbackground=self.col["bg"],
+                              cursor="arrow")
+            self._draw_composer_plus_pill(False)
+            sh = getattr(self, "_send_hint", None)
+            if sh is not None and sh.winfo_exists():
+                sh.configure(bg=card_fill)
+            self._draw_composer_send_pill(False)
+            self._update_composer_hint()
+        except Exception:
+            pass
+
+    def add_api_stats(self, calls: int = 0, tokens: int = 0):
+        """Live API counters for the footer metrics (thread-safe ints)."""
+        try:
+            self._api_calls += int(calls)
+            self._api_tokens += int(tokens)
+        except Exception:
+            pass
+
+    def _api_metrics(self):
+        """(calls, tokens) — local counters + text-provider counters."""
+        pc = pt = 0
+        try:
+            import providers as _prov
+            s = _prov.get_stats()
+            pc, pt = s.get("calls", 0), s.get("tokens", 0)
+        except Exception:
+            pass
+        return self._api_calls + pc, self._api_tokens + pt
+
+    def set_audio_levels(self, mic: float = None, out: float = None):
+        """Real-time voice levels (0..1) — called from audio threads.
+
+        Only stores floats (atomic enough); the animation loop decays
+        them every frame, so a stuck callback can't freeze the wave.
+        """
+        try:
+            if mic is not None:
+                self._lvl_mic = max(0.0, min(1.0, float(mic)))
+            if out is not None:
+                self._lvl_out = max(0.0, min(1.0, float(out)))
+        except Exception:
+            pass
+
+    # ── Face loading ─────────────────────────────────────────────────────────
+
+    def _load_face(self, path):
+        FW = self.FACE_SZ
+        try:
+            # v1.5.2: build the circular mask at 4x and downscale — a
+            # feathered, perfectly smooth avatar edge at every size.
+            SS = 4
+            big = FW * SS
+            img = Image.open(path).convert("RGBA")
+            side = min(img.size)
+            _l = (img.width - side) // 2
+            _t = (img.height - side) // 2
+            img = img.crop((_l, _t, _l + side, _t + side))
+            img = img.resize((big, big), Image.LANCZOS)
+            mask = Image.new("L", (big, big), 0)
+            ImageDraw.Draw(mask).ellipse((SS * 2, SS * 2,
+                                          big - SS * 2, big - SS * 2),
+                                         fill=255)
+            mask = mask.resize((FW, FW), Image.LANCZOS)
+            img = img.resize((FW, FW), Image.LANCZOS)
+            img.putalpha(mask)
+            self._face_pil = img
+            self._has_face = True
+        except Exception:
+            self._has_face = False
+
+    @staticmethod
+    def _ac(r, g, b, a):
+        f = a / 255.0
+        return f"#{int(r*f):02x}{int(g*f):02x}{int(b*f):02x}"
+
+    # ── Rounded cards + shadows (Template border-radius / box-shadow) ───────
+
+    _rr_cache = {}   # (w,h,r,fill,outline,…) → supersampled PhotoImage
+
+    @staticmethod
+    def _rr_hex(color, alpha=255):
+        """'#rrggbb' → RGBA tuple."""
+        c = str(color or "").lstrip("#")
+        if len(c) != 6:
+            return (0, 0, 0, 0)
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), alpha)
+
+    @staticmethod
+    def _rr_png(w, h, r, fill, outline, ow, shadow, shadow_on):
+        """Supersampled rounded-rect RGBA image (smooth edges + soft
+        shadow) — canvas pieslices are aliased and leave corner crescents."""
+        from PIL import ImageFilter
+        S = 3
+        W, H, R = w * S, h * S, r * S
+        pad = (shadow + ow + 2) * S
+        full = Image.new("RGBA", (W + 2 * pad, H + 2 * pad), (0, 0, 0, 0))
+        if shadow:
+            sh = Image.new("RGBA", full.size, (0, 0, 0, 0))
+            d = ImageDraw.Draw(sh)
+            for dy, aa in ((shadow * 0.55, 70), (shadow * 0.3, 45)):
+                d.rounded_rectangle(
+                    [pad + S, pad + int(dy * S),
+                     pad + W + S, pad + H + int(dy * S)],
+                    radius=R, fill=(0, 0, 0, aa))
+            sh = sh.filter(ImageFilter.GaussianBlur(
+                radius=max(2.0, shadow * 0.4 * S)))
+            full = Image.alpha_composite(full, sh)
+        if fill or (outline and ow > 0):
+            body = Image.new("RGBA", full.size, (0, 0, 0, 0))
+            d = ImageDraw.Draw(body)
+            if fill:
+                d.rounded_rectangle([pad, pad, pad + W, pad + H], radius=R,
+                                    fill=SonuAIUI._rr_hex(fill))
+            if outline and ow > 0:
+                half = ow * S / 2.0
+                d.rounded_rectangle(
+                    [pad + half, pad + half, pad + W - half, pad + H - half],
+                    radius=max(1, R - half),
+                    outline=SonuAIUI._rr_hex(outline), width=int(ow * S))
+            full = Image.alpha_composite(full, body)
+        return full.resize((full.width // S, full.height // S),
+                           Image.LANCZOS)
+
+    @staticmethod
+    def _rfill(c, x1, y1, x2, y2, r, color):
+        """Primitive fallback:4 rects + 4 corner pieslices."""
+        c.create_rectangle(x1 + r, y1, x2 - r, y2, fill=color, outline="")
+        c.create_rectangle(x1, y1 + r, x2, y2 - r, fill=color, outline="")
+        for cx, cy, a0 in ((x1 + r, y1 + r, 180), (x2 - r, y1 + r, 270),
+                           (x1 + r, y2 - r, 90), (x2 - r, y2 - r, 0)):
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=a0,
+                         extent=90, fill=color, outline="", style="pieslice")
+
+    @staticmethod
+    def _rrect(c, x1, y1, x2, y2, r, fill, outline="", width=1,
+               shadow=0, shadow_on=(13, 10, 16)):
+        """Rounded rectangle with optional soft drop shadow.
+
+        Port of the template's border-radius + box-shadow onto the Tk
+        canvas (e.g. .companion-card radius:20 / 0 18px 70px #00000017).
+        Renders ONE supersampled PIL image per geometry (cached) so the
+        edges are smooth — raw canvas arcs are jagged.
+        """
+        try:
+            x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
+            w, h = x2 - x1, y2 - y1
+            if w <= 0 or h <= 0:
+                return
+            r = int(min(max(0, r), w // 2, h // 2))
+            if r < 1 or (not fill and not outline):
+                if fill or outline:
+                    c.create_rectangle(x1, y1, x2, y2, fill=fill or "",
+                                       outline=outline or "", width=width)
+                return
+            pad = shadow + width + 2
+            tk_id = id(getattr(c, "tk", c))
+            key = (tk_id, w, h, r, fill, outline, width, shadow, shadow_on)
+            img = SonuAIUI._rr_cache.get(key)
+            if img is None:
+                rgba = SonuAIUI._rr_png(w, h, r, fill, outline, width,
+                                        shadow, shadow_on)
+                img = ImageTk.PhotoImage(rgba, master=c)
+                SonuAIUI._rr_cache[key] = img
+            c.create_image(x1 - pad, y1 - pad, image=img, anchor="nw")
+        except Exception:
+            # Fallback: primitive canvas arcs (aliased but correct).
+            try:
+                SonuAIUI._rfill(c, x1, y1, x2, y2, max(1, r), fill or "")
+                if outline and width > 0:
+                    c.create_rectangle(x1, y1, x2, y2, outline=outline,
+                                       fill="", width=width)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _round_img(w, h, r, c_top, c_bot, outline=None):
+        """Static rounded gradient tile (template .mark 12px + gradient),
+        supersampled for smooth edges."""
+        S = 3
+        img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        t = tuple(int(c_top[i:i + 2], 16) for i in (1, 3, 5))
+        b = tuple(int(c_bot[i:i + 2], 16) for i in (1, 3, 5))
+        for y in range(h * S):
+            f = y / max(1, h * S - 1)
+            d.line([(0, y), (w * S, y)],
+                   fill=tuple(int(t[i] + (b[i] - t[i]) * f)
+                             for i in range(3)) + (255,))
+        mask = Image.new("L", (w * S, h * S), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, w * S - 1, h * S - 1], radius=r * S, fill=255)
+        img.putalpha(mask)
+        if outline:
+            oc = tuple(int(outline[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+            ImageDraw.Draw(img).rounded_rectangle(
+                [0, 0, w * S - 1, h * S - 1], radius=r * S, outline=oc,
+                width=S)
+        return ImageTk.PhotoImage(
+            img.resize((w, h), Image.LANCZOS))
+
+    # ── Animation loop ───────────────────────────────────────────────────────
+
+    def _animate(self):
+        while self._ui_deferred:
+            _fn, _args = self._ui_deferred.popleft()
+            try:
+                _fn(*_args)
+            except Exception:
+                pass
+        self.tick += 1
+        t   = self.tick
+        now = time.time()
+
+        if not getattr(self, "motion_on", True):
+            self.target_scale = 1.006
+            self.target_halo  = 145.0
+        if now - self.last_t > (0.11 if self.speaking else 0.45):
+            if self.speaking:
+                # Sonu's real voice + natural syllabic cadence drives bright aura + avatar pulse
+                _out = min(1.0, getattr(self, "_lvl_out", 0.0) * 1.8)
+                self.target_scale = random.uniform(1.05, 1.11) + _out * 0.03
+                self.target_halo  = random.uniform(210, 245) + _out * 10.0
+            elif self.muted:
+                self.target_scale = random.uniform(0.998, 1.003)
+                self.target_halo  = random.uniform(95, 120)
+            else:
+                self.target_scale = random.uniform(1.002, 1.012)
+                self.target_halo  = random.uniform(140, 175)
+            self.last_t = now
+
+        sp = 0.35 if self.speaking else 0.16
+        self.scale  += (self.target_scale - self.scale) * sp
+        self.halo_a += (self.target_halo  - self.halo_a) * sp
+
+        if getattr(self, "motion_on", True):
+            for i, spd in enumerate([1.2, -0.8, 1.9] if self.speaking else [0.5, -0.3, 0.82]):
+                self.rings_spin[i] = (self.rings_spin[i] + spd) % 360
+
+            self.scan_angle  = (self.scan_angle  + (2.8 if self.speaking else 1.2)) % 360
+            self.scan2_angle = (self.scan2_angle + (-1.7 if self.speaking else -0.68)) % 360
+
+            pspd  = 3.8 if self.speaking else 1.8
+            limit = self.FACE_SZ * 0.72
+            new_p = [r + pspd for r in self.pulse_r if r + pspd < limit]
+            if len(new_p) < 3 and random.random() < (0.06 if self.speaking else 0.022):
+                new_p.append(0.0)
+            self.pulse_r = new_p
+
+        if t % 40 == 0:
+            self.status_blink = not self.status_blink
+
+        # Power management:
+        #  * while the window is minimized (iconic), sleep 500ms (~0% CPU);
+        #  * while the window is being MOVED/resized, skip full repaint;
+        #  * adaptive frame pacing: 36ms (~28 FPS) while speaking/listening,
+        #    66ms (~15 FPS) during calm idle, 250ms (4 FPS) while OFF.
+        try:
+            if self.root.state() == "iconic":
+                self.root.after(500, self._animate)
+                return
+        except Exception:
+            pass
+        moving = getattr(self, "_window_moving", 0.0)
+        if moving and time.time() - moving < 0.35:
+            self.root.after(50, self._animate)
+            return
+        if getattr(self, "_agent_power", True) or self._off_shade < 0.98:
+            self._draw()
+            if getattr(self, "_gpu_engine", None) is not None:
+                try:
+                    self._gpu_engine.sync_from_ui()
+                except Exception:
+                    pass
+            _active_voice = bool(self.speaking or self._state == "SPEAKING" or getattr(self, "_lvl_mic", 0.0) > 0.03 or getattr(self, "_lvl_out", 0.0) > 0.025)
+            _fps_ms = 36 if _active_voice else 66
+            self.root.after(_fps_ms, self._animate)
+        else:
+            # Repaint calmly at 4 fps while OFF so clock, resize & OFF pills stay fresh
+            self._draw()
+            if getattr(self, "_gpu_engine", None) is not None:
+                try:
+                    self._gpu_engine.sync_from_ui()
+                except Exception:
+                    pass
+            self.root.after(250, self._animate)
+
+    def _on_window_move(self, _e=None):
+        """<Configure> hook: throttle full repaints while dragging."""
+        self._window_moving = time.time()
+
+    # ── Battery (cached, lightweight) ─────────────────────────────────────────
+
+    def _battery_text(self) -> str:
+        now = time.time()
+        if self._batt_cache is None or now - self._batt_ts > 5:
+            self._batt_ts = now
+            try:
+                import psutil
+                batt = psutil.sensors_battery()
+                if batt is None:
+                    self._batt_cache = None
+                else:
+                    self._batt_cache = int(batt.percent)
+            except Exception:
+                self._batt_cache = None
+        if self._batt_cache is None:
+            return ""
+        return f"🔋 {self._batt_cache}%"
+
+    # ── Drawing ──────────────────────────────────────────────────────────────
+
+    # ── GPU Studio Stage Compositors (Exact `Screenshot_551.png` Configuration) ──
+
+    def _get_gpu_stage_aura_tk(self, av_r: int, alive: bool, spk_bucket: int):
+        """Render & cache smooth 2x-supersampled cosmic plum radial glow + 3 crisp
+        anti-aliased concentric orbital rings (`1.16x`, `1.38x`, `1.62x`) matching
+        `Screenshot_551.png` pixel-for-pixel at zero per-frame CPU overhead."""
+        from PIL import ImageFilter
+        card_hex = str(self.col.get("panel", "#191119")).lstrip("#")
+        card_rgb = (
+            int(card_hex[0:2], 16),
+            int(card_hex[2:4], 16),
+            int(card_hex[4:6], 16),
+        ) if len(card_hex) == 6 else (21, 11, 20)
+        key = (int(av_r), bool(alive), int(spk_bucket), card_rgb)
+        cached = self._gpu_aura_cache.get(key)
+        if cached is not None:
+            return cached
+
+        outer_r = int(av_r * 1.68)
+        blur_r = max(12, int(av_r * 0.24))
+        pad_a = blur_r * 3 + 8
+        sz = (outer_r + pad_a) * 2
+        cx = cy = sz // 2
+
+        # 1. Soft cosmic plum-magenta radial studio aura (fades to 0 well inside image bounds)
+        aura = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+        ad = ImageDraw.Draw(aura)
+        boost = 1.28 if spk_bucket > 0 else (1.0 if alive else 0.45)
+        for frac, rgb, base_a in (
+            (1.00, (38, 16, 54), 48),
+            (0.84, (58, 22, 76), 74),
+            (0.68, (86, 28, 104), 98),
+            (0.52, (118, 36, 128), 124),
+        ):
+            rr = int(outer_r * frac)
+            al = max(0, min(225, int(base_a * boost)))
+            ad.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(*rgb, al))
+        aura = aura.filter(ImageFilter.GaussianBlur(radius=blur_r))
+
+        # 2. Three 3x-supersampled anti-aliased full concentric orbital rings
+        SS = 3
+        rsz = sz * SS
+        rcx = rcy = rsz // 2
+        rings_hi = Image.new("RGBA", (rsz, rsz), (0, 0, 0, 0))
+        rd = ImageDraw.Draw(rings_hi)
+        ring_specs = (
+            (1.16, (158, 68, 146) if spk_bucket == 0 else (222, 98, 190), 218 if alive else 95, 4),
+            (1.38, (100, 60, 136) if spk_bucket == 0 else (148, 92, 224), 184 if alive else 80, 4),
+            (1.62, (58, 68, 116)  if spk_bucket == 0 else (88, 130, 218), 158 if alive else 68, 3),
+        )
+        for mult, rgb_r, alpha_r, w_px in ring_specs:
+            rr_s = int(av_r * mult * SS)
+            rd.ellipse(
+                (rcx - rr_s, rcy - rr_s, rcx + rr_s, rcy + rr_s),
+                outline=(*rgb_r, alpha_r),
+                width=w_px,
+            )
+        rings_lo = rings_hi.resize((sz, sz), Image.LANCZOS)
+        comp = Image.alpha_composite(aura, rings_lo)
+        card_bg = Image.new("RGBA", (sz, sz), (*card_rgb, 255))
+        flat_rgb = Image.alpha_composite(card_bg, comp).convert("RGB")
+        tk_aura = ImageTk.PhotoImage(flat_rgb)
+        if len(self._gpu_aura_cache) > 12:
+            self._gpu_aura_cache.clear()
+        self._gpu_aura_cache[key] = tk_aura
+        return tk_aura
+
+    def _get_gpu_conic_face_tk(self, fw: int, dim_bucket: float, spk_bucket: int):
+        """Render & cache Sonu's circular portrait framed by the exact `Screenshot_551.png`
+        4x-supersampled Conic Neon Gradient Ring (`#ec4899` Magenta → `#a855f7` Orchid →
+        `#4fa8ff` Electric Sky Blue → `#8b5cf6` Violet) + soft outer neon bloom!"""
+        from PIL import ImageFilter, ImageEnhance as _IE
+        key = (int(fw), float(dim_bucket), int(spk_bucket), id(self._face_pil))
+        cached = self._gpu_conic_cache.get(key)
+        if cached is not None:
+            return cached
+
+        pad = 16
+        total = fw + pad * 2
+        SS = 3
+        hi_sz = total * SS
+        hcx = hcy = hi_sz // 2
+        ring_outer_r = int((fw * 0.5 + 4.2) * SS)
+        ring_inner_r = int((fw * 0.5 - 0.5) * SS)
+
+        # Conic color stops around 360 degrees matching Screenshot_551.png:
+        # Left (180°): Hot Pink #ec4899, Top (90°): Orchid #b45af7, Right (0°/360°): Sky Blue #4fa8ff, Bottom (270°): Indigo-Violet #7c5dfa
+        stops = (
+            (0.0,   (79, 168, 255)),
+            (90.0,  (180, 90, 247)),
+            (180.0, (236, 72, 153)),
+            (270.0, (124, 93, 250)),
+            (360.0, (79, 168, 255)),
+        )
+
+        def _interp_conic(deg: float):
+            d = deg % 360.0
+            for idx in range(len(stops) - 1):
+                d0, c0 = stops[idx]
+                d1, c1 = stops[idx + 1]
+                if d0 <= d <= d1:
+                    u = (d - d0) / max(1e-6, d1 - d0)
+                    return (
+                        int(c0[0] + (c1[0] - c0[0]) * u),
+                        int(c0[1] + (c1[1] - c0[1]) * u),
+                        int(c0[2] + (c1[2] - c0[2]) * u),
+                    )
+            return stops[0][1]
+
+        ring_hi = Image.new("RGBA", (hi_sz, hi_sz), (0, 0, 0, 0))
+        rd = ImageDraw.Draw(ring_hi)
+        # Draw 90 smooth 4-degree conic wedges and punch inner hole
+        bbox_out = (hcx - ring_outer_r, hcy - ring_outer_r, hcx + ring_outer_r, hcy + ring_outer_r)
+        rot_shift = (spk_bucket * 24.0) % 360.0
+        for seg in range(90):
+            a0 = seg * 4.0
+            rgb = _interp_conic(a0 + rot_shift)
+            rd.pieslice(bbox_out, start=a0, end=a0 + 4.6, fill=(*rgb, 255))
+        # Dark studio backdrop inside portrait disc (`#121016` matching Screenshot_551.png)
+        rd.ellipse(
+            (hcx - ring_inner_r, hcy - ring_inner_r, hcx + ring_inner_r, hcy + ring_inner_r),
+            fill=(18, 16, 22, 255),
+        )
+        ring_lo = ring_hi.resize((total, total), Image.LANCZOS)
+
+        # Soft outer neon bloom halo around the conic ring
+        bloom = ring_lo.filter(ImageFilter.GaussianBlur(radius=5 if spk_bucket == 0 else 7))
+        out_img = Image.alpha_composite(bloom, ring_lo)
+
+        # Composite circular portrait inside
+        scaled_face = self._face_pil.resize(
+            (fw, fw), Image.LANCZOS if fw >= self.FACE_SZ else Image.BILINEAR
+        )
+        if dim_bucket > 0.01:
+            scaled_face = _IE.Brightness(scaled_face).enhance(1.0 - 0.32 * dim_bucket)
+        out_img.alpha_composite(scaled_face, dest=(pad, pad))
+
+        tk_img = ImageTk.PhotoImage(out_img)
+        if len(self._gpu_conic_cache) >= 48:
+            try:
+                self._gpu_conic_cache.pop(next(iter(self._gpu_conic_cache)))
+            except Exception:
+                self._gpu_conic_cache.clear()
+        self._gpu_conic_cache[key] = tk_img
+        return tk_img
+
+    def _hex_to_rgb_safe(self, hx: str, default=(24, 16, 24)) -> tuple[int, int, int]:
+        h = str(hx or "").lstrip("#")
+        if len(h) == 6:
+            try:
+                return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            except Exception:
+                pass
+        return default
+
+    def _get_particle_sprite_tk(self, color_hex: str, r_bucket: int, alive: bool):
+        """Render & cache a 4x-supersampled anti-aliased glowing starlight pearl sprite
+        (fixes jagged Win32 GDI `create_oval` pixelation in Screenshot_555.png at 0% CPU)."""
+        from PIL import ImageFilter
+        use_hex = color_hex if alive else str(self.col.get("mid", "#4b3248"))
+        key = (use_hex, int(r_bucket), bool(alive))
+        cached = self._particle_sprite_cache.get(key)
+        if cached is not None:
+            return cached
+
+        rgb = self._hex_to_rgb_safe(use_hex, (232, 153, 184))
+        pad = 5
+        sz = max(10, int(r_bucket * 2 + pad * 2))
+        SS = 4
+        hi_sz = sz * SS
+        cx = cy = hi_sz // 2
+        rr = max(3, int(r_bucket * SS))
+
+        hi = Image.new("RGBA", (hi_sz, hi_sz), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hi)
+        # Soft outer starlight glow
+        hd.ellipse(
+            (cx - int(rr * 1.45), cy - int(rr * 1.45), cx + int(rr * 1.45), cy + int(rr * 1.45)),
+            fill=(*rgb, 95 if alive else 55),
+        )
+        # Smooth main disc
+        hd.ellipse(
+            (cx - rr, cy - rr, cx + rr, cy + rr),
+            fill=(*rgb, 232 if alive else 135),
+        )
+        # Luminous pearl core
+        core_r = max(1, int(rr * 0.45))
+        core_rgb = (
+            min(255, rgb[0] + 34),
+            min(255, rgb[1] + 34),
+            min(255, rgb[2] + 34),
+        )
+        hd.ellipse(
+            (cx - core_r, cy - core_r, cx + core_r, cy + core_r),
+            fill=(*core_rgb, 250 if alive else 150),
+        )
+        lo = hi.resize((sz, sz), Image.LANCZOS)
+        tk_sp = ImageTk.PhotoImage(lo)
+        if len(self._particle_sprite_cache) >= 64:
+            try:
+                self._particle_sprite_cache.pop(next(iter(self._particle_sprite_cache)))
+            except Exception:
+                self._particle_sprite_cache.clear()
+        self._particle_sprite_cache[key] = tk_sp
+        return tk_sp
+
+    def _get_static_stage_backdrop_tk(
+        self, W: int, H: int, wx0: int, wx1: int,
+        card_box: tuple, inp_box: tuple | None, foc: bool, p_on: bool,
+    ):
+        """Pre-bake workspace + chat zones, BOTH dot-grids (~750 dots), topbar/footer rules,
+        and anti-aliased rounded Companion + Composer cards with Gaussian drop-shadows into
+        ONE cached PhotoImage — cutting per-frame Tk canvas items from ~850 down to ~55!"""
+        from PIL import ImageFilter
+        col = self.col
+        c_box = tuple(int(v) for v in card_box)
+        i_box = tuple(int(v) for v in inp_box) if inp_box else None
+        key = (
+            int(W), int(H), int(wx0), int(wx1), c_box, i_box, bool(foc), bool(p_on),
+            col.get("bg"), col.get("panel"), col.get("mid"), col.get("dimmer"),
+        )
+        cached = self._stage_bg_cache.get(key)
+        if cached is not None:
+            return cached
+
+        bg_rgb = self._hex_to_rgb_safe(col.get("bg"), (17, 11, 17))
+        panel_rgb = self._hex_to_rgb_safe(col.get("panel"), (25, 17, 25))
+        mid_rgb = self._hex_to_rgb_safe(col.get("mid"), (58, 38, 54))
+        dimmer_rgb = self._hex_to_rgb_safe(col.get("dimmer"), (42, 28, 40))
+
+        base = Image.new("RGBA", (max(1, W), max(1, H)), (*bg_rgb, 255))
+        bd = ImageDraw.Draw(base)
+        # Right chat column panel
+        bd.rectangle((wx1, 0, W, H), fill=(*panel_rgb, 255))
+        # Outer workspace 44px dot grid
+        for gx in range(int(wx0), int(wx1), 44):
+            for gy in range(0, int(H), 44):
+                bd.rectangle((gx, gy, gx + 1, gy + 1), fill=(*dimmer_rgb, 255))
+        # Topbar divider + chat footer divider
+        bd.line((wx0, 62, wx1, 62), fill=(*mid_rgb, 255), width=1)
+        bd.line((wx1 + 12, H - 44, W - 12, H - 44), fill=(*mid_rgb, 255), width=1)
+
+        # Soft Gaussian drop shadows for Companion card (shadow=16) & Composer card (shadow=10)
+        sh_layer = Image.new("RGBA", (max(1, W), max(1, H)), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh_layer)
+        x1, y1, x2, y2 = c_box
+        sd.rounded_rectangle((x1 - 2, y1 + 3, x2 + 2, y2 + 5), radius=22, fill=(6, 3, 8, 125))
+        if i_box:
+            sd.rounded_rectangle((i_box[0] - 1, i_box[1] + 2, i_box[2] + 1, i_box[3] + 4), radius=16, fill=(8, 4, 10, 110))
+        sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=8))
+        base = Image.alpha_composite(base, sh_layer)
+
+        # Anti-aliased 2x-supersampled cards for crisp rounded borders
+        bd = ImageDraw.Draw(base)
+        if i_box:
+            if not p_on:
+                c_fill, c_bd = self._hex_to_rgb_safe("#140d14"), self._hex_to_rgb_safe("#352334")
+            elif foc:
+                c_fill, c_bd = self._hex_to_rgb_safe("#181018"), self._hex_to_rgb_safe("#90517a")
+            else:
+                c_fill, c_bd = self._hex_to_rgb_safe("#181018"), self._hex_to_rgb_safe("#4d2d44")
+            bd.rounded_rectangle(i_box, radius=15, fill=(*c_fill, 255), outline=(*c_bd, 255), width=1)
+
+        bd.rounded_rectangle((x1, y1, x2, y2), radius=20, fill=(*panel_rgb, 255), outline=(*mid_rgb, 255), width=1)
+        # Stage inner 26px dot grid
+        for gx in range(int(x1) + 12, int(x2) - 10, 26):
+            for gy in range(int(y1) + 34, int(y2) - 100, 26):
+                bd.rectangle((gx, gy, gx + 1, gy + 1), fill=(*dimmer_rgb, 255))
+        # Companion card foot divider
+        bd.line((x1 + 16, y2 - 38, x2 - 16, y2 - 38), fill=(*mid_rgb, 255), width=1)
+
+        tk_bg = ImageTk.PhotoImage(base.convert("RGB"))
+        if len(self._stage_bg_cache) >= 8:
+            self._stage_bg_cache.clear()
+        self._stage_bg_cache[key] = tk_bg
+        return tk_bg
+
+    def _draw(self):
+        c    = self.bg
+        W, H = self.W, self.H
+        # decay live audio levels — audio threads re-raise them every block
+        try:
+            self._lvl_mic *= 0.86
+            self._lvl_out *= 0.82
+        except Exception:
+            pass
+        t    = self.tick
+        FCX  = self.FCX
+        FCY  = self.FCY
+        FW   = self.FACE_SZ
+        col  = self.col
+        wx0  = getattr(self, "_wx0", self.SBW)
+        wx1  = getattr(self, "_wx1", W - self.CHW)
+        c.delete("all")
+
+        # ── Pre-baked Zero-CPU Stage Backdrop (replaces ~790 grid/shadow/rect items!) ──
+        _p_on = getattr(self, "_agent_power", True)
+        _foc = bool(getattr(self, "_inp_focused", False)) and _p_on
+        g = getattr(self, "_geo_inp_bar", None)
+        x1, y1, x2, y2 = getattr(self, "_card", (wx0 + 14, 96, wx1 - 14, H - 64))
+        _stage_bg_tk = self._get_static_stage_backdrop_tk(
+            W, H, wx0, wx1, (x1, y1, x2, y2), g, _foc, _p_on
+        )
+        c.create_image(0, 0, anchor="nw", image=_stage_bg_tk)
+
+        # ── topbar text ───────────────────────────────────────────────────
+        c.create_text(wx0 + 18, 13, text="WORKSPACE / COMPANION",
+                      fill=col["dim"], font=("Consolas", 8), anchor="w")
+        c.create_text(wx0 + 18, 36, text="A softer kind of presence.",
+                      fill=col["text"], font=("Segoe UI", 15), anchor="w")
+
+        # ── statusline: live connPill + preview badge (Template A) ──
+        if not getattr(self, "_agent_power", True) or self._state == "OFF":
+            pill_txt, pill_col = "AGENT OFF \u00b7 ALL SYSTEMS OFF", col["mutcol"]
+        elif self.connecting:
+            pill_txt, pill_col = "CONNECTING", col["acc2"]
+        elif not self.connected:
+            # v7 rule: the app NEVER shows OFFLINE — it silently reconnects.
+            pill_txt, pill_col = "RECONNECTING", col["acc2"]
+        elif self._state == "LISTENING":
+            pill_txt, pill_col = "LISTENING", col["green"]
+        elif self._state in ("THINKING", "PROCESSING"):
+            pill_txt, pill_col = "THINKING", col["acc2"]
+        elif self.speaking or self._state == "SPEAKING":
+            pill_txt, pill_col = "SPEAKING", col["pri"]
+        elif self.muted:
+            pill_txt, pill_col = "READY \u00b7 MICROPHONE OFF", col["dim"]
+        else:
+            pill_txt, pill_col = "MIC ON", col["green"]
+        c.create_oval(wx0 + 18, 81, wx0 + 24, 87, fill=pill_col, outline="")
+        c.create_text(wx0 + 31, 84, text=pill_txt, fill=col["text"],
+                      font=("Consolas", 9), anchor="w")
+        pv = "SONU AI \u00b7 LOCAL VOICE"
+        pw = 20 + len(pv) * 5
+        # Template .previewpill: border-radius 5px
+        self._rrect(c, wx1 - 18 - pw, 74, wx1 - 18, 96, 5,
+                    col["panel"], "#503749", 1)
+        c.create_text(wx1 - 18 - pw // 2, 85, text=pv, fill=col["acc2"],
+                      font=("Consolas", 7))
+
+        # ── GPU Studio Avatar, 3 Concentric Orbits, Conic Neon Ring & Starlight Particles (`Screenshot_551.png`) ──
+        _p_alive = bool(getattr(self, "_agent_power", True)) and self._state != "OFF"
+        _out_lvl = float(getattr(self, "_lvl_out", 0.0))
+        _mic_lvl = float(getattr(self, "_lvl_mic", 0.0))
+        _is_spk = bool(_p_alive and (self.speaking or self._state == "SPEAKING" or _out_lvl > 0.025))
+        if _is_spk:
+            _spk_energy = max(
+                min(1.0, _out_lvl * 1.85),
+                0.46 + 0.36 * abs(math.sin(t * 0.29)) * (0.65 + 0.35 * math.cos(t * 0.14)),
+            )
+            _bob_y = int(round(math.sin(t * 0.34) * (2.6 + 2.2 * _spk_energy)))
+        else:
+            _spk_energy = 0.0
+            _bob_y = int(round(math.sin(t * 0.08) * 1.2)) if (_p_alive and getattr(self, "motion_on", True)) else 0
+
+        _av_y = FCY + _bob_y
+        _av_r = max(48, FW // 2)
+        _spk_bucket = int(round(_spk_energy * 3)) if _is_spk else 0
+
+        # 1. Cosmic Plum Radial Glow + 3 Smooth Full Concentric Orbital Rings (`Screenshot_551.png`)
+        try:
+            _aura_tk = self._get_gpu_stage_aura_tk(_av_r, _p_alive, _spk_bucket)
+            c.create_image(FCX, FCY, image=_aura_tk)
+        except Exception:
+            for _mult, _ocol in ((1.16, "#7a3b6e"), (1.38, "#4e3168"), (1.62, "#2f375b")):
+                _rr = int(_av_r * _mult)
+                c.create_oval(FCX - _rr, FCY - _rr, FCX + _rr, FCY + _rr, outline=_ocol, width=1)
+
+        # 2. Live Expanding Vocal Ripples (when Sonu speaks or listens actively)
+        if _is_spk or (_p_alive and not self.muted and _mic_lvl > 0.05):
+            for p_idx, pr in enumerate(self.pulse_r):
+                r_rip = int(_av_r * 1.04 + pr * 0.85)
+                if r_rip <= int(_av_r * 1.72):
+                    pa = max(25, int(195 * (1.0 - pr / max(1.0, FW * 0.72))))
+                    rip_rgb = (236, 72, 153) if p_idx % 2 == 0 else (96, 165, 250)
+                    c.create_oval(
+                        FCX - r_rip, FCY - r_rip, FCX + r_rip, FCY + r_rip,
+                        outline=self._ac(*rip_rgb, pa), width=2,
+                    )
+
+        # 3. 46 Floating & Gently Orbiting Anti-Aliased Starlight Pearl Sprites (`Screenshot_555.png` Smooth Fix)
+        _motion_mult = (2.0 if _is_spk else 0.85) if (_p_alive and getattr(self, "motion_on", True)) else 0.0
+        for _ang0, _rmult, _prad, _pcol, _pspd, _pphase in getattr(self, "_gpu_particles", ()):
+            _ang = _ang0 + (t * _pspd * _motion_mult)
+            _drift = 1.0 + (0.025 * math.sin(t * 0.05 + _pphase) if _motion_mult > 0 else 0.0)
+            _rad_p = _av_r * _rmult * _drift
+            _px = FCX + _rad_p * math.cos(_ang)
+            _py = FCY + _rad_p * math.sin(_ang)
+            if _px < x1 + 18 or _px > x2 - 18 or _py < y1 + 30 or _py > (getattr(self, "_iy", y2 - 190) - 8):
+                continue
+            _twinkle = 0.68 + 0.32 * math.sin(t * 0.11 + _pphase)
+            _r_draw = max(1.5, _prad * (0.85 + 0.30 * _twinkle + 0.18 * _spk_energy))
+            if not _p_alive:
+                _r_draw *= 0.75
+            _r_bucket = max(2, min(5, int(round(_r_draw))))
+            _sp_tk = self._get_particle_sprite_tk(_pcol, _r_bucket, _p_alive)
+            c.create_image(int(round(_px)), int(round(_py)), image=_sp_tk)
+
+        # 4. Circular Portrait + Conic Magenta-Orchid-Blue Neon Ring (Quantized 4px Cache — Zero Thrashing!)
+        if not getattr(self, "_agent_power", True):
+            self._off_shade = min(1.0, getattr(self, "_off_shade", 0.0) + 0.14)
+        else:
+            self._off_shade = max(0.0, getattr(self, "_off_shade", 0.0) - 0.14)
+        _shade = getattr(self, "_off_shade", 0.0)
+
+        if self._has_face and not getattr(self, "_orb_mode", False):
+            _eff_scale = self.scale * (1.0 + 0.028 * math.sin(t * 0.42) * _spk_energy) if _is_spk else self.scale
+            fw = max(48, int(((int(FW * _eff_scale) + 2) // 4) * 4))
+            _dim_bucket = round(_shade * 4) / 4.0
+            _conic_tk = self._get_gpu_conic_face_tk(fw, _dim_bucket, _spk_bucket)
+            c.create_image(FCX, _av_y, image=_conic_tk)
+        else:
+            orb_r = int(FW * 0.28 * (self.scale * (1.0 + 0.04 * _spk_energy)))
+            # Vivid multi-stop luminous orb (Pearl Rose -> Pink -> Orchid Violet, never pitch black!)
+            _orb_stops = [
+                (1.00, (124, 58, 158)),
+                (0.84, (168, 76, 178)),
+                (0.68, (218, 92, 162)),
+                (0.50, (255, 107, 154)),
+                (0.32, (255, 158, 198)),
+                (0.16, (255, 218, 236)),
+            ]
+            for frac, rgb_s in _orb_stops:
+                r2 = max(6, int(orb_r * frac))
+                ga = max(90, min(255, int(self.halo_a * 1.15)))
+                if _shade > 0.05:
+                    ga = int(ga * (1.0 - 0.35 * _shade))
+                c.create_oval(FCX - r2, _av_y - r2, FCX + r2, _av_y + r2,
+                              fill=self._ac(rgb_s[0], rgb_s[1], rgb_s[2], ga),
+                              outline="")
+            c.create_text(FCX, _av_y, text=SYSTEM_NAME,
+                          fill="#ffffff",
+                          font=("Segoe UI", 14, "bold"))
+
+        if _shade > 0.55:
+            # Clean pill badge below portrait instead of covering the face in black
+            _by = FCY + int(FW * 0.30)
+            self._rrect(c, FCX - 58, _by - 11, FCX + 58, _by + 11, 10,
+                        "#231222", col["mutcol"], 1)
+            c.create_text(FCX, _by, text="\u23fb AGENT OFF",
+                          fill=col["pri"], font=("Consolas", 8, "bold"))
+
+        c.create_text(x1 + 16, y1 + 16, text="A QUIETER SPACE, JUST FOR YOU",
+                      fill=col["dim"], font=("Consolas", 7), anchor="w")
+        # CHARACTER | ORB mode chips (Template A)
+        cw2, ch_y0, ch_y1 = 86, y1 + 8, y1 + 26
+        orb_x1 = x2 - 16 - cw2
+        chr_x1 = orb_x1 - 6 - cw2
+        _orb_on = getattr(self, "_orb_mode", False)
+        self._rrect(c, chr_x1, ch_y0, chr_x1 + cw2, ch_y1, 4,
+                    col["pri"] if not _orb_on else "",
+                    col["pri"] if not _orb_on else "", 1)
+        c.create_text(chr_x1 + cw2 // 2, (ch_y0 + ch_y1) // 2,
+                      text="\u2726 Character",
+                      fill=col["bg"] if not _orb_on else col["dim"],
+                      font=("Segoe UI", 8, "bold"))
+        self._rrect(c, orb_x1, ch_y0, orb_x1 + cw2, ch_y1, 4,
+                    col["pri"] if _orb_on else "",
+                    col["pri"] if _orb_on else "", 1)
+        c.create_text(orb_x1 + cw2 // 2, (ch_y0 + ch_y1) // 2,
+                      text="\u25c9 Orb",
+                      fill=col["bg"] if _orb_on else col["dim"],
+                      font=("Segoe UI", 8, "bold"))
+        self._hit["char"] = (chr_x1, ch_y0, chr_x1 + cw2, ch_y1)
+        self._hit["orb"]  = (orb_x1, ch_y0, orb_x1 + cw2, ch_y1)
+
+        ry = getattr(self, "_fy", y2 - 60)
+        c.create_text(x2 - 20, ry - 52, text="INTERACTION MODE",
+                      fill=col["dim"], font=("Consolas", 8), anchor="e")
+        c.create_text(x2 - 20, ry - 36,
+                      text="ABSTRACT ORB" if getattr(self, "_orb_mode", False)
+                           else "CHARACTER",
+                      fill=col["acc2"], font=("Consolas", 9), anchor="e")
+
+        fy = getattr(self, "_fy", FCY + FW // 2 + 30)
+
+        # ── intro (trimmed: one greeting + a rose accent underline) ────────
+        iy = getattr(self, "_iy", fy + 34)
+        _greet, _sub = self._greeting_pair()
+        c.create_text(FCX, iy + 6, text=_greet,
+                      fill=col["text"], font=("Segoe UI", 27))
+        c.create_line(FCX - 66, iy + 30, FCX + 66, iy + 30,
+                      fill=col["acc2"], width=2, smooth=True,
+                      capstyle="round")
+
+        # ── voice wave: REAL audio levels — premium bar visualizer ────────
+        wy = getattr(self, "_wy", iy + 68)
+        N   = 28
+        bw2 = 8                       # bar pitch (width + gap)
+        wx  = FCX - (N * bw2) // 2
+        cy  = wy + 8                  # center line of the bars
+        lvl = getattr(self, "_lvl_mic", 0.0)
+        agent_on = (self._state != "OFF" and getattr(self, "_agent_power", True))
+        voice_on = agent_on and not self.muted and lvl > 0.03
+        if voice_on:
+            target = 4.0 + min(18.0, lvl * 34.0)
+        else:
+            target = 1.2              # asleep: calm minimal dots
+        self._wave_amp += (target - self._wave_amp) * 0.3
+        amp = self._wave_amp
+        wcol = col["mutcol"] if not agent_on else (
+            col["mutcol"] if self.muted else (
+                col["pri"] if self.speaking else col["acc2"]))
+        for i in range(N):
+            env = (math.sin(math.pi * i / (N - 1)) ** 0.8)
+            liveliness = (0.55 + 0.45 * math.sin(t * 0.15 + i * 0.7)
+                          * math.cos(t * 0.07 + i * 1.3))
+            h = max(1.5, amp * env * liveliness)
+            x = wx + i * bw2 + bw2 // 2
+            # color: dim at the edges → accent mid → primary center
+            if env > 0.86:
+                bar_col = wcol
+            elif env > 0.55:
+                bar_col = col["acc2"] if not voice_on else wcol
+            else:
+                bar_col = col["dim"] if voice_on else col["mid"]
+            c.create_line(x, cy - h, x, cy + h, fill=bar_col,
+                          width=4, capstyle="round")
+
+        # ── mic hint + session timer ──────────────────────────────────────
+        hint_y = getattr(self, "_hint_y", wy + 34)
+        if self._state == "OFF":
+            mic = "AGENT OFF"
+        elif self.muted:
+            mic = "MICROPHONE OFF"
+        elif self.speaking or self._state == "SPEAKING":
+            mic = "SPEAKING\u2026"
+        elif self._state == "LISTENING":
+            mic = "LISTENING\u2026"
+        elif self._state in ("THINKING", "PROCESSING"):
+            mic = "THINKING\u2026"
+        else:
+            mic = "MICROPHONE ON"
+        c.create_text(FCX, hint_y, text=mic,
+                      fill=col["dim"], font=("Consolas", 8))
+        # v1.7.3: bottom #speechReadiness status pill removed per user design spec
+
+        # ── card foot (divider baked into _stage_bg_tk) ──────────────────
+        sess = int(time.time() - getattr(self, "_session_t0", time.time()))
+        c.create_text(FCX, y2 - 20,
+                      text=f"\u25cf SESSION {sess // 60:02d}:{sess % 60:02d}",
+                      fill=col["dim"], font=("Consolas", 8))
+
+        # ── metrics row (below the card) ──────────────────────────────────
+        my = y2 + 12
+        zone_w = (wx1 - wx0) - 36
+        _ac_, _tk_ = self._api_metrics()
+        _lj_val = getattr(self, "_last_job_dur_str", "\u2014")
+        _lj_sub = getattr(self, "_last_job_label", "MEASURED DURATION")
+        metrics = [
+            ("API CALLS", str(_ac_), "THIS JOB"),
+            ("TOKENS", str(_tk_), "PROVIDER + EST."),
+            ("LAST JOB", _lj_val, _lj_sub),
+            ("LOCAL TIME", time.strftime("%I:%M %p"),
+             time.strftime("%d %b").upper()),
+        ]
+        for i, (k, v, sub) in enumerate(metrics):
+            cx = wx0 + 18 + (zone_w // 4) * i
+            c.create_text(cx, my, text=k, fill=col["dim"],
+                          font=("Consolas", 7), anchor="w")
+            c.create_text(cx, my + 17, text=v, fill=col["text"],
+                          font=("Consolas", 12), anchor="w")
+            c.create_text(cx + 16 + len(v) * 8, my + 18, text=sub,
+                          fill=col["dim"], font=("Consolas", 7), anchor="w")
+
+        # ── chat column chrome (disclaimer + build strip, matching new.png) ──
+        ccx = wx1 + self.CHW // 2
+        c.create_text(
+            ccx, H - 68,
+            text="Live requests use your selected provider and quota.\n"
+                 "Mic is off until consent \u00b7 Stop: app/tray; default Ctrl+Alt+Shift+F12.",
+            fill=col["dim"], font=("Segoe UI", 7), justify="center",
+            width=max(200, self.CHW - 24),
+        )
+        active_badge = ""
+        try:
+            from core.automation.task_supervisor import get_task_supervisor
+            active_badge = get_task_supervisor().get_live_badge_text()
+        except Exception:
+            active_badge = ""
+        if active_badge:
+            pill_txt = f"{active_badge} [\u2715]"
+            c.create_text(wx1 + 12, H - 28, text=pill_txt[:42],
+                          fill=col["acc2"], font=("Segoe UI", 7, "bold"), anchor="w")
+            self._hit["stop_active_tasks"] = (wx1 + 10, H - 38, W - 72, H - 18)
+        else:
+            self._hit.pop("stop_active_tasks", None)
+            c.create_text(wx1 + 12, H - 28, text="\u2726 SONU AI \u00b7 ALWAYS ON",
+                          fill=col["dim"], font=("Consolas", 7), anchor="w")
+        c.create_text(W - 12, H - 28,
+                      text=f"{APP_VERSION} / TITON",
+                      fill=col["dim"], font=("Consolas", 7), anchor="e")
+        self._hit["titon"] = (W - 58, H - 38, W - 8, H - 18)
+
+    # ── Visual Permission Gate (Publish / High-Risk Action Modal) ────────────
+
+    def show_approval_prompt(self, description: str, on_approve=None, on_cancel=None, on_approve_all=None):
+        """Show an unmistakable, user-friendly one-click Permission Card.
+        One click configures and authorizes the entire task/session without repeated prompts."""
+        self._safe_ui(self._show_approval_prompt_ui, description, on_approve, on_cancel, on_approve_all)
+
+    def dismiss_approval_prompt(self):
+        self._safe_ui(self._dismiss_approval_prompt_ui)
+
+    def _dismiss_approval_prompt_ui(self):
+        win = getattr(self, "_approval_win", None)
+        self._approval_win = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _show_approval_prompt_ui(self, description: str, on_approve=None, on_cancel=None, on_approve_all=None):
+        self._dismiss_approval_prompt_ui()
+        if not getattr(self, "root", None):
+            return
+        try:
+            win = tk.Toplevel(self.root)
+            win.title("SonuAI — এক ক্লিকে অনুমতি (One-Click Permission)")
+            win.configure(bg="#111622")
+            win.attributes("-topmost", True)
+            win.resizable(False, False)
+            w, h = 520, 245
+            sx = max(40, (win.winfo_screenwidth() - w) // 2)
+            sy = max(60, (win.winfo_screenheight() - h) // 3)
+            win.geometry(f"{w}x{h}+{sx}+{sy}")
+
+            hdr = tk.Label(
+                win,
+                text="🛡️  একবারে অনুমতি দিন  ·  ONE-CLICK SMART PERMISSION",
+                bg="#111622", fg="#38BDF8",
+                font=("Segoe UI", 10, "bold"), anchor="w", padx=16, pady=10,
+            )
+            hdr.pack(fill="x")
+
+            body = tk.Label(
+                win,
+                text=(
+                    f"SonuAI কাজটি সম্পন্ন করতে একবার অনুমতি চাইছে (একবার অনুমতি দিলেই সব ধাপ চালু হবে):\n"
+                    f"• {description[:220]}"
+                ),
+                bg="#182032", fg="#F1F5F9",
+                font=("Segoe UI", 9), justify="left", anchor="nw",
+                wraplength=484, padx=14, pady=12,
+            )
+            body.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+
+            btn_row = tk.Frame(win, bg="#111622")
+            btn_row.pack(fill="x", padx=14, pady=(0, 12))
+
+            def _do_ok():
+                self._dismiss_approval_prompt_ui()
+                if callable(on_approve):
+                    threading.Thread(target=on_approve, daemon=True).start()
+
+            def _do_all():
+                self._dismiss_approval_prompt_ui()
+                cb = on_approve_all if callable(on_approve_all) else on_approve
+                if callable(cb):
+                    threading.Thread(target=cb, daemon=True).start()
+
+            def _do_no():
+                self._dismiss_approval_prompt_ui()
+                if callable(on_cancel):
+                    threading.Thread(target=on_cancel, daemon=True).start()
+
+            tk.Button(
+                btn_row,
+                text="✅ অনুমতি দিন (Allow & Configure)",
+                command=_do_ok,
+                bg="#10B981", fg="#FFFFFF", activebackground="#059669",
+                relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=7, cursor="hand2",
+            ).pack(side="left", expand=True, fill="x", padx=(0, 5))
+
+            tk.Button(
+                btn_row,
+                text="🔓 সব অনুমতি (Full Session)",
+                command=_do_all,
+                bg="#2563EB", fg="#FFFFFF", activebackground="#1D4ED8",
+                relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=7, cursor="hand2",
+            ).pack(side="left", expand=True, fill="x", padx=(0, 5))
+
+            tk.Button(
+                btn_row,
+                text="❌ বাতিল",
+                command=_do_no,
+                bg="#EF4444", fg="#FFFFFF", activebackground="#DC2626",
+                relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=7, cursor="hand2",
+            ).pack(side="right", padx=(4, 0))
+
+            win.protocol("WM_DELETE_WINDOW", _do_no)
+            self._approval_win = win
+        except Exception:
+            pass
+
+    # ── Log ───────────────────────────────────────────────────────────────────
+
+    def write_log(self, text: str):
+        self._safe_ui(self._write_log, text)
+
+    def _write_log(self, text: str):
+        self.typing_queue.append(text)
+        if getattr(self, "_gpu_engine", None) is not None:
+            try:
+                tl0 = text.lower()
+                role = "you" if tl0.startswith("you:") else ("ai" if tl0.startswith(("sonu ai:", "sonuai:", "ai:")) else "sys")
+                self._gpu_engine.push_message(role, text)
+            except Exception:
+                pass
+        stripped = text
+        for prefix in ("[Guardian]", "[Monitor]", "[Email]", "⏰", "SYS:"):
+            if text.startswith(prefix):
+                stripped = text[len(prefix):].strip(" :")
+                break
+        self.last_event = stripped or self.last_event
+        tl = text.lower()
+        if tl.startswith("you:"):
+            self.set_state("PROCESSING")
+        elif tl.startswith("sonuai:") or tl.startswith("ai:"):
+            self.set_state("SPEAKING")
+        if not self.is_typing:
+            self._start_typing()
+
+    def _trim_log_if_needed(self):
+        """Bound `log_text` line count during multi-hour sessions so Win32 GDI/Tk memory never grows unbounded."""
+        try:
+            end_idx = self.log_text.index("end-1c")
+            line_cnt = int(str(end_idx).split(".")[0])
+            if line_cnt > 720:
+                self.log_text.delete("1.0", f"{line_cnt - 520}.0")
+        except Exception:
+            pass
+
+    def _insert_rich_segments(self, text_str: str, tag: str):
+        """Insert text into `self.log_text` while rendering astral emojis as smooth 8x Pillow
+        `PhotoImage` badges — completely eliminating Windows Tcl/Tk 8.6 broken 'Y' glyphs!"""
+        if not text_str:
+            return
+        segs = _icons.split_tk_safe_segments(str(text_str))
+        bg_hex = self.col.get("panel", "#161015")
+        emj_sz = 14 if tag in ("sys", "err") else 16
+        for kind, val in segs:
+            if kind == "emoji":
+                ph = _icons.inline_emoji_photo(val, size=emj_sz, bg=bg_hex, master=self.root)
+                if ph is not None:
+                    self._inline_chat_imgs.append(ph)
+                    self.log_text.image_create(tk.END, image=ph, padx=2)
+            elif val:
+                self.log_text.insert(tk.END, val, tag)
+
+    def _ensure_clean_turn_break(self):
+        """Guarantee any active streamed AI paragraph is cleanly newline-terminated before a new turn."""
+        if getattr(self, "_stream_active", False):
+            self.log_text.insert(tk.END, "\n\n", "ai")
+            self._stream_active = False
+            try:
+                self.log_text.mark_unset("active_ai_turn_start")
+            except Exception:
+                pass
+            return
+        try:
+            content_now = self.log_text.get("1.0", "end-1c")
+            if content_now and not content_now.endswith("\n"):
+                self.log_text.insert(tk.END, "\n\n")
+            elif content_now and not content_now.endswith("\n\n"):
+                self.log_text.insert(tk.END, "\n")
+        except Exception:
+            pass
+
+    def _insert_rich_segments_at(self, index_pos, text: str, tag: str):
+        for seg_kind, val in self._split_inline_icons(str(text or "")):
+            if seg_kind == "icon":
+                ph = self._get_inline_glyph(val, tag)
+                if ph is not None:
+                    self._inline_chat_imgs.append(ph)
+                    self.log_text.image_create(index_pos, image=ph, padx=2)
+            elif val:
+                self.log_text.insert(index_pos, val, tag)
+
+    def _emit_turn_entry(self, raw_text: str):
+        """Render a cleanly organized Conversation turn with zero inline concatenation or order inversion."""
+        s = str(raw_text or "").strip()
+        if not s:
+            return
+        tl = s.lower()
+        ic_map = getattr(self, "_chat_ui_icons", {})
+        ts_str = time.strftime("%I:%M %p").lstrip("0")
+
+        if tl.startswith("you:"):
+            body = s[4:].strip()
+            # If SONU AI already began streaming this turn's voice reply before input_transcription arrived,
+            # insert the user's spoken question ABOVE the active AI reply in true chronological order!
+            if getattr(self, "_stream_active", False):
+                try:
+                    anchor = self.log_text.index("active_ai_turn_start")
+                    if anchor:
+                        u_ic = ic_map.get("user_badge")
+                        if u_ic is not None:
+                            self.log_text.image_create(anchor, image=u_ic, padx=3)
+                        self.log_text.insert(anchor, f" YOU  \u00b7  {ts_str}\n", "you_hdr")
+                        self._insert_rich_segments_at(anchor, body, "you")
+                        self.log_text.insert(anchor, "\n\n", "you")
+                        return
+                except Exception:
+                    pass
+            self._ensure_clean_turn_break()
+            u_ic = ic_map.get("user_badge")
+            if u_ic is not None:
+                self.log_text.image_create(tk.END, image=u_ic, padx=3)
+            self.log_text.insert(tk.END, f" YOU  \u00b7  {ts_str}\n", "you_hdr")
+            self._insert_rich_segments(body, "you")
+            self.log_text.insert(tk.END, "\n\n", "you")
+            return
+
+        for ai_pref in ("sonu ai:", "sonuai:", "ai:"):
+            if tl.startswith(ai_pref):
+                self._ensure_clean_turn_break()
+                body = s[len(ai_pref):].strip()
+                a_ic = ic_map.get("ai_badge")
+                if a_ic is not None:
+                    self.log_text.image_create(tk.END, image=a_ic, padx=3)
+                self.log_text.insert(tk.END, f" SONU AI  \u00b7  {ts_str}\n", "ai_hdr")
+                self._insert_rich_segments(body, "ai")
+                self.log_text.insert(tk.END, "\n\n", "ai")
+                return
+
+        self._ensure_clean_turn_break()
+        if tl.startswith("err:") or "error" in tl or "failed" in tl:
+            clean_err = s[4:].strip() if tl.startswith("err:") else s
+            self._insert_rich_segments(f"\u25cf {clean_err}\n\n", "err")
+            return
+
+        clean_sys = s[4:].strip() if tl.startswith("sys:") else s
+        s_ic = ic_map.get("sys_badge")
+        if s_ic is not None:
+            self.log_text.image_create(tk.END, image=s_ic, padx=2)
+        self._insert_rich_segments(" " + clean_sys + "\n\n", "sys")
+
+    def _start_typing(self):
+        if not self.typing_queue:
+            self.is_typing = False
+            if not self.speaking and not self.muted:
+                self.set_state("LISTENING")
+            return
+        self.is_typing = True
+        text = self.typing_queue.popleft()
+        try:
+            self.log_text.configure(state="normal")
+            self._trim_log_if_needed()
+            self._emit_turn_entry(text)
+            self.log_text.see(tk.END)
+            self.log_text.configure(state="disabled")
+        except Exception:
+            try:
+                self.log_text.configure(state="disabled")
+            except Exception:
+                pass
+        self._type_state = None
+        self._type_after = self.root.after(18, self._start_typing)
+
+    # ── Live typing (real-time streamed replies — text appears WHILE the
+    #    companion speaks, chunk by chunk, not after the turn) ──────────────
+    def write_log_stream(self, chunk: str):
+        self._safe_ui(self._write_log_stream, chunk)
+
+    def write_log_stream_end(self):
+        self._safe_ui(self._write_log_stream_end)
+
+    def _flush_typing_now(self):
+        """Finish any in-flight queued entries instantly before streaming."""
+        aid = getattr(self, "_type_after", None)
+        if aid is not None:
+            try:
+                self.root.after_cancel(aid)
+            except Exception:
+                pass
+            self._type_after = None
+        self._type_state = None
+        self.is_typing = False
+        q = getattr(self, "typing_queue", None)
+        if q:
+            try:
+                self.log_text.configure(state="normal")
+                self._trim_log_if_needed()
+                while q:
+                    self._emit_turn_entry(str(q.popleft()))
+                self.log_text.see(tk.END)
+                self.log_text.configure(state="disabled")
+            except Exception:
+                try:
+                    self.log_text.configure(state="disabled")
+                except Exception:
+                    pass
+
+    def _write_log_stream(self, chunk: str):
+        if not chunk:
+            return
+        try:
+            self._flush_typing_now()
+            self.log_text.configure(state="normal")
+            if not self._stream_active:
+                self._trim_log_if_needed()
+                self._ensure_clean_turn_break()
+                self.log_text.mark_set("active_ai_turn_start", "end-1c")
+                self.log_text.mark_gravity("active_ai_turn_start", tk.LEFT)
+                ic_map = getattr(self, "_chat_ui_icons", {})
+                a_ic = ic_map.get("ai_badge")
+                if a_ic is not None:
+                    self.log_text.image_create(tk.END, image=a_ic, padx=3)
+                self.log_text.insert(tk.END, f" SONU AI  \u00b7  {time.strftime('%I:%M %p').lstrip('0')}\n", "ai_hdr")
+                self._stream_active = True
+            self._insert_rich_segments(str(chunk), "ai")
+            self.log_text.see(tk.END)
+            self.log_text.configure(state="disabled")
+        except Exception:
+            try:
+                self.log_text.configure(state="disabled")
+            except Exception:
+                pass
+
+    def _write_log_stream_end(self):
+        try:
+            if getattr(self, "_stream_active", False):
+                self.log_text.configure(state="normal")
+                self.log_text.insert(tk.END, "\n\n", "ai")
+                try:
+                    self.log_text.mark_unset("active_ai_turn_start")
+                except Exception:
+                    pass
+                self.log_text.configure(state="disabled")
+                self._stream_active = False
+        except Exception:
+            pass
+
+    # ── Legacy compat methods (main.py may still call them) ──────────────────
+
+    def start_speaking(self):
+        self.set_state("SPEAKING")
+
+    def stop_speaking(self):
+        if not self.muted:
+            self.set_state("LISTENING")
+
+    # ── API key ───────────────────────────────────────────────────────────────
+
+    def _api_keys_exist(self):
+        """A usable Gemini key must exist (env or config), not just the file."""
+        if os.environ.get("SONUAI_GEMINI_API_KEY", "").strip():
+            return True
+        if os.environ.get("SONUAI_GEMINI_API_KEYS", "").strip():
+            return True
+        try:
+            from core.security import keyring as _kr
+            cfg = _kr.load_json(API_FILE)
+        except Exception:
+            # Fail closed if secret decryption/secure storage is unavailable.
+            return False
+        if isinstance(cfg.get("gemini_api_key"), str) and cfg["gemini_api_key"].strip():
+            return True
+        keys = cfg.get("gemini_api_keys")
+        return bool(isinstance(keys, list) and
+                    any(isinstance(k, str) and k.strip() for k in keys))
+
+    def wait_for_api_key(self):
+        while not self._api_key_ready:
+            time.sleep(0.1)
+
+    def _show_setup_ui(self):
+        self.setup_frame = tk.Frame(
+            self.root, bg=THEMES[self._theme]["hdr"],
+            highlightbackground=THEMES[self._theme]["pri"], highlightthickness=1
+        )
+        self.setup_frame.place(relx=0.5, rely=0.5, anchor="center")
+
+        tk.Label(self.setup_frame, text="◈  INITIALISATION REQUIRED",
+                 fg=THEMES[self._theme]["pri"], bg=THEMES[self._theme]["hdr"],
+                 font=("Segoe UI", 13, "bold")).pack(padx=28, pady=(20, 4))
+        tk.Label(self.setup_frame,
+                 text="Enter your free Gemini API key to start Sonu AI.",
+                 fg=THEMES[self._theme]["dim"], bg=THEMES[self._theme]["hdr"],
+                 font=("Segoe UI", 10)).pack(padx=28, pady=(0, 10))
+
+        tk.Label(self.setup_frame, text="GEMINI API KEY  (encrypted locally with DPAPI)",
+                 fg=THEMES[self._theme]["dim"], bg=THEMES[self._theme]["hdr"],
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=28, pady=(4, 3))
+        self.gemini_entry = tk.Entry(
+            self.setup_frame, width=48, fg=THEMES[self._theme]["text"],
+            bg=THEMES[self._theme]["input"],
+            insertbackground=THEMES[self._theme]["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=THEMES[self._theme]["inp_border"],
+            highlightcolor=THEMES[self._theme]["pri"],
+            font=("Consolas", 10), show="•"
+        )
+        self.gemini_entry.pack(padx=28, pady=(0, 8), ipady=6)
+        self.gemini_entry.bind("<Return>", lambda _e: self._save_api_keys())
+
+        b_row = tk.Frame(self.setup_frame, bg=THEMES[self._theme]["hdr"])
+        b_row.pack(fill="x", padx=28, pady=(6, 18))
+        tk.Button(
+            b_row, text="Get Free Key ↗",
+            command=lambda: self._open_url("https://aistudio.google.com/apikey"),
+            bg=THEMES[self._theme]["input"], fg=THEMES[self._theme]["dim"],
+            activebackground=THEMES[self._theme]["mid"],
+            activeforeground=THEMES[self._theme]["text"],
+            font=("Segoe UI", 9), relief="flat", borderwidth=0,
+            cursor="hand2", padx=12, pady=6
+        ).pack(side="left")
+        tk.Button(
+            b_row, text="▸  INITIALISE SYSTEMS",
+            command=self._save_api_keys, bg=THEMES[self._theme]["pri"],
+            fg="#120b14", activebackground=THEMES[self._theme]["acc2"],
+            activeforeground="#120b14", font=("Segoe UI", 10, "bold"),
+            relief="flat", borderwidth=0, cursor="hand2", padx=18, pady=6
+        ).pack(side="right")
+
+    def _save_api_keys(self):
+        gemini = self.gemini_entry.get().strip()
+        if not gemini:
+            return
+        try:
+            from core.security import keyring as _kr
+            cfg = _kr.load_json(API_FILE)
+            cfg["gemini_api_key"] = gemini
+            _kr.save_json(API_FILE, cfg)
+        except Exception as exc:
+            # Never bypass DPAPI with a plaintext fallback if protected storage
+            # fails. Keep setup active and avoid logging the entered secret.
+            self._api_key_ready = False
+            try:
+                self.write_log(
+                    "SYS: API key was not saved; secure storage failed ("
+                    f"{type(exc).__name__}). Plaintext fallback is disabled."
+                )
+            except Exception:
+                pass
+            status = getattr(self, "_api_status", None)
+            if status is not None:
+                try:
+                    status.configure(
+                        text="Key not saved — secure storage failed.",
+                        fg=THEMES[self._theme]["red"],
+                    )
+                except Exception:
+                    pass
+            return
+        self.setup_frame.destroy()
+        self._api_key_ready = True
+        self.set_state("LISTENING")
+        self.write_log("SYS: Systems initialised. SonuAI online.")
