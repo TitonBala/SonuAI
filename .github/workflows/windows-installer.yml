@@ -1,0 +1,76 @@
+name: Windows installer
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    name: Build SonuAI Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+
+      - name: Install application dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+          python -m playwright install chromium
+
+      - name: Build the onedir desktop application
+        shell: pwsh
+        run: |
+          python -m PyInstaller sonu_ai.spec --clean --noconfirm
+          if (!(Test-Path "dist\SonuAI\SonuAI.exe")) {
+            throw "PyInstaller did not produce dist\SonuAI\SonuAI.exe"
+          }
+
+      - name: Build the NSIS installer and uninstaller
+        shell: cmd
+        run: build_installer.cmd
+
+      - name: Verify installer artifact
+        shell: pwsh
+        run: |
+          $version = (python -c "from core.version import __version__; print(__version__)").Trim()
+          $installer = "installer\SonuAI-Setup-$version.exe"
+          if (!(Test-Path $installer)) { throw "Expected installer not found: $installer" }
+          $file = Get-Item $installer
+          if ($file.Length -lt 1MB) { throw "Installer is unexpectedly small: $($file.Length) bytes" }
+          $stream = [System.IO.File]::OpenRead($installer)
+          try {
+            $magic = New-Object byte[] 2
+            if ($stream.Read($magic, 0, 2) -ne 2 -or $magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
+              throw "Installer is not a Windows PE executable"
+            }
+          } finally {
+            $stream.Dispose()
+          }
+          Write-Host "Verified $installer ($($file.Length) bytes). NSIS embeds the SonuAI setup and uninstaller icons from assets\sonuai.ico."
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonuAI-V2.7.6-Windows-Installer
+          path: installer/SonuAI-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14

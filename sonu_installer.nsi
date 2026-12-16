@@ -71,6 +71,7 @@ Section "Sonu AI application (required)" SEC_APP
     WriteRegStr HKCU "${APP_UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
     WriteRegStr HKCU "${APP_UNINSTALL_KEY}" "URLInfoAbout" "${APP_URL}"
     WriteRegStr HKCU "${APP_UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "${APP_UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Uninstall.exe"
     WriteRegStr HKCU "${APP_UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegDWORD HKCU "${APP_UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APP_UNINSTALL_KEY}" "NoRepair" 1
@@ -83,7 +84,7 @@ SectionEnd
 Section "-Start Menu shortcut"
     CreateDirectory "$SMPROGRAMS\Sonu AI"
     CreateShortCut "$SMPROGRAMS\Sonu AI\Sonu AI.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}"
-    CreateShortCut "$SMPROGRAMS\Sonu AI\Uninstall Sonu AI.lnk" "$INSTDIR\Uninstall.exe"
+    CreateShortCut "$SMPROGRAMS\Sonu AI\Uninstall Sonu AI.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
 SectionEnd
 
 Function un.onInit

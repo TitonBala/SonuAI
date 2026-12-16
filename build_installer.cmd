@@ -8,16 +8,38 @@ if not exist "dist\SonuAI\SonuAI.exe" (
     exit /b 1
 )
 
-where makensis >nul 2>nul
-if errorlevel 1 (
-    echo [ERROR] NSIS makensis was not found on PATH.
+set "MAKENSIS="
+for /f "delims=" %%I in ('where makensis.exe 2^>nul') do if not defined MAKENSIS set "MAKENSIS=%%I"
+if not defined MAKENSIS if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
+if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set "MAKENSIS=%ProgramFiles%\NSIS\makensis.exe"
+if not defined MAKENSIS (
+    echo [ERROR] NSIS makensis was not found.
     echo Install NSIS 3.x with the MUI2 headers, then retry.
     exit /b 1
 )
 
+where python >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Python was not found on PATH. It is needed to generate the shared-version include.
+    exit /b 1
+)
 python scripts\write_nsis_version.py
 if errorlevel 1 exit /b 1
 
+for /f %%V in ('python -c "from core.version import __version__; print(__version__)"') do set "SONUAI_VERSION=%%V"
+if not defined SONUAI_VERSION (
+    echo [ERROR] Could not read the shared SonuAI version.
+    exit /b 1
+)
+
 if not exist "installer" mkdir "installer"
-makensis /V3 sonu_installer.nsi
-exit /b %ERRORLEVEL%
+if exist "installer\SonuAI-Setup-%SONUAI_VERSION%.exe" del /q "installer\SonuAI-Setup-%SONUAI_VERSION%.exe"
+echo Building SonuAI %SONUAI_VERSION% installer with NSIS...
+"%MAKENSIS%" /V3 sonu_installer.nsi
+if errorlevel 1 exit /b %ERRORLEVEL%
+if not exist "installer\SonuAI-Setup-%SONUAI_VERSION%.exe" (
+    echo [ERROR] NSIS completed without producing the expected installer.
+    exit /b 1
+)
+echo [OK] Created installer\SonuAI-Setup-%SONUAI_VERSION%.exe
+exit /b 0

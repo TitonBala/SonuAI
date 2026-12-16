@@ -58,16 +58,28 @@ class VersionConsistencyTests(unittest.TestCase):
         ):
             self.assertIn(expected, (ROOT / relative).read_text(encoding="utf-8"), relative)
 
-    def test_nsis_uses_generated_version_and_mui2(self):
+    def test_nsis_uses_generated_version_and_brands_setup_and_uninstaller(self):
         nsis = (ROOT / "sonu_installer.nsi").read_text(encoding="utf-8")
         generator = (ROOT / "scripts" / "write_nsis_version.py").read_text(encoding="utf-8")
+        build = (ROOT / "build_installer.cmd").read_text(encoding="utf-8")
         self.assertIn('!include "MUI2.nsh"', nsis)
         self.assertIn('!include "version.nsh"', nsis)
+        self.assertIn(r'!define MUI_ICON "assets\sonuai.ico"', nsis)
+        self.assertIn(r'!define MUI_UNICON "assets\sonuai.ico"', nsis)
         self.assertIn("!define MUI_HEADERIMAGE_BITMAP", nsis)
+        self.assertIn(r'WriteUninstaller "$INSTDIR\Uninstall.exe"', nsis)
+        self.assertIn(r'"DisplayIcon" "$INSTDIR\Uninstall.exe"', nsis)
+        self.assertIn(r'CreateShortCut "$SMPROGRAMS\Sonu AI\Uninstall Sonu AI.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0', nsis)
         header = (ROOT / "assets" / "installer-header.bmp").read_bytes()
         self.assertTrue(header.startswith(b"BM"))
         self.assertEqual(struct.unpack_from("<ii", header, 18), (150, 57))
+        icon = (ROOT / "assets" / "sonuai.ico").read_bytes()
+        self.assertEqual(icon[:4], bytes((0, 0, 1, 0)))
         self.assertIn("core/version.py", generator)
+        self.assertIn("makensis", build)
+        self.assertIn("write_nsis_version.py", build)
+        self.assertIn("windows-latest", (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8"))
+        self.assertIn("upload-artifact@v4", (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8"))
         self.assertIn("build_installer.cmd", (ROOT / "BUILD.md").read_text(encoding="utf-8"))
 
 

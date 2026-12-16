@@ -9,13 +9,13 @@ SonuAI is a Windows desktop voice assistant with a Python source tree, optional 
 1. Install Python 3.11 or newer and use a standard (non-administrator) account.
 2. Run `setup.py` or install dependencies from `requirements.txt` in a virtual environment.
 3. Start the application with `python main.py` and enter provider credentials through the first-run wizard or Settings.
-4. See [`BUILD.md`](BUILD.md) for the onedir executable, NSIS MUI2 installer, and Android build instructions.
+4. See [`BUILD.md`](BUILD.md) for the onedir executable, NSIS installer/uninstaller, and Android companion instructions.
 
 The desktop app’s writable configuration, state, logs, cache, and app data default to `%LOCALAPPDATA%\SonuAI`. `SONUAI_DATA_DIR` explicitly overrides that location; `SONUAI_PORTABLE=1` opts into an app-adjacent `user_data` folder. Do not put secrets, user data, signing keys, or generated installers in Git.
 
 ## Version and builds
 
-`core/version.py` is the shared source for the desktop and Android version metadata. Windows packaging is performed on Windows; NSIS sources are in `sonu_installer.nsi` and use MUI2. Release signing values must be provided outside the repository. No Windows installer, executable, or Android APK is currently validated by this development environment.
+`core/version.py` is the shared source for desktop, module, and Android version metadata. Windows packaging is performed on Windows; `sonu_installer.nsi` builds the primary NSIS/MUI2 installer and branded uninstaller. The Windows Actions workflow builds and uploads the installer artifact for pull requests. Release signing values must be provided outside the repository. Android APKs are supplied separately and are not rebuilt by that workflow.
 
 ## Tests
 
