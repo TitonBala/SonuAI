@@ -55,11 +55,11 @@ jobs:
           try {
             $version = (python -c "from core.version import __version__; print(__version__)").Trim()
             $installer = (Resolve-Path "installer\SonuAI-Setup-$version.exe").Path
-            $installDir = Join-Path $env:RUNNER_TEMP "SonuAI-Smoke-$version"
+            $installDir = Join-Path $env:LOCALAPPDATA "Programs\Sonu AI"
             if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
 
-            Write-Host "Silently installing $installer to $installDir"
-            $setup = Start-Process -FilePath $installer -ArgumentList @('/S', "/LOG=$env:RUNNER_TEMP\sonuai-setup.log", "/D=$installDir") -Wait -PassThru
+            Write-Host "Silently installing $installer to its per-user default: $installDir"
+            $setup = Start-Process -FilePath $installer -ArgumentList "/S /LOG=$env:RUNNER_TEMP\sonuai-setup.log" -Wait -PassThru
             if ($setup.ExitCode -ne 0) { throw "Silent install failed with exit code $($setup.ExitCode)" }
 
             $uninstaller = Join-Path $installDir "Uninstall.exe"
