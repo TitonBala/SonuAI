@@ -9,6 +9,11 @@ import time
 import traceback
 from pathlib import Path
 
+from actions.studio_action_manifest import (
+    IMAGE_EDITOR_PUBLIC_ACTIONS,
+    VIDEO_EDITOR_PUBLIC_ACTIONS,
+)
+
 # Frozen EXE shadow guard: ensure compiled PYZ modules always precede any
 # stray legacy `.py` files left in the install directory from older versions.
 if getattr(sys, "frozen", False):
@@ -761,15 +766,13 @@ TOOL_DECLARATIONS = [
     {
         "name": "image_editor",
         "description": (
-            "Professional GPU-accelerated Image Studio, Editor & Luxury Brand Logo Generator. "
-            "Actions: generate (AI Flux/Gemini HD scene), create_logo (vector SVG + 1024px transparent PNG kit), "
-            "beauty_retouch, color_grade (12 33^3 3D LUTs), remove_background (transparent PNG cutout), "
-            "upscale_sharpen (2x/4x GPU), crop_resize (1:1, 9:16, 16:9, 4:5), add_typography."
+            "Image editing and logo tools. Current routed actions: "
+            + ", ".join(IMAGE_EDITOR_PUBLIC_ACTIONS) + "."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":        {"type": "STRING", "description": "generate | create_logo | beauty_retouch | color_grade | remove_background | upscale_sharpen | crop_resize | add_typography"},
+                "action":        {"type": "STRING", "description": " | ".join(IMAGE_EDITOR_PUBLIC_ACTIONS)},
                 "image_path":    {"type": "STRING", "description": "Source image path for editing"},
                 "output_path":   {"type": "STRING", "description": "Optional output file/folder path"},
                 "prompt":        {"type": "STRING", "description": "Detailed visual prompt or style instruction"},
@@ -785,14 +788,13 @@ TOOL_DECLARATIONS = [
     {
         "name": "video_editor",
         "description": (
-            "Professional GPU-accelerated Video Editor (`h264_amf`/`nvenc`/`qsv`) & Cross-Agent Studio. "
-            "Actions: create_video (multi-scene GPU video collaborating with Image Agent for custom B-roll & logos), "
-            "trim, merge, reframe_9_16 (TikTok/Reels vertical glass layout), speed_ramp, color_grade_lut, extract_audio."
+            "Video editing and project-build tools. Current routed actions: "
+            + ", ".join(VIDEO_EDITOR_PUBLIC_ACTIONS) + "."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "create_video | trim | merge | reframe_9_16 | speed_ramp | color_grade_lut | extract_audio"},
+                "action":      {"type": "STRING", "description": " | ".join(VIDEO_EDITOR_PUBLIC_ACTIONS)},
                 "video_path":  {"type": "STRING", "description": "Source video path (or reference image for create_video)"},
                 "output_path": {"type": "STRING", "description": "Optional output .mp4/.mp3 path"},
                 "title":       {"type": "STRING", "description": "Title for create_video"},
@@ -2109,6 +2111,11 @@ class SonuAILive:
                 _pick_engine()[1].stop()
             except Exception:
                 pass
+            try:
+                from actions.voice_identity import stop_fallback_mic_capture
+                stop_fallback_mic_capture()
+            except Exception:
+                pass
             # Clear queued audio immediately and close only the input stream;
             # speaker output/session remain available for typed interaction.
             mic_stream = getattr(self, "_mic_stream", None)
@@ -2139,6 +2146,13 @@ class SonuAILive:
                             q.get_nowait()
                         except Exception:
                             break
+            except Exception:
+                pass
+            # Keep the user's saved voice profiles, but remove recent captured
+            # PCM and derived live identity state after microphone revocation.
+            try:
+                from vision.voice_identity import get_voice_tracker
+                get_voice_tracker().clear_recent_audio()
             except Exception:
                 pass
 

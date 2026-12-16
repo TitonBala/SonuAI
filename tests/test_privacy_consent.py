@@ -33,9 +33,48 @@ def test_privacy_choices_and_frame_sources_fail_closed():
     assert not is_capability_enabled("screen_process", {})
     assert missing_consents("pc_inventory", {})
     assert not is_capability_enabled("pc_inventory", {})
+    assert missing_consents("voice_identity", {})
+    assert missing_consents("app_qr_capture", {})
     assert frame_source_control("mobile_screen") == "screen"
     assert frame_source_control("mobile_camera") == "camera"
     assert frame_source_control("unknown-feed") is None
+
+
+def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
+    tmp_path, monkeypatch
+):
+    import user_profile
+
+    profile_path = tmp_path / "profile.json"
+    monkeypatch.setattr(user_profile, "PROFILE_PATH", profile_path)
+    fresh = user_profile.get_profile()
+    assert all(
+        fresh[key] is False
+        for key in (
+            "privacy_microphone_enabled",
+            "privacy_screen_visible",
+            "privacy_camera_enabled",
+            "privacy_cloud_vision_enabled",
+            "privacy_memory_capture_enabled",
+            "privacy_pc_inventory_enabled",
+            "privacy_notifications_enabled",
+            "privacy_proactive_enabled",
+        )
+    )
+
+    profile_path.write_text(
+        json.dumps({
+            "privacy_microphone_enabled": True,
+            "privacy_screen_visible": False,
+            "privacy_memory_capture_enabled": True,
+        }),
+        encoding="utf-8",
+    )
+    saved = user_profile.get_profile()
+    assert saved["privacy_microphone_enabled"] is True
+    assert saved["privacy_screen_visible"] is False
+    assert saved["privacy_memory_capture_enabled"] is True
+    assert saved["privacy_camera_enabled"] is False
 
 
 def test_live_visual_feed_requires_source_and_cloud_opt_in():
@@ -273,6 +312,87 @@ def test_desktop_screenshot_and_visual_targeting_fail_closed(monkeypatch, tmp_pa
     assert "disabled" in settings.computer_settings({"action": "capture_screen"}).lower()
 
 
+def test_local_browser_capture_and_conditional_ocr_fail_closed(monkeypatch):
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    import core.privacy as privacy
+    from core.automation import browser_tab_manager, task_supervisor, uia_bridge
+    from vision import ocr_engine
+
+    monkeypatch.setattr(privacy, "is_enabled", lambda _control: False)
+    grabs = []
+    fake_pil = types.ModuleType("PIL")
+    fake_pil.ImageGrab = SimpleNamespace(
+        grab=lambda **kwargs: grabs.append(kwargs) or object()
+    )
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+
+    assert browser_tab_manager.capture_region_luma_grid() is None
+    assert uia_bridge.compute_screen_dhash() is None
+    assert grabs == []
+
+    screen_checks = []
+    ocr_calls = []
+    monkeypatch.setattr(
+        uia_bridge, "compute_screen_dhash", lambda: screen_checks.append(True)
+    )
+    monkeypatch.setattr(
+        ocr_engine, "read_screen_text", lambda: ocr_calls.append(True), raising=False
+    )
+    supervisor = object.__new__(task_supervisor.TaskSupervisor)
+    target = SimpleNamespace(stop_when_text="done", last_dhash=None)
+    assert not supervisor._check_conditional_stop_target(target, "still running")
+    assert screen_checks == []
+    assert ocr_calls == []
+    # Tool output is non-capture data and can still satisfy a stop target.
+    assert supervisor._check_conditional_stop_target(target, "Done successfully")
+
+
+def test_mobile_capture_commands_are_gated_at_bridge_boundary(tmp_path, monkeypatch):
+    monkeypatch.setenv("SONUAI_DATA_DIR", str(tmp_path / "sonu-data"))
+    from core.mobile import mobile_bridge
+
+    monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda _control: False)
+    bridge = mobile_bridge.SonuMobileBridge(config_path=tmp_path / "bridge.json")
+    for action, expected in (
+        ("get_ui_tree", "screen"),
+        ("take_screenshot", "screen"),
+        ("start_screen_share", "screen"),
+        ("take_photo", "camera"),
+        ("start_video_record", "camera"),
+        ("mic_on", "microphone"),
+    ):
+        result = bridge.send_command(action, wait_timeout=0)
+        assert not result.get("ok")
+        assert result.get("consent_required") == expected
+
+    assert not mobile_bridge._required_consent_for_command(
+        "switch_camera", {"facing": "off"}
+    )
+    assert not mobile_bridge._required_consent_for_command("stop_screen_share", {})
+
+
+def test_visual_capture_helpers_reject_screen_camera_and_qr_when_disabled(monkeypatch):
+    from actions import screen_processor
+    from actions import vision_gesture
+
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (False, ("consent",)))
+    with pytest.raises(PermissionError):
+        screen_processor._capture_screenshot()
+    with pytest.raises(PermissionError):
+        screen_processor._capture_camera()
+
+    monkeypatch.setattr(vision_gesture, "_camera_consent_enabled", lambda: False)
+    monkeypatch.setattr(
+        vision_gesture._service,
+        "_open_camera",
+        lambda: (_ for _ in ()).throw(AssertionError("camera must remain closed")),
+    )
+    assert vision_gesture._service._capture_frames(1) == []
+
+
 def test_mobile_pc_screen_capture_clears_cache_when_screen_opt_in_is_off(
     tmp_path, monkeypatch
 ):
@@ -367,6 +487,161 @@ def test_pc_inventory_memory_facts_are_hidden_when_inventory_opt_in_is_off(
 
     recalled = memory.search_memory("Private editor")
     assert "Private editor" not in recalled
+
+
+def test_voice_identity_pcm_and_fallback_capture_require_microphone_consent(
+    monkeypatch, tmp_path
+):
+    from actions import voice_identity as action
+    from vision import voice_identity as voice
+
+    monkeypatch.setattr(action, "_microphone_capture_enabled", lambda: False)
+    monkeypatch.setattr(voice, "_microphone_capture_enabled", lambda: False)
+    monkeypatch.setattr(
+        action,
+        "get_voice_tracker",
+        lambda: (_ for _ in ()).throw(AssertionError("must not inspect voice data")),
+    )
+    assert "disabled" in action.voice_identity_action(
+        {"action": "enroll", "name": "Private User"}
+    ).lower()
+    assert action._capture_fallback_mic_pcm() == b""
+
+    tracker = voice.VoiceStreamTracker(store_path=tmp_path / "voice_profiles.json")
+    tracker.feed_pcm16((1000).to_bytes(2, "little", signed=True) * 16000)
+    assert tracker.recent_pcm_bytes() == b""
+    assert tracker.recent_duration_sec() == 0.0
+    assert not tracker._ring
+
+    # Consent revocation clears only the rolling audio/live identity state;
+    # an explicit saved voice profile is not deleted by this operation.
+    monkeypatch.setattr(voice, "_microphone_capture_enabled", lambda: True)
+    tracker.feed_pcm16((1000).to_bytes(2, "little", signed=True) * 16000)
+    assert tracker.recent_pcm_bytes()
+    tracker.current_speaker = "Local Test Profile"
+    tracker.current_score = 0.9
+    tracker.clear_recent_audio()
+    assert not tracker._ring
+    assert tracker.current_speaker is None
+    assert tracker.current_score == 0.0
+
+
+def test_voice_enrollment_stops_after_consent_is_revoked(monkeypatch):
+    from types import SimpleNamespace
+
+    from actions import voice_identity as action
+
+    consent = {"enabled": True}
+    tracker = SimpleNamespace()
+    tracker.clear_calls = 0
+    tracker.clear_recent_audio = lambda: setattr(tracker, "clear_calls", tracker.clear_calls + 1)
+    tracker.current_speaker = None
+    tracker.current_score = 0.0
+    tracker.last_verified_ts = 0.0
+
+    def _enroll(*_args, **_kwargs):
+        consent["enabled"] = False
+        return True, "saved", {"samples": 1}
+
+    tracker.store = SimpleNamespace(enroll_audio=_enroll)
+    monkeypatch.setattr(action, "_microphone_capture_enabled", lambda: consent["enabled"])
+    monkeypatch.setattr(action, "_ensure_pcm_sample", lambda *_args, **_kwargs: b"sample pcm")
+    monkeypatch.setattr(action, "get_voice_tracker", lambda: tracker)
+
+    result = action.voice_identity_action({"action": "enroll", "name": "Local User"})
+    assert "revoked" in result.lower()
+    assert tracker.current_speaker is None
+    assert tracker.clear_calls == 1
+
+
+def test_fallback_mic_stream_is_aborted_if_consent_is_revoked(monkeypatch):
+    import sys
+    import types
+
+    from actions import voice_identity as action
+
+    consent = {"enabled": True}
+    events = []
+    monkeypatch.setattr(action, "_microphone_capture_enabled", lambda: consent["enabled"])
+
+    class _FakeInputStream:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            events.append("start")
+
+        def read(self, _frames):
+            consent["enabled"] = False
+            action.stop_fallback_mic_capture()
+            raise RuntimeError("capture aborted on revocation")
+
+        def abort(self):
+            events.append("abort")
+
+        def stop(self):
+            events.append("stop")
+
+        def close(self):
+            events.append("close")
+
+    fake_sounddevice = types.ModuleType("sounddevice")
+    fake_sounddevice.InputStream = _FakeInputStream
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sounddevice)
+
+    assert action._capture_fallback_mic_pcm(seconds=0.1) == b""
+    assert "start" in events and "abort" in events and "close" in events
+    assert action._FALLBACK_MIC_STREAM is None
+
+
+def test_voice_profile_store_and_matcher_recheck_consent_at_data_boundary(
+    monkeypatch, tmp_path
+):
+    from vision import voice_identity as voice
+
+    monkeypatch.setattr(voice, "_microphone_capture_enabled", lambda: False)
+    monkeypatch.setattr(
+        voice,
+        "extract_voice_embedding",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("audio must not be analyzed without consent")
+        ),
+    )
+    store = voice.VoiceProfileStore(tmp_path / "voice_profiles.json")
+    ok, message, record = store.enroll_audio("Private User", b"not-audio")
+    assert not ok and "consent" in message.lower() and not record
+    assert not store.path.exists()
+
+    # If revocation lands during feature extraction, the profile is still not saved.
+    state = {"enabled": True}
+    monkeypatch.setattr(voice, "_microphone_capture_enabled", lambda: state["enabled"])
+
+    def _extract_then_revoke(*_args, **_kwargs):
+        state["enabled"] = False
+        return voice.np.ones(8, dtype=voice.np.float32)
+
+    monkeypatch.setattr(voice, "extract_voice_embedding", _extract_then_revoke)
+    ok, message, record = store.enroll_audio(
+        "Private User", b"sample", sample_rate=8000
+    )
+    assert not ok and "revoked" in message.lower() and not record
+    assert not store.path.exists()
+
+    result = voice.VoiceIdentityMatcher(store).match_audio(b"not-audio")
+    assert not result["ok"]
+    assert result["reason"] == "microphone_consent_required"
+
+
+def test_app_qr_screenshot_preview_requires_screen_capture_consent(monkeypatch):
+    import connected_apps
+
+    monkeypatch.setattr(connected_apps, "_screen_capture_enabled", lambda: False)
+    for session_type in (connected_apps.WhatsAppQRSession, connected_apps.TelegramQRSession):
+        statuses = []
+        session = session_type(on_status=statuses.append)
+        session.start()
+        assert session._thread is None
+        assert statuses and "screen capture is off" in statuses[-1].lower()
 
 
 def test_prompt_only_image_generation_does_not_require_cloud_vision_consent(monkeypatch):

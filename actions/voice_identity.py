@@ -8,34 +8,93 @@ Works seamlessly with both:
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
-import numpy as np
-
 from vision.voice_identity import SAMPLE_RATE, get_voice_tracker
+
+_FALLBACK_MIC_LOCK = threading.Lock()
+_FALLBACK_MIC_STREAM = None
+
+
+def _microphone_capture_enabled() -> bool:
+    """Fail closed unless microphone input is explicitly enabled."""
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("voice_identity")
+    except Exception:
+        return False
+
+
+def stop_fallback_mic_capture() -> None:
+    """Cancel only the standalone voice-identity input stream, if one is active."""
+    with _FALLBACK_MIC_LOCK:
+        stream = _FALLBACK_MIC_STREAM
+    if stream is None:
+        return
+    for method_name in ("abort", "stop", "close"):
+        method = getattr(stream, method_name, None)
+        if callable(method):
+            try:
+                method()
+            except Exception:
+                pass
 
 
 def _capture_fallback_mic_pcm(seconds: float = 2.8) -> bytes:
-    """Fallback 16kHz mono capture via `sounddevice` only when the live session
-    speech buffer has <0.6s of recent audio."""
+    """Capture fallback PCM only with consent; a revocation aborts this input stream."""
+    global _FALLBACK_MIC_STREAM
+    if not _microphone_capture_enabled():
+        return b""
+    stream = None
     try:
         import sounddevice as sd
         frames = int(SAMPLE_RATE * seconds)
-        rec = sd.rec(frames, samplerate=SAMPLE_RATE, channels=1, dtype="int16")
-        sd.wait()
-        return rec.reshape(-1).tobytes()
+        stream = sd.InputStream(
+            samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=0
+        )
+        with _FALLBACK_MIC_LOCK:
+            if not _microphone_capture_enabled() or _FALLBACK_MIC_STREAM is not None:
+                return b""
+            _FALLBACK_MIC_STREAM = stream
+        stream.start()
+        recording, _overflowed = stream.read(frames)
+        if not _microphone_capture_enabled():
+            return b""
+        return recording.reshape(-1).tobytes()
     except Exception:
         return b""
+    finally:
+        with _FALLBACK_MIC_LOCK:
+            if _FALLBACK_MIC_STREAM is stream:
+                _FALLBACK_MIC_STREAM = None
+        if stream is not None:
+            for method_name in ("stop", "close"):
+                method = getattr(stream, method_name, None)
+                if callable(method):
+                    try:
+                        method()
+                    except Exception:
+                        pass
 
 
 def _ensure_pcm_sample(tracker, min_sec: float = 0.65) -> bytes:
+    if not _microphone_capture_enabled():
+        return b""
     pcm = tracker.recent_pcm_bytes(seconds=6.0)
     if len(pcm) >= int(SAMPLE_RATE * 2 * min_sec):
         return pcm
     fresh = _capture_fallback_mic_pcm(seconds=2.8)
     if fresh:
+        # A user can revoke consent while the blocking fallback recording is in
+        # progress. Discard that sample rather than handing it to enrollment or
+        # matching after the opt-in has gone away.
+        if not _microphone_capture_enabled():
+            return b""
         tracker.feed_pcm16(fresh)
+        if not _microphone_capture_enabled():
+            return b""
         return tracker.recent_pcm_bytes(seconds=6.0) or fresh
     return pcm
 
@@ -45,6 +104,13 @@ def voice_identity_action(parameters: dict[str, Any] | None = None, **kwargs: An
     params.update(kwargs)
     action = str(params.get("action") or "identify").strip().lower()
     name = str(params.get("name") or params.get("speaker") or "").strip()
+
+    capture_actions = {
+        "enroll", "register", "save", "remember", "train",
+        "identify", "who", "recognize", "match", "verify", "check",
+    }
+    if action in capture_actions and not _microphone_capture_enabled():
+        return "Voice identity capture is disabled. Enable microphone input in Settings → Privacy first."
 
     tracker = get_voice_tracker()
 
@@ -63,7 +129,15 @@ def voice_identity_action(parameters: dict[str, Any] | None = None, **kwargs: An
             )
 
         pcm = _ensure_pcm_sample(tracker, min_sec=0.65)
+        if not _microphone_capture_enabled():
+            return "Voice identity capture is disabled. Enable microphone input in Settings → Privacy first."
         ok, msg, rec = tracker.store.enroll_audio(name, pcm, sample_rate=SAMPLE_RATE, blend=True)
+        if not _microphone_capture_enabled():
+            tracker.clear_recent_audio()
+            return (
+                f"Microphone consent was revoked during enrollment. "
+                f"Any voice profile saved before revocation is retained; no live identity state was kept."
+            )
         if not ok:
             return (
                 f"Could not enroll voiceprint yet: {msg} "
@@ -105,7 +179,11 @@ def voice_identity_action(parameters: dict[str, Any] | None = None, **kwargs: An
             )
 
         pcm = _ensure_pcm_sample(tracker, min_sec=0.60)
+        if not _microphone_capture_enabled():
+            return "Voice identity capture is disabled. Enable microphone input in Settings → Privacy first."
         res = tracker.matcher.match_audio(pcm, sample_rate=SAMPLE_RATE)
+        if not _microphone_capture_enabled():
+            return "Voice identity capture stopped because microphone consent was revoked."
         if not res.get("ok"):
             # If user very recently spoke and passive tracker already verified them, report that
             if tracker.current_speaker and (time.time() - tracker.last_verified_ts) < 120.0:

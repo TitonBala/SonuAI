@@ -47,6 +47,15 @@ _ORT_EMB = None
 _ORT_FAILED = False
 
 
+def _microphone_capture_enabled() -> bool:
+    """Fail closed unless the user explicitly permits microphone input."""
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("voice_identity")
+    except Exception:
+        return False
+
+
 # ── Signal Processing & Acoustic Biometric Feature Extraction ────────────────
 
 def _hz_to_mel(f: np.ndarray | float) -> np.ndarray | float:
@@ -419,8 +428,12 @@ class VoiceProfileStore:
         sample_rate: int = SAMPLE_RATE,
         blend: bool = True,
     ) -> tuple[bool, str, dict[str, Any]]:
-        """Extract acoustic + optional neural voiceprint from `audio` and enroll `name`."""
+        """Extract acoustic + optional neural voiceprint from consented audio."""
+        if not _microphone_capture_enabled():
+            return False, "Microphone consent is required for voice identity.", {}
         emb = extract_voice_embedding(audio, sample_rate=sample_rate)
+        if not _microphone_capture_enabled():
+            return False, "Microphone consent was revoked; voice profile was not saved.", {}
         if emb is None:
             return (
                 False,
@@ -428,6 +441,8 @@ class VoiceProfileStore:
                 {},
             )
         neu = extract_neural_embedding(audio) if sample_rate == SAMPLE_RATE else None
+        if not _microphone_capture_enabled():
+            return False, "Microphone consent was revoked; voice profile was not saved.", {}
         rec = self.enroll(name, emb, neural=neu, blend=blend)
         return True, f"Voiceprint enrolled for '{name}' (samples={rec['samples']}).", rec
 
@@ -505,8 +520,24 @@ class VoiceIdentityMatcher:
         audio: bytes | bytearray | np.ndarray,
         sample_rate: int = SAMPLE_RATE,
     ) -> dict[str, Any]:
-        """Identify who is speaking in `audio` across all enrolled profiles."""
+        """Identify consented microphone audio against enrolled local profiles."""
+        if not _microphone_capture_enabled():
+            return {
+                "ok": False,
+                "matched": None,
+                "score": 0.0,
+                "scores": {},
+                "reason": "microphone_consent_required",
+            }
         q_ac = extract_voice_embedding(audio, sample_rate=sample_rate)
+        if not _microphone_capture_enabled():
+            return {
+                "ok": False,
+                "matched": None,
+                "score": 0.0,
+                "scores": {},
+                "reason": "microphone_consent_required",
+            }
         if q_ac is None:
             return {
                 "ok": False,
@@ -582,9 +613,28 @@ class VoiceStreamTracker:
         self.current_score: float = 0.0
         self.last_verified_ts: float = 0.0
         self.last_scores: dict[str, float] = {}
+        self._privacy_generation = 0
+
+    def clear_recent_audio(self) -> None:
+        """Discard ephemeral microphone samples and live identity state.
+
+        Stored voice profiles are intentionally retained; this clears only the
+        rolling capture buffer and results derived from recent microphone data.
+        """
+        with self._lock:
+            self._privacy_generation += 1
+            self._ring.clear()
+            self._bytes_since_check = 0
+            self.current_speaker = None
+            self.current_score = 0.0
+            self.last_verified_ts = 0.0
+            self.last_scores = {}
 
     def feed_pcm16(self, data: bytes) -> None:
-        """Append non-silent gated 16kHz int16 microphone block from user speech."""
+        """Append non-silent 16kHz PCM only while microphone consent is enabled."""
+        if not _microphone_capture_enabled():
+            self.clear_recent_audio()
+            return
         if not data or len(data) < 64:
             return
         # Fast integer RMS check — skip silence / zeroed echo-gated blocks
@@ -595,11 +645,24 @@ class VoiceStreamTracker:
             return
 
         should_identify = False
+        generation = 0
         with self._lock:
+            # Recheck at the write boundary so a revoked checkbox cannot leave
+            # another PCM block in the recent-voice ring.
+            if not _microphone_capture_enabled():
+                self._privacy_generation += 1
+                self._ring.clear()
+                self._bytes_since_check = 0
+                self.current_speaker = None
+                self.current_score = 0.0
+                self.last_verified_ts = 0.0
+                self.last_scores = {}
+                return
             self._ring.extend(memoryview(data)[:n2])
             if len(self._ring) > self._max_bytes:
                 del self._ring[: len(self._ring) - self._max_bytes]
             self._bytes_since_check += n2
+            generation = self._privacy_generation
             if (
                 self._bytes_since_check >= self._check_interval_bytes
                 and len(self._ring) >= int(SAMPLE_RATE * 2 * 1.4)
@@ -613,23 +676,35 @@ class VoiceStreamTracker:
         if should_identify:
             threading.Thread(
                 target=self._background_identify,
+                args=(generation,),
                 name="SonuVoiceIDPassive",
                 daemon=True,
             ).start()
 
-    def _background_identify(self) -> None:
+    def _background_identify(self, generation: int | None = None) -> None:
         try:
+            if not _microphone_capture_enabled():
+                return
+            with self._lock:
+                run_generation = self._privacy_generation if generation is None else generation
+                if run_generation != self._privacy_generation:
+                    return
             pcm = self.recent_pcm_bytes(seconds=4.5)
+            if not pcm or not _microphone_capture_enabled():
+                return
             res = self.matcher.match_audio(pcm, sample_rate=SAMPLE_RATE)
-            if res.get("ok"):
+            if res.get("ok") and _microphone_capture_enabled():
                 with self._lock:
+                    if run_generation != self._privacy_generation:
+                        return
                     self.last_scores = dict(res.get("scores") or {})
                     if res.get("matched"):
                         self.current_speaker = str(res["matched"])
                         self.current_score = float(res["score"])
                         self.last_verified_ts = time.time()
-                        # Gently adapt profile when match confidence is very high (>=0.84)
-                        if self.current_score >= 0.84:
+                        # Gently adapt profile only while the same consented
+                        # audio generation is still current.
+                        if self.current_score >= 0.84 and _microphone_capture_enabled():
                             try:
                                 self.store.enroll_audio(self.current_speaker, pcm, blend=True)
                             except Exception:
@@ -641,6 +716,9 @@ class VoiceStreamTracker:
                 self._busy = False
 
     def recent_pcm_bytes(self, seconds: float = 5.5) -> bytes:
+        if not _microphone_capture_enabled():
+            self.clear_recent_audio()
+            return b""
         want = int(SAMPLE_RATE * 2 * seconds)
         with self._lock:
             if len(self._ring) <= want:
@@ -648,12 +726,17 @@ class VoiceStreamTracker:
             return bytes(self._ring[-want:])
 
     def recent_duration_sec(self) -> float:
+        if not _microphone_capture_enabled():
+            self.clear_recent_audio()
+            return 0.0
         with self._lock:
             return round(len(self._ring) / float(SAMPLE_RATE * 2), 2)
 
     def prompt_context_line(self) -> str:
-        """Compact context injected into Gemini Live session setup so even after
-        a `GoAway` reconnect Sonu knows enrolled voiceprints & active speaker."""
+        """Expose voice-identity context only while microphone consent is enabled."""
+        if not _microphone_capture_enabled():
+            self.clear_recent_audio()
+            return "[VOICE BIOMETRICS]: Microphone input is disabled in Privacy settings."
         profs = self.store.list_profiles()
         if not profs:
             return (

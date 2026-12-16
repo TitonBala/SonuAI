@@ -19,7 +19,7 @@ from typing import Iterable
 PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
     "microphone": (
         "privacy_microphone_enabled",
-        "Allow microphone input for voice chat and wake word",
+        "Allow microphone input for voice chat, wake word, and local voice identity",
     ),
     "screen": (
         "privacy_screen_visible",
@@ -58,6 +58,8 @@ CAPABILITY_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "camera_vision": ("camera", "cloud_vision"),
     "vision_gesture": ("camera",),
     "wake_word": ("microphone",),
+    "voice_identity": ("microphone",),
+    "app_qr_capture": ("screen",),
     "screen_watch": ("screen", "cloud_vision"),
     "notification_collector": ("notifications",),
     "proactive_briefing": ("notifications", "proactive"),

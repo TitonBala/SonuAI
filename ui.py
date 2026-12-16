@@ -4135,7 +4135,7 @@ class SonuAIUI:
 
         capture = _section(left, "Device capture")
         _toggle(capture, "microphone",
-                "Used for live voice input and the optional local wake-word listener.")
+                "Used for live voice input, the optional local wake-word listener, and local voice identity when requested.")
         _toggle(capture, "screen",
                 "PC and paired-phone screens. This does not by itself allow cloud transmission.")
         _toggle(capture, "camera",
