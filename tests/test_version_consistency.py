@@ -78,8 +78,10 @@ class VersionConsistencyTests(unittest.TestCase):
         self.assertIn("core/version.py", generator)
         self.assertIn("makensis", build)
         self.assertIn("write_nsis_version.py", build)
-        self.assertIn("windows-latest", (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8"))
-        self.assertIn("upload-artifact@v4", (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8"))
+        workflow = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("windows-latest", workflow)
+        self.assertIn("Smoke-test install and uninstaller", workflow)
+        self.assertIn("upload-artifact@v4", workflow)
         self.assertIn("build_installer.cmd", (ROOT / "BUILD.md").read_text(encoding="utf-8"))
 
 
