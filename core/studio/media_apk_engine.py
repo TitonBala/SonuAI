@@ -53,6 +53,17 @@ from core.studio.domain_agents import (
 )
 
 
+def _strip_unapproved_visual_context(project: dict) -> None:
+    """Keep cached image-derived text out of text-only Studio provider prompts."""
+    try:
+        from core.privacy import is_enabled
+        allowed = is_enabled("cloud_vision")
+    except Exception:
+        allowed = False
+    if not allowed and isinstance(project, dict):
+        project.pop("_vision_ref_summary", None)
+
+
 def _clean_slug(text: str) -> str:
     s = re.sub(r"[^a-zA-Z0-9\u0980-\u09FF_-]+", "_", (text or "Studio_Output").strip()).strip("_")
     ascii_only = re.sub(r"[^a-zA-Z0-9_-]+", "_", s).strip("_")
@@ -651,6 +662,7 @@ def run_image_studio_agent(
     - Distinguishes 'create brand-new image inspired by reference' vs 'subject-preserving photo edit'!
     - Uses GPU OpenCL (`UMat`) + 2-Layer Hybrid Diffusion + Crisp Bangla/English Typography + Vision Critic!
     - Saves clean high-resolution PNG deliverables directly at project root (`ws/`) AND `media/`!"""
+    _strip_unapproved_visual_context(project)
     try:
         import cv2 as _cv2_thr
         _cv2_thr.setNumThreads(2)
@@ -1912,6 +1924,7 @@ def run_video_studio_agent(
     - Supports `16:9` HD Cinema (`1280x720`) AND `9:16` Vertical Reels/Shorts (`720x1280`)!
     - Includes `run_timeline_video_editor` for trimming, multi-clip merging, speed ramps & dubbing!
     - 100% Cloud Neural Bangla/Hindi/English Voiceover (`edge-tts` — ZERO Offline TTS!) + Auto-Ducked Soundtrack!"""
+    _strip_unapproved_visual_context(project)
     import numpy as np
     from PIL import Image
     try:

@@ -105,7 +105,17 @@ def _has_error(output: str) -> bool:
     return any(re.search(p, output, re.IGNORECASE) for p in error_signals)
 
 
+def _screen_vision_consent() -> bool:
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("screen_process")
+    except Exception:
+        return False
+
+
 def _take_screenshot() -> Path | None:
+    if not _screen_vision_consent():
+        return None
     try:
         import pyautogui
         screenshot_path = Path.home() / "Desktop" / f"sonuai_debug_{int(time.time())}.png"
@@ -456,6 +466,8 @@ Optimized code:"""
 
 
 def _screen_debug_action(description, file_path, player, speak=None) -> str:
+    if not _screen_vision_consent():
+        return "Screen debug is blocked: enable screen capture and Cloud vision in Settings → Privacy."
 
     if player:
         player.write_log("[Code] Taking screenshot for analysis...")

@@ -5,6 +5,7 @@ from typing import Any
 from core.device.pc_calibrator import (
     load_pc_calibration,
     run_full_pc_calibration,
+    _pc_inventory_enabled,
     resolve_calibrated_app,
     resolve_calibrated_file,
 )
@@ -21,8 +22,16 @@ def pc_calibration(
     query = str(params.get("query") or "").strip()
     category = str(params.get("category") or "").strip()
 
+    if not _pc_inventory_enabled():
+        return (
+            "PC inventory is disabled in Settings → Privacy. Enable local PC inventory "
+            "before scanning or sharing app/file names with Sonu."
+        )
+
     if action in ("calibrate", "recalibrate", "scan", "refresh"):
         snap = run_full_pc_calibration(persist_to_memory=True)
+        if snap.get("consent_required"):
+            return "PC inventory was not collected because its Privacy opt-in is OFF."
         top_apps = ", ".join(a["name"] for a in (snap.get("apps") or [])[:20])
         return (
             f"Complete PC Calibration finished in {snap.get('duration_ms', 0)}ms: "
@@ -33,6 +42,8 @@ def pc_calibration(
         )
 
     snap = load_pc_calibration() or run_full_pc_calibration(persist_to_memory=True)
+    if snap.get("consent_required"):
+        return "PC inventory was not collected because its Privacy opt-in is OFF."
 
     if action in ("find_app", "app"):
         hit = resolve_calibrated_app(query)

@@ -1,27 +1,48 @@
-"""Live-screen feed policy (v1.5.6 — INV-3 invariant core).
+"""Live visual-feed policy (privacy-safe defaults).
 
-The agent sees the screen LIVE every SCREEN_WATCH_S. The user gets a
-privacy switch (Settings -> Privacy): OFF stops the frames entirely while
-voice/text keep working. Decision logic lives HERE so it is unit-testable
-without a screen, a session, or a display.
-
-Default is ON (visible) — seeing the screen is core to how the agent
-follows instructions; the switch is explicit in Settings.
+Capture permission and cloud-transmission consent are separate settings. This
+module owns no capture worker or storage; it is the shared fail-closed check
+used by the existing desktop/mobile live-feed owner.
 """
-SCREEN_WATCH_S = 2.5          # one frame every 2.5 s (v1.5.2 contract)
-FRAME_TIMEOUT_S = 6.0         # send_realtime_input watchdog
+from __future__ import annotations
+
+SCREEN_WATCH_S = 2.5
+FRAME_TIMEOUT_S = 6.0
 
 
 def screen_visible_from_profile(profile: dict | None) -> bool:
-    """Missing key = ON (back-compat with profiles made before the toggle)."""
-    if not isinstance(profile, dict):
-        return True
-    return bool(profile.get("privacy_screen_visible", True))
+    """Return the explicit screen-capture choice; missing/invalid means OFF."""
+    from core.privacy import is_enabled
+
+    source = profile if isinstance(profile, dict) else {}
+    return is_enabled("screen", profile=source)
 
 
-def should_send_frame(*, agent_off: bool, screen_visible: bool,
-                      reconnecting: bool, has_session: bool) -> bool:
-    """The single decision point the watch loop uses (INV-3)."""
-    if agent_off or not screen_visible or reconnecting or not has_session:
+def should_send_frame(
+    *,
+    agent_off: bool,
+    screen_visible: bool,
+    reconnecting: bool,
+    has_session: bool,
+    cloud_vision_enabled: bool = False,
+    source: str = "screen",
+    camera_visible: bool = False,
+) -> bool:
+    """Check lifecycle, source-specific capture and independent cloud consent.
+
+    ``source`` accepts explicitly labelled desktop/mobile screens or cameras.
+    Unknown source labels fail closed. Existing callers can pass screen/camera
+    consent as booleans, while capture owners should still check consent before
+    opening the device or reading a cached mobile frame.
+    """
+    if agent_off or reconnecting or not has_session or not cloud_vision_enabled:
         return False
-    return True
+
+    from core.privacy import frame_source_control
+
+    control = frame_source_control(source)
+    if control == "screen":
+        return bool(screen_visible)
+    if control == "camera":
+        return bool(camera_visible)
+    return False

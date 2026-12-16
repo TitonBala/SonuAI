@@ -1,0 +1,396 @@
+"""Regression coverage for opt-in privacy boundaries introduced in V2.7.6."""
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+
+
+def test_privacy_choices_and_frame_sources_fail_closed():
+    from core.privacy import (
+        frame_source_control,
+        is_capability_enabled,
+        is_enabled,
+        missing_consents,
+        privacy_snapshot,
+    )
+
+    assert privacy_snapshot({}) == {
+        "microphone": False,
+        "screen": False,
+        "camera": False,
+        "cloud_vision": False,
+        "memory": False,
+        "pc_inventory": False,
+        "notifications": False,
+        "proactive": False,
+    }
+    assert not is_enabled("screen", {"privacy_screen_visible": "maybe"})
+    assert is_enabled("screen", {"privacy_screen_visible": True})
+    assert missing_consents("screen_process", {})
+    assert not is_capability_enabled("screen_process", {})
+    assert missing_consents("pc_inventory", {})
+    assert not is_capability_enabled("pc_inventory", {})
+    assert frame_source_control("mobile_screen") == "screen"
+    assert frame_source_control("mobile_camera") == "camera"
+    assert frame_source_control("unknown-feed") is None
+
+
+def test_live_visual_feed_requires_source_and_cloud_opt_in():
+    from core.vision.screen_feed import should_send_frame
+
+    base = dict(
+        agent_off=False,
+        screen_visible=True,
+        camera_visible=True,
+        reconnecting=False,
+        has_session=True,
+        cloud_vision_enabled=True,
+    )
+    assert should_send_frame(**base, source="desktop")
+    assert should_send_frame(**base, source="mobile_camera")
+    assert not should_send_frame(**{**base, "cloud_vision_enabled": False}, source="screen")
+    assert not should_send_frame(**{**base, "screen_visible": False}, source="mobile_screen")
+    assert not should_send_frame(**base, source="unrecognized-source")
+
+
+def test_mobile_frame_ingress_rejects_missing_unknown_and_wrongly_labeled_sources(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SONUAI_DATA_DIR", str(tmp_path / "sonu-data"))
+    from core.mobile import mobile_bridge
+
+    monkeypatch.setattr(
+        mobile_bridge,
+        "_frame_consent_enabled",
+        lambda source: source in {"screen", "camera_front", "mobile_camera"},
+    )
+    bridge = mobile_bridge.SonuMobileBridge(config_path=tmp_path / "bridge.json")
+    frame_b64 = base64.b64encode(b"x" * 256).decode("ascii")
+
+    assert not bridge.ingest_mobile_frame({"jpeg_b64": frame_b64})
+    assert not bridge.ingest_mobile_frame(
+        {"source": "unrecognized", "jpeg_b64": frame_b64}
+    )
+    assert not bridge.ingest_mobile_frame(
+        {"source": "camera_" + "x" * 40, "jpeg_b64": frame_b64}
+    )
+    assert bridge.ingest_mobile_frame(
+        {"source": "camera_front", "jpeg_b64": frame_b64}
+    )
+    image, meta = bridge.get_latest_frame()
+    assert image == b"x" * 256
+    assert meta["source"] == "camera_front"
+
+    from actions.screen_processor import _frame_matches_source
+    assert _frame_matches_source("mobile_camera", "camera")
+    assert not _frame_matches_source("mobile_camera", "screen")
+
+
+def test_mobile_memory_reads_and_writes_are_blocked_when_opted_out(tmp_path, monkeypatch):
+    from core.mobile import mobile_memory_ingestor as ingestor
+
+    memory_file = tmp_path / "memory" / "mobile_calibration.json"
+    memory_file.parent.mkdir(parents=True)
+    memory_file.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "device_name": "Test phone",
+            "installed_apps": [{
+                "name": "Secret App",
+                "package": "com.example.secret",
+                "compact": "secretapp",
+            }],
+            "recent_observations": [{
+                "datetime": "2026-12-16 12:00",
+                "app": "Secret App",
+                "summary": "Private screen content",
+            }],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ingestor, "_memory_consent_enabled", lambda: False)
+    ingestor._MEM_SNAPSHOT = None
+
+    assert ingestor.sync_mobile_installed_apps(
+        [{"name": "New App", "package": "com.example.new"}],
+        base_dir=tmp_path,
+    ) == 0
+    assert ingestor.resolve_calibrated_mobile_app("Secret App", base_dir=tmp_path) is None
+    assert ingestor.search_mobile_memories("Private", base_dir=tmp_path) == []
+    assert ingestor.format_mobile_memory_for_prompt(base_dir=tmp_path) == ""
+    assert not ingestor.ingest_mobile_screen_or_vision_memory(
+        "Private screen content worth saving", base_dir=tmp_path
+    )
+
+
+def test_memory_revocation_between_extraction_stages_invalidates_stale_work(monkeypatch):
+    import ast
+    import threading
+    from collections import deque
+    from pathlib import Path
+
+    # Exercise the real queue-policy functions without importing the desktop UI
+    # (Linux CI may not provide tkinter/aiohttp).
+    source_path = Path(__file__).resolve().parents[1] / "main.py"
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    names = {
+        "_automatic_memory_enabled",
+        "_memory_work_allowed",
+        "_revoke_automatic_memory_work",
+        "_persist_automatic_memory",
+        "_drain_memory_queue",
+    }
+    functions = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    ]
+    namespace = {
+        "_memory_lock": threading.Lock(),
+        "_memory_running": True,
+        "_memory_consent_epoch": 0,
+        "_memory_queue": deque(maxlen=8),
+        "_get_api_key": lambda: "test-key",
+        "should_extract_memory": None,
+        "extract_memory": None,
+        "update_memory": None,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(source_path), "exec"), namespace)
+
+    enabled = {"value": True}
+    persisted = []
+    extraction_started = []
+    monkeypatch.setitem(namespace, "_automatic_memory_enabled", lambda: enabled["value"])
+    monkeypatch.setitem(namespace, "_get_api_key", lambda: "test-key")
+
+    def revoke_then_reenable(_user_text, _assistant_text, _api_key):
+        enabled["value"] = False
+        namespace["_revoke_automatic_memory_work"]()
+        enabled["value"] = True
+        return True
+
+    monkeypatch.setitem(namespace, "should_extract_memory", revoke_then_reenable)
+    monkeypatch.setitem(
+        namespace,
+        "extract_memory",
+        lambda *_args: extraction_started.append(True) or {"notes": {"x": "y"}},
+    )
+    monkeypatch.setitem(
+        namespace,
+        "update_memory",
+        lambda *_args, **_kwargs: persisted.append(True),
+    )
+
+    namespace["_memory_queue"].append(("My personal project", "Acknowledged"))
+    namespace["_drain_memory_queue"]()
+    assert extraction_started == []
+    assert persisted == []
+
+
+def test_studio_source_image_routes_stop_when_cloud_vision_is_off(monkeypatch):
+    from core.studio import project_api_hub as studio
+
+    monkeypatch.setattr(studio, "_cloud_vision_enabled", lambda: False)
+    sent = []
+    monkeypatch.setattr(studio, "_post_json", lambda *a, **k: sent.append(a) or {})
+
+    info = studio.analyze_reference_image_for_studio(
+        b"private image bytes" * 20,
+        "Make a fresh version inspired by this picture",
+    )
+    assert info["subject_description"] == ""
+    assert info["new_scene_prompt_en"] == "Make a fresh version inspired by this picture"
+    assert studio.call_project_studio_image_edit(
+        b"private image bytes" * 20, "Remove the background"
+    ) is None
+    assert sent == []
+
+
+def test_notification_prompt_and_proactive_delivery_require_both_opt_ins(monkeypatch):
+    from core.notifications import social_memory_daemon as notifications
+
+    monkeypatch.setattr(notifications, "_notification_consent_enabled", lambda: True)
+    monkeypatch.setattr(notifications, "_proactive_consent_enabled", lambda: False)
+    monkeypatch.setattr(
+        notifications,
+        "get_social_daemon",
+        lambda: (_ for _ in ()).throw(AssertionError("must not retrieve prompt data")),
+    )
+    assert notifications.format_social_memory_for_prompt() == ""
+    assert notifications.pop_due_proactive_social_briefing(active_recent=True) is None
+
+    monkeypatch.setattr(notifications, "_notification_consent_enabled", lambda: False)
+    assert "disabled" in notifications.query_social_notifications().lower()
+
+
+def test_desktop_screenshot_and_visual_targeting_fail_closed(monkeypatch, tmp_path):
+    from actions import computer_control as control
+    from actions import computer_settings as settings
+
+    capture_calls = []
+    monkeypatch.setattr(control, "_screen_capture_enabled", lambda: False)
+    monkeypatch.setattr(control, "_screen_visual_analysis_enabled", lambda: False)
+    monkeypatch.setattr(
+        control, "_ensure_pyautogui", lambda: capture_calls.append("pyautogui")
+    )
+    assert "blocked" in control._screenshot(str(tmp_path / "blocked.png")).lower()
+    assert "blocked" in control._click(image="target.png").lower()
+    assert "blocked" in control._wait_for_image("target.png").lower()
+    assert "blocked" in control.computer_control({"action": "screen_find"}).lower()
+    assert "blocked" in control.computer_control({"action": "screen_click"}).lower()
+    assert control._analyze_screen_for_element("password field") is None
+    assert capture_calls == []
+    assert not (tmp_path / "blocked.png").exists()
+
+    # A user-requested local screenshot needs screen opt-in, not cloud-vision consent.
+    class _FakeImage:
+        def save(self, path):
+            Path(path).write_bytes(b"local-only")
+
+    class _FakePyAutoGUI:
+        @staticmethod
+        def screenshot():
+            return _FakeImage()
+
+    local_path = tmp_path / "local.png"
+    monkeypatch.setattr(control, "_screen_capture_enabled", lambda: True)
+    monkeypatch.setattr(control, "_ensure_pyautogui", lambda: None)
+    monkeypatch.setattr(control, "_pg", lambda: _FakePyAutoGUI())
+    assert "saved" in control._screenshot(str(local_path)).lower()
+    assert local_path.read_bytes() == b"local-only"
+
+    # Both the public dispatcher and the direct OS shortcut handler are guarded.
+    monkeypatch.setattr(settings, "_screen_capture_enabled", lambda: False)
+    monkeypatch.setattr(
+        settings,
+        "_pg",
+        lambda: (_ for _ in ()).throw(AssertionError("must not open the screenshot UI")),
+    )
+    assert "disabled" in settings.take_screenshot().lower()
+    assert "disabled" in settings.computer_settings({"action": "capture_screen"}).lower()
+
+
+def test_mobile_pc_screen_capture_clears_cache_when_screen_opt_in_is_off(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SONUAI_DATA_DIR", str(tmp_path / "sonu-data"))
+    from core.mobile import mobile_bridge
+
+    monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda _control: False)
+    bridge = mobile_bridge.SonuMobileBridge(config_path=tmp_path / "bridge.json")
+    bridge._pc_screen_cache_ts = 123.0
+    bridge._pc_screen_cache_bytes = b"previous private frame"
+
+    assert bridge.capture_pc_screen_jpeg() == b""
+    assert bridge._pc_screen_cache_ts == 0.0
+    assert bridge._pc_screen_cache_bytes == b""
+
+
+def test_pc_inventory_requires_opt_in_and_revocation_prevents_persistence(
+    tmp_path, monkeypatch
+):
+    from core.device import pc_calibrator
+    import actions.pc_calibration as pc_action
+
+    monkeypatch.setattr(pc_calibrator, "_pc_inventory_enabled", lambda: False)
+    monkeypatch.setattr(pc_action, "_pc_inventory_enabled", lambda: False)
+    monkeypatch.setattr(
+        pc_calibrator,
+        "_scan_windows_installed_apps",
+        lambda: (_ for _ in ()).throw(AssertionError("scanner must stay idle")),
+    )
+    monkeypatch.setattr(
+        pc_calibrator,
+        "_scan_posix_installed_apps",
+        lambda: (_ for _ in ()).throw(AssertionError("scanner must stay idle")),
+    )
+    assert pc_calibrator.run_full_pc_calibration(base_dir=tmp_path).get("consent_required")
+    assert pc_calibrator.ensure_first_run_pc_calibration(base_dir=tmp_path).get("consent_required")
+    assert pc_calibrator.load_pc_calibration(base_dir=tmp_path) is None
+    assert pc_calibrator.format_pc_calibration_for_prompt(base_dir=tmp_path) == ""
+    assert pc_calibrator.resolve_calibrated_app("browser", base_dir=tmp_path) is None
+    assert pc_calibrator.resolve_calibrated_file("invoice", base_dir=tmp_path) == []
+    assert "disabled" in pc_action.pc_calibration({"action": "calibrate"}).lower()
+    assert not (tmp_path / "memory" / "pc_calibration.json").exists()
+    assert not (tmp_path / ".Sonu_AI" / "pc_calibration.json").exists()
+
+    enabled = {"value": True}
+    monkeypatch.setattr(pc_calibrator, "_pc_inventory_enabled", lambda: enabled["value"])
+    monkeypatch.setattr(pc_calibrator, "_detect_screen_geometry", lambda: {"screen_width": 1, "screen_height": 1})
+    monkeypatch.setattr(pc_calibrator, "_scan_posix_installed_apps", lambda: [])
+    monkeypatch.setattr(pc_calibrator, "_scan_windows_installed_apps", lambda: [])
+
+    def revoke_during_file_scan(**_kwargs):
+        enabled["value"] = False
+        return [], [], {}
+
+    monkeypatch.setattr(pc_calibrator, "_scan_essential_files_and_workspaces", revoke_during_file_scan)
+    result = pc_calibrator.run_full_pc_calibration(base_dir=tmp_path, persist_to_memory=True)
+    assert result.get("consent_required")
+    assert not (tmp_path / "memory" / "pc_calibration.json").exists()
+    assert not (tmp_path / ".Sonu_AI" / "pc_calibration.json").exists()
+
+
+def test_pc_inventory_memory_facts_are_hidden_when_inventory_opt_in_is_off(
+    tmp_path, monkeypatch
+):
+    import memory.memory_manager as memory
+    import memory.lifelong_engine as lifelong
+
+    monkeypatch.setattr(memory, "_pc_inventory_memory_enabled", lambda: False)
+    monkeypatch.setattr(memory, "_lifelong_paths", lambda: (tmp_path / "isolated.db", None))
+    sources = [{
+        "notes": {
+            "pc_installed_apps": {"value": "Private editor and browser"},
+            "pc_key_workspaces": {"value": "Client folder"},
+            "ordinary_note": {"value": "Favorite tea is jasmine"},
+        }
+    }]
+    monkeypatch.setattr(memory, "_collect_memory_sources", lambda: sources)
+    monkeypatch.setattr(lifelong, "_expand_semantic_terms", lambda _query: [])
+    monkeypatch.setattr(
+        lifelong,
+        "search_lifelong_memory",
+        lambda *_args, **_kwargs: [
+            "notes/pc_installed_apps: Private editor and browser",
+            "notes/ordinary_note: Favorite tea is jasmine",
+        ],
+    )
+
+    prompt = memory.format_memory_for_prompt(sources[0])
+    assert "Private editor" not in prompt
+    assert "Client folder" not in prompt
+    assert "Favorite tea is jasmine" in prompt
+
+    recalled = memory.search_memory("Private editor")
+    assert "Private editor" not in recalled
+
+
+def test_prompt_only_image_generation_does_not_require_cloud_vision_consent(monkeypatch):
+    from core.studio import project_api_hub as studio
+
+    monkeypatch.setattr(studio, "_cloud_vision_enabled", lambda: False)
+    monkeypatch.setattr(studio, "load_project_dual_config", lambda: {
+        "openrouter_api_key": "test-key",
+        "openrouter_enabled": True,
+        "freellmapi_enabled": False,
+        "priority": "openrouter_first",
+    })
+    payloads = []
+    monkeypatch.setattr(
+        studio,
+        "_post_json",
+        lambda _url, payload, *_args, **_kwargs: payloads.append(payload) or {"ok": True},
+    )
+    monkeypatch.setattr(studio, "_extract_image_bytes_from_chat_response", lambda _resp: b"generated-image")
+
+    result = studio.call_project_studio_image_gen("A sunrise over Satkhira")
+    assert result == b"generated-image"
+    assert payloads
+    serialized = json.dumps(payloads[0])
+    assert "A sunrise over Satkhira" in serialized
+    assert "image_url" not in serialized
+    assert "source_image" not in serialized

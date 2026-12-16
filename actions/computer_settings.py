@@ -33,6 +33,15 @@ def _pg():
             _PG_MOD = False
     return _PG_MOD or None
 
+
+def _screen_capture_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("screen")
+    except Exception:
+        return False
+
+
 try:
     import pyperclip
     _PYPERCLIP = True
@@ -500,6 +509,8 @@ def write_on_screen(text: str):
     type_text(text)
 
 def take_screenshot():
+    if not _screen_capture_enabled():
+        return "Screen capture is disabled in Settings → Privacy."
     if _OS == "Windows":
         _pg().hotkey("win", "shift", "s")
     elif _OS == "Darwin":
@@ -1445,6 +1456,8 @@ def computer_settings(
 
     print(f"[Settings] ⚙️ Action: {action}  Value: {value}")
 
+    if action in {"screenshot", "take_screenshot", "capture_screen"} and not _screen_capture_enabled():
+        return "Screen capture is disabled in Settings → Privacy."
 
     if action in ("volume_set", "set_volume", "volume"):
         if action == "volume" and value is None:

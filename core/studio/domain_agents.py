@@ -271,6 +271,12 @@ def plan_creative_brief_with_thinker(
         "}"
     )
     vision_ref_summary = str(project.get("_vision_ref_summary") or "").strip()
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("cloud_vision"):
+            vision_ref_summary = ""
+    except Exception:
+        vision_ref_summary = ""
     user_q_parts = [
         f"Target Domain: {domain}",
         f"Project Title: {title}",

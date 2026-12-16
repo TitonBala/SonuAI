@@ -44,6 +44,23 @@ def _get_api_key() -> str:
     return next_key()
 
 
+def _visual_consent(angle: str) -> tuple[bool, tuple[str, ...]]:
+    capability = "camera_vision" if str(angle or "").lower() == "camera" else "screen_process"
+    try:
+        from core.privacy import is_capability_enabled, missing_consents
+        return is_capability_enabled(capability), missing_consents(capability)
+    except Exception:
+        return False, ("privacy settings",)
+
+
+def _frame_matches_source(source: str, expected: str) -> bool:
+    try:
+        from core.privacy import frame_source_control
+        return frame_source_control(source) == expected
+    except Exception:
+        return False
+
+
 def _camera_backends() -> list:
     if cv2 is None:
         return [None]
@@ -153,6 +170,9 @@ def _to_jpeg(img_bytes: bytes) -> bytes:
 
 
 def _capture_screenshot(user_text: str = "") -> bytes:
+    ok, missing = _visual_consent("screen")
+    if not ok:
+        raise PermissionError("Screen capture and cloud-vision consent required: " + ", ".join(missing))
     low_q = (user_text or "").lower()
     explicit_pc = any(
         w in low_q for w in ("desktop", "pc screen", "computer screen", "windows", "file explorer", "taskbar")
@@ -162,7 +182,7 @@ def _capture_screenshot(user_text: str = "") -> bytes:
             from core.mobile.mobile_bridge import get_mobile_bridge
             _mb = get_mobile_bridge()
             mob_jpg, mob_meta = _mb.get_latest_frame(max_age_sec=12.0)
-            if mob_jpg and str((mob_meta or {}).get("source") or "") == "screen":
+            if mob_jpg and _frame_matches_source(str((mob_meta or {}).get("source") or ""), "screen"):
                 return mob_jpg
         except Exception:
             pass
@@ -190,12 +210,15 @@ def _capture_screenshot(user_text: str = "") -> bytes:
 
 
 def _capture_camera() -> bytes:
+    ok, missing = _visual_consent("camera")
+    if not ok:
+        raise PermissionError("Camera capture and cloud-vision consent required: " + ", ".join(missing))
     # 0. If a paired Sonu AI Agent phone is actively streaming its camera, prefer that live feed!
     try:
         from core.mobile.mobile_bridge import get_mobile_bridge
         _mb = get_mobile_bridge()
         mob_jpg, mob_meta = _mb.get_latest_frame(max_age_sec=15.0)
-        if mob_jpg and str(mob_meta.get("source") or "").startswith("camera"):
+        if mob_jpg and _frame_matches_source(str(mob_meta.get("source") or ""), "camera"):
             return mob_jpg
     except Exception:
         pass
@@ -255,15 +278,15 @@ def _capture_camera() -> bytes:
         import time as _t_cam
         from core.mobile.mobile_bridge import get_mobile_bridge
         _mb = get_mobile_bridge()
-        mob_jpg2, _ = _mb.get_latest_frame(max_age_sec=30.0)
-        if mob_jpg2:
+        mob_jpg2, mob_meta2 = _mb.get_latest_frame(max_age_sec=30.0)
+        if mob_jpg2 and _frame_matches_source(str((mob_meta2 or {}).get("source") or ""), "camera"):
             return mob_jpg2
         if _mb.has_connected_mobile(max_idle_sec=20.0):
             _mb.send_command("switch_camera", {"facing": "front"}, wait_timeout=1.5)
             deadline = _t_cam.time() + 2.8
             while _t_cam.time() < deadline:
-                mob_jpg3, _ = _mb.get_latest_frame(max_age_sec=8.0)
-                if mob_jpg3:
+                mob_jpg3, mob_meta3 = _mb.get_latest_frame(max_age_sec=8.0)
+                if mob_jpg3 and _frame_matches_source(str((mob_meta3 or {}).get("source") or ""), "camera"):
                     return mob_jpg3
                 _t_cam.sleep(0.25)
     except Exception:
@@ -522,6 +545,12 @@ def screen_process(
         return "No screen inspection required — reply directly and warmly to the user right now."
 
     angle = _infer_capture_angle(raw_angle, user_text)
+    allowed, missing = _visual_consent(angle)
+    if not allowed:
+        return (
+            f"Visual analysis is blocked because these Privacy settings are OFF: {', '.join(missing)}. "
+            "Enable them in Settings → Privacy before requesting screen or camera analysis."
+        )
     print(f"[ScreenProcess] angle={angle!r}  text={user_text!r}")
 
     try:

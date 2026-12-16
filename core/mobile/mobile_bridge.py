@@ -44,6 +44,42 @@ _BRIDGE_SINGLETON: Optional["SonuMobileBridge"] = None
 _SINGLETON_LOCK = threading.Lock()
 
 
+def _privacy_enabled(control: str) -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled(control)
+    except Exception:
+        return False
+
+
+def _frame_consent_enabled(source: str) -> bool:
+    try:
+        from core.privacy import is_frame_source_enabled
+        return is_frame_source_enabled(source)
+    except Exception:
+        return False
+
+
+_MOBILE_FRAME_SOURCES = frozenset({
+    "screen", "mobile_screen", "camera", "camera_front", "camera_back",
+    "mobile_camera", "photo", "mobile_photo",
+})
+
+
+def _required_consent_for_command(action: str, params: dict[str, Any]) -> str:
+    """Return the control required for a capture command; empty means harmless/stop."""
+    action = str(action or "").strip().lower()
+    if action in {"get_ui_tree", "take_screenshot", "start_screen_share"}:
+        return "screen"
+    if action in {"take_photo", "start_video_record"}:
+        return "camera"
+    if action == "switch_camera":
+        return "" if str((params or {}).get("facing") or "").lower() == "off" else "camera"
+    if action == "mic_on":
+        return "microphone"
+    return ""
+
+
 def _ws_accept_key(sec_key: str) -> str:
     digest = hashlib.sha1((sec_key.strip() + _WS_GUID).encode("ascii")).digest()
     return base64.b64encode(digest).decode("ascii")
@@ -1244,6 +1280,50 @@ class SonuMobileBridge:
             if barge_in_cb is not None:
                 self._barge_in_cb = barge_in_cb
 
+    def clear_disallowed_frame_cache(self) -> None:
+        """Discard the ephemeral rolling frame if its source consent was revoked."""
+        remove_path = False
+        with self._lock:
+            source = str(self._latest_frame_meta.get("source") or "")
+            if not source or not _frame_consent_enabled(source):
+                self._latest_frame_jpeg = None
+                self._latest_frame_meta = {}
+                remove_path = True
+        if remove_path:
+            try:
+                self._rolling_frame_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def apply_privacy_settings(self, prefs: dict[str, bool] | None = None) -> None:
+        """Apply revocations to the paired phone and ephemeral local frame cache."""
+        if not isinstance(prefs, dict):
+            try:
+                from core.privacy import privacy_snapshot
+                prefs = privacy_snapshot()
+            except Exception:
+                prefs = {}
+        allowed = lambda key: bool(prefs.get(key, False))
+        self.clear_disallowed_frame_cache()
+        if not allowed("screen"):
+            self._pc_screen_cache_ts = 0.0
+            self._pc_screen_cache_bytes = b""
+            with self._lock:
+                for device in self._devices.values():
+                    device["screen_sharing"] = False
+        # Device-side capture should stop too; server-side ingress checks remain
+        # authoritative if the device is offline or has not processed the command.
+        for enabled, action, params in (
+            (allowed("screen"), "stop_screen_share", {}),
+            (allowed("camera"), "switch_camera", {"facing": "off"}),
+            (allowed("microphone"), "mic_off", {}),
+        ):
+            if not enabled:
+                try:
+                    self.send_command(action, params, wait_timeout=0)
+                except Exception:
+                    pass
+
     def trigger_mobile_barge_in(self) -> None:
         """Immediately flush mobile speaker queue & invoke desktop `_stop_playback`."""
         self.clear_speaker_pcm()
@@ -1439,6 +1519,21 @@ class SonuMobileBridge:
     # Vision Ingestion (`screen` | `camera_front` | `camera_back`)
     # ------------------------------------------------------------------
     def ingest_mobile_frame(self, payload: dict[str, Any]) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        raw_source = payload.get("source")
+        if not isinstance(raw_source, str):
+            self.clear_disallowed_frame_cache()
+            return False
+        source = raw_source.strip().lower().replace("-", "_").replace(" ", "_")
+        if (
+            not source
+            or len(source) > 32
+            or source not in _MOBILE_FRAME_SOURCES
+            or not _frame_consent_enabled(source)
+        ):
+            self.clear_disallowed_frame_cache()
+            return False
         b64 = str(payload.get("jpeg_b64") or "").strip()
         if not b64:
             return False
@@ -1450,7 +1545,6 @@ class SonuMobileBridge:
             return False
 
         dev_id = str(payload.get("device_id") or "default")
-        source = str(payload.get("source") or "screen")[:32]
         self._touch_device(dev_id)
         with self._lock:
             self._latest_frame_jpeg = raw_jpg
@@ -1462,9 +1556,14 @@ class SonuMobileBridge:
                 "ts": time.time(),
             }
             if dev_id in self._devices:
-                if source == "screen":
+                try:
+                    from core.privacy import frame_source_control
+                    source_control = frame_source_control(source)
+                except Exception:
+                    source_control = None
+                if source_control == "screen":
                     self._devices[dev_id]["screen_sharing"] = True
-                elif source.startswith("camera"):
+                elif source_control == "camera":
                     self._devices[dev_id]["camera_facing"] = "front" if "front" in source else "back"
         try:
             self._rolling_frame_path.write_bytes(raw_jpg)
@@ -1476,10 +1575,15 @@ class SonuMobileBridge:
         with self._lock:
             if not self._latest_frame_jpeg or not self._latest_frame_meta:
                 return None, {}
-            age = time.time() - float(self._latest_frame_meta.get("ts") or 0.0)
+            raw = self._latest_frame_jpeg
+            meta = dict(self._latest_frame_meta)
+            age = time.time() - float(meta.get("ts") or 0.0)
             if age > max_age_sec:
                 return None, {}
-            return self._latest_frame_jpeg, dict(self._latest_frame_meta)
+        if not _frame_consent_enabled(str(meta.get("source") or "")):
+            self.clear_disallowed_frame_cache()
+            return None, {}
+        return raw, meta
 
     def get_latest_frame_path(self, max_age_sec: float = 15.0) -> Optional[Path]:
         raw, _ = self.get_latest_frame(max_age_sec=max_age_sec)
@@ -1493,7 +1597,7 @@ class SonuMobileBridge:
     def ingest_mobile_mic_pcm_raw(
         self, dev_id: str, pcm: bytes, sample_rate: int = 16000, audio_route: str = ""
     ) -> bool:
-        if not pcm:
+        if not _privacy_enabled("microphone") or not pcm:
             return False
         # Strict 16-bit PCM byte alignment (2 bytes/sample) — guards against any odd-byte tunnel slice
         if len(pcm) & 1:
@@ -1529,6 +1633,8 @@ class SonuMobileBridge:
         return True
 
     def ingest_mobile_mic_pcm(self, payload: dict[str, Any]) -> bool:
+        if not _privacy_enabled("microphone"):
+            return False
         b64 = str(payload.get("pcm_b64") or "").strip()
         if not b64:
             return False
@@ -1911,6 +2017,13 @@ class SonuMobileBridge:
         device_id: str = "",
         wait_timeout: float = 6.0,
     ) -> dict[str, Any]:
+        required = _required_consent_for_command(action, params or {})
+        if required and not _privacy_enabled(required):
+            return {
+                "ok": False,
+                "error": f"Mobile {required} capture is disabled in Privacy settings.",
+                "consent_required": required,
+            }
         active = self.get_active_devices(max_idle_sec=30.0)
         if not active:
             return {
@@ -1969,12 +2082,15 @@ class SonuMobileBridge:
         cmd_id = str(payload.get("cmd_id") or "").strip()
         dev_id = str(payload.get("device_id") or "")
         saved_img_path = ""
-        raw_img_b64 = str(payload.get("photo_b64") or payload.get("screenshot_b64") or "").strip()
-        if raw_img_b64:
+        photo_b64 = str(payload.get("photo_b64") or "").strip()
+        screenshot_b64 = str(payload.get("screenshot_b64") or "").strip()
+        raw_img_b64 = photo_b64 or screenshot_b64
+        kind_tag = "photo" if photo_b64 else "screen"
+        source_label = "mobile_camera" if kind_tag == "photo" else "mobile_screen"
+        if raw_img_b64 and _frame_consent_enabled(source_label):
             try:
                 img_bytes = base64.b64decode(raw_img_b64)
                 if len(img_bytes) > 128:
-                    kind_tag = "photo" if payload.get("photo_b64") else "screen"
                     cap_file = self._captures_dir / f"sonu_mob_{kind_tag}_{int(time.time() * 1000)}.jpg"
                     cap_file.write_bytes(img_bytes)
                     saved_img_path = str(cap_file)
@@ -1982,7 +2098,7 @@ class SonuMobileBridge:
                         self._latest_frame_jpeg = img_bytes
                         self._latest_frame_meta = {
                             "device_id": dev_id or "mobile",
-                            "source": f"mobile_{kind_tag}",
+                            "source": source_label,
                             "ts": time.time(),
                         }
                     try:
@@ -1992,7 +2108,12 @@ class SonuMobileBridge:
             except Exception:
                 pass
 
+        # A command result can carry accessibility text even when no image is
+        # attached. Treat it as screen-derived data and avoid persisting it
+        # unless screen capture is explicitly enabled.
         ui_sum = str(payload.get("ui_summary") or "")[:4000]
+        if ui_sum and not _privacy_enabled("screen"):
+            ui_sum = ""
         fg_app = str(payload.get("foreground_app") or "")[:96]
         if dev_id and ui_sum:
             with self._lock:
@@ -2159,7 +2280,11 @@ class SonuMobileBridge:
         }
 
     def capture_pc_screen_jpeg(self, max_width: int = 960, quality: int = 68) -> bytes:
-        """Capture a live full-desktop JPEG (`mss` primary + `ImageGrab` fallback) with a vivid cursor ring."""
+        """Capture a full-desktop JPEG only after the screen-capture opt-in."""
+        if not _privacy_enabled("screen"):
+            self._pc_screen_cache_ts = 0.0
+            self._pc_screen_cache_bytes = b""
+            return b""
         now_cap = time.monotonic()
         cached_ts = float(getattr(self, "_pc_screen_cache_ts", 0.0) or 0.0)
         cached_bytes = getattr(self, "_pc_screen_cache_bytes", b"") or b""

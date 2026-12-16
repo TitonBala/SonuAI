@@ -9,9 +9,9 @@
      `asyncio.Queue` instantaneously + `_mic_ring` buffers speech during Gemini Live reconnects.
    - `SonuBridgeService.java`: Dedicated `wsOkClient` (`readTimeout(0)`, `pingInterval(12s)`), dual-mode
      4G/5G + Hotspot parallel route race, and auto-`setSpeakerStreaming(true)` on incoming `0x02` audio.
-2. First-Run PC Calibration Engine (`core/device/pc_calibrator.py` + `actions/pc_calibration.py`):
-   - Automatically indexes installed apps, essential files/projects, and screen resolution into persistent
-     memory (`memory/pc_calibration.json`, `long_term.json`, `profile.json`) after Setup Wizard completion.
+2. Opted-In PC Inventory Engine (`core/device/pc_calibrator.py` + `actions/pc_calibration.py`):
+   - Indexes installed apps and selected file/workspace metadata only after the independent PC-inventory opt-in;
+     tests use isolated temporary data roots and never touch the real `.Sonu_AI` vault.
    - `open_app` and `file_controller` resolve calibrated apps & files immediately.
 3. Android Companion UI v2.5.8 (`versionCode 259`, `versionName "2.5.8"`):
    - Unique dark-rose luxury header (`headerCrownGlow`, `avatarHaloFrame` around `86dp` Avatar, glass capsules).
@@ -74,7 +74,7 @@ def _read_server_ws_frame(sock: socket.socket) -> tuple[int, bytes]:
     return opcode, _recv_exact(sock, ln)
 
 
-def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_path):
+def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_path, monkeypatch):
     """Simulate real Cloudflare/4G edge behavior:
     1) Client connects to `/ws/mobile` WITHOUT prior HTTP `/api/mobile/telemetry` registration.
     2) Client pipelines a fragmented RFC-6455 binary mic frame (`FIN=0` + `FIN=1`) in the SAME TCP send
@@ -83,8 +83,13 @@ def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_p
     3) Verify PC receives clean 2-byte-aligned PCM (`3200` bytes), auto-registers the mobile device with
        `speaker_streaming=True`, and streams `0x02` speaker audio back over the same WebSocket!
     """
-    from core.mobile.mobile_bridge import SonuMobileBridge
+    from core.mobile import mobile_bridge
 
+    # This transport test opts in to microphone ingestion; other capture controls stay off.
+    monkeypatch.setattr(
+        mobile_bridge, "_privacy_enabled", lambda control: control == "microphone"
+    )
+    SonuMobileBridge = mobile_bridge.SonuMobileBridge
     received_pcm: list[bytes] = []
     bridge = SonuMobileBridge(config_path=tmp_path / "mob_v258.json")
     bridge.set_callbacks(mic_pcm_cb=lambda pcm, sr: received_pcm.append(pcm))
@@ -204,11 +209,13 @@ def test_v258_cloud_tunnel_http2_priority_and_mobile_java_dual_route():
 
 
 def test_v258_first_run_pc_calibration_and_smart_app_file_resolution(tmp_path, monkeypatch):
-    """Verify first-run PC calibration indexes apps + files into persistent memory and
-    enables instant calibrated resolution in `open_app`, `file_controller`, and `pc_calibration`.
-    """
+    """Verify opted-in PC inventory scanning/resolution uses only isolated test data."""
     from core.device import pc_calibrator
-    from actions.pc_calibration import pc_calibration
+    import actions.pc_calibration as pc_action
+
+    # This test exercises the opted-in scan path with isolated temporary data.
+    monkeypatch.setattr(pc_calibrator, "_pc_inventory_enabled", lambda: True)
+    monkeypatch.setattr(pc_action, "_pc_inventory_enabled", lambda: True)
 
     docs = tmp_path / "Documents"
     docs.mkdir()
@@ -254,7 +261,7 @@ def test_v258_first_run_pc_calibration_and_smart_app_file_resolution(tmp_path, m
     assert "SuperEditor Pro" in prompt_txt
     assert "Client_Invoice_2026.xlsx" in prompt_txt
 
-    st_out = pc_calibration({"action": "status"})
+    st_out = pc_action.pc_calibration({"action": "status"})
     assert "PC Calibration" in st_out or "apps" in st_out.lower()
 
 

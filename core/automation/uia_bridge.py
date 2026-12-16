@@ -257,7 +257,13 @@ def try_uia_scroll_window(hwnd: int, direction: str = "down") -> tuple[bool, str
 
 
 def compute_screen_dhash(rect: Optional[dict[str, int]] = None) -> Optional[int]:
-    """Compute a fast `<1.5ms` 64-bit perceptual difference hash (`dHash`) of `rect` (or full screen)."""
+    """Compute a local screen hash only after explicit screen opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return None
+    except Exception:
+        return None
     try:
         from PIL import ImageGrab
 

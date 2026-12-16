@@ -277,6 +277,7 @@ class SonuAIUI:
         self.on_character_switch = None
         self.on_language_switch  = None
         self.on_wizard_done      = None
+        self.on_privacy_change   = None
         self.character_id        = ""
         self._lang               = "hi"
         self._lang_btn           = None
@@ -3316,7 +3317,7 @@ class SonuAIUI:
                 if win.winfo_exists():
                     win.deiconify()
                     win.lift()
-                    if initial_tab in ("general", "telegram", "apps") and hasattr(self, "_settings_switch_tab"):
+                    if initial_tab in ("general", "telegram", "apps", "privacy") and hasattr(self, "_settings_switch_tab"):
                         self._settings_switch_tab(initial_tab)
                     return
             except Exception:
@@ -3373,7 +3374,16 @@ class SonuAIUI:
             relief="flat", borderwidth=0, highlightthickness=1,
             highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
             cursor="hand2", padx=10, pady=1)
-        self._set_tab_tg_btn.pack(side="left")
+        self._set_tab_tg_btn.pack(side="left", padx=(0, 6))
+        self._set_tab_privacy_btn = tk.Button(
+            tab_bar, text="\U0001f512 Privacy",
+            command=lambda: _switch_tab("privacy"),
+            bg=col["input"], fg=col["text"],
+            activebackground=col["pri"], activeforeground="#120b14",
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+            cursor="hand2", padx=10, pady=1)
+        self._set_tab_privacy_btn.pack(side="left")
 
         # Pack Close/Done footer FIRST (side="bottom") so buttons never clip
         drow = tk.Frame(win, bg=col["bg"])
@@ -3398,6 +3408,13 @@ class SonuAIUI:
                   relief="flat", borderwidth=0, highlightthickness=1,
                   highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
                   cursor="hand2", padx=12, pady=2).pack(side="left", padx=(8, 0))
+        tk.Button(drow, text="\U0001f512 Privacy",
+                  command=lambda: _switch_tab("privacy"),
+                  bg=col["input"], fg=col["acc2"],
+                  activebackground=col["pri"], activeforeground="#120b14",
+                  relief="flat", borderwidth=0, highlightthickness=1,
+                  highlightbackground=col["mid"], font=("Segoe UI", 8, "bold"),
+                  cursor="hand2", padx=10, pady=2).pack(side="left", padx=(8, 0))
         tk.Button(drow, text="Done", command=win.destroy, bg=col["pri"],
                   fg="#120b14", activebackground=col["acc2"],
                   activeforeground="#120b14", relief="flat", borderwidth=0,
@@ -3411,12 +3428,13 @@ class SonuAIUI:
         def _switch_tab(tab_name: str):
             for ch in body.winfo_children():
                 ch.destroy()
-            tname = tab_name if tab_name in ("general", "telegram", "apps") else "general"
+            tname = tab_name if tab_name in ("general", "telegram", "apps", "privacy") else "general"
             self._settings_active_tab = tname
             for btn, bkey in (
                 (self._set_tab_general_btn, "general"),
                 (self._set_tab_apps_btn, "apps"),
                 (self._set_tab_tg_btn, "telegram"),
+                (self._set_tab_privacy_btn, "privacy"),
             ):
                 on = (tname == bkey)
                 btn.configure(
@@ -3427,6 +3445,8 @@ class SonuAIUI:
                 self._build_settings_telegram_tab(body)
             elif tname == "apps":
                 self._build_settings_apps_tab(body)
+            elif tname == "privacy":
+                self._build_settings_privacy_tab(body)
             else:
                 _build_general_tab()
 
@@ -3442,7 +3462,7 @@ class SonuAIUI:
             right_col.grid(row=0, column=1, sticky="nsew", padx=(7, 16))
             self._populate_general_settings(left_col, right_col)
 
-        _switch_tab(initial_tab if initial_tab in ("general", "telegram", "apps") else "general")
+        _switch_tab(initial_tab if initial_tab in ("general", "telegram", "apps", "privacy") else "general")
 
     def _populate_general_settings(self, left_col, right_col):
         col = self.col
@@ -3542,38 +3562,6 @@ class SonuAIUI:
                     fg=col["green"])
         except Exception:
             pass
-
-        # ── Privacy: live screen visibility (v1.5.6, INV-3) ──────────────
-        # OFF stops the screen feed entirely; voice/text keep working.
-        # Default ON — seeing the screen is how the agent follows
-        # instructions (the v1.5.2 live-screen contract).
-        secPriv = tk.Frame(inner, bg=col["panel"], highlightbackground=col["mid"],
-                           highlightthickness=1)
-        secPriv.pack(fill="x", pady=1)
-        tk.Label(secPriv, text="Privacy \u00b7 screen visibility",
-                 bg=col["panel"], fg=col["acc2"],
-                 font=("Consolas", 10, "bold")).pack(
-            anchor="w", padx=14, pady=(2, 0))
-        prow = tk.Frame(secPriv, bg=col["panel"])
-        prow.pack(fill="x", padx=14, pady=(0, 2))
-        _sv = True
-        try:
-            import user_profile as _up
-            _sv = bool(_up.get_profile().get("privacy_screen_visible", True))
-        except Exception:
-            pass
-        self._screen_vis_var = tk.BooleanVar(master=self.root, value=_sv)
-        tk.Checkbutton(prow, text="Let Sonu see my screen live", borderwidth=0, highlightthickness=0,
-                       variable=self._screen_vis_var, bg=col["panel"],
-                       fg=col["text"], selectcolor=col["input"],
-                       activebackground=col["panel"],
-                       activeforeground=col["text"],
-                       font=("Segoe UI", 9), cursor="hand2",
-                       command=self._settings_toggle_screen).pack(side="left")
-        self._privacy_status = tk.Label(prow, text="", bg=col["panel"],
-                                        fg=col["green"], font=("Segoe UI", 9))
-        self._privacy_status.pack(side="right")
-
 
         # ── Agent brain: Google (default) / Groq ─────────────────────────
         # Dual-provider router: voice+vision always Google; Groq only
@@ -4098,6 +4086,169 @@ class SonuAIUI:
                   activebackground=col["acc2"], activeforeground=col["bg"],
                   font=("Segoe UI", 9, "bold"), padx=10, pady=4).pack(
             side="right")
+
+    def _build_settings_privacy_tab(self, body):
+        """Separate, opt-in capture/collection controls and a concise live status view."""
+        col = self.col
+        body.columnconfigure(0, weight=1, uniform="privacy-col")
+        body.columnconfigure(1, weight=1, uniform="privacy-col")
+        body.rowconfigure(1, weight=1)
+        tk.Label(
+            body,
+            text="Privacy controls · capture and collection are OFF unless you opt in",
+            bg=col["bg"], fg=col["acc2"], font=("Consolas", 10, "bold"),
+            anchor="w",
+        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(6, 5))
+
+        left = tk.Frame(body, bg=col["bg"])
+        left.grid(row=1, column=0, sticky="nsew", padx=(16, 7), pady=(0, 4))
+        right = tk.Frame(body, bg=col["bg"])
+        right.grid(row=1, column=1, sticky="nsew", padx=(7, 16), pady=(0, 4))
+        self._privacy_vars = {}
+
+        def _section(parent, title):
+            box = tk.Frame(parent, bg=col["panel"], highlightbackground=col["mid"],
+                           highlightthickness=1)
+            box.pack(fill="x", pady=(0, 7))
+            tk.Label(box, text=title, bg=col["panel"], fg=col["acc2"],
+                     font=("Consolas", 9, "bold")).pack(anchor="w", padx=12, pady=(5, 2))
+            return box
+
+        def _toggle(box, name, description):
+            from core.privacy import PRIVACY_CONTROLS, is_enabled
+            key, label = PRIVACY_CONTROLS[name]
+            var = tk.BooleanVar(master=self.root, value=is_enabled(name))
+            self._privacy_vars[name] = var
+            row = tk.Frame(box, bg=col["panel"])
+            row.pack(fill="x", padx=10, pady=(1, 5))
+            tk.Checkbutton(
+                row, text=label, variable=var, command=self._settings_save_privacy,
+                borderwidth=0, highlightthickness=0, bg=col["panel"], fg=col["text"],
+                selectcolor=col["input"], activebackground=col["panel"],
+                activeforeground=col["text"], font=("Segoe UI", 9, "bold"),
+                cursor="hand2", wraplength=365, justify="left", anchor="w",
+            ).pack(fill="x", anchor="w")
+            tk.Label(
+                row, text=description, bg=col["panel"], fg=col["dim"],
+                font=("Segoe UI", 8), wraplength=355, justify="left", anchor="w",
+            ).pack(fill="x", padx=(22, 0), pady=(0, 1))
+
+        capture = _section(left, "Device capture")
+        _toggle(capture, "microphone",
+                "Used for live voice input and the optional local wake-word listener.")
+        _toggle(capture, "screen",
+                "PC and paired-phone screens. This does not by itself allow cloud transmission.")
+        _toggle(capture, "camera",
+                "PC and paired-phone cameras, including local gesture/preview actions.")
+
+        collection = _section(left, "Local memory and local data collection")
+        _toggle(collection, "memory",
+                "Automatic conversation/mobile-screen fact extraction. Explicit save/forget requests remain available.")
+        _toggle(collection, "pc_inventory",
+                "Scans installed app names and selected file/workspace metadata locally (never file contents); a compact index may be included in routine AI prompts.")
+        _toggle(collection, "notifications",
+                "Stores Windows and paired-phone notification text locally; disabling stops new collection.")
+
+        transmission = _section(right, "Cloud processing and proactive behavior")
+        _toggle(transmission, "cloud_vision",
+                "Allows screen/camera images to be sent to the configured AI provider for visual analysis.")
+        _toggle(transmission, "proactive",
+                "Allows Sonu to surface collected notifications during an active, recent conversation. Requires notification collection.")
+        tk.Label(
+            transmission,
+            text="Voice chat sends audio only after microphone opt-in. Cloud vision gates captured or uploaded source images. Prompt-only image generation remains available on explicit request; only its text prompt is sent to the configured image provider.",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+            wraplength=375, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 7))
+
+        status_box = _section(right, "Live brain and data-flow status")
+        self._privacy_live_status = tk.Label(
+            status_box, text="", bg=col["panel"], fg=col["text"],
+            font=("Segoe UI", 9), wraplength=375, justify="left", anchor="w",
+        )
+        self._privacy_live_status.pack(fill="x", padx=12, pady=(1, 5))
+        status_row = tk.Frame(status_box, bg=col["panel"])
+        status_row.pack(fill="x", padx=12, pady=(0, 6))
+        tk.Button(
+            status_row, text="Refresh status", command=self._refresh_privacy_status,
+            bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground=col["mid"],
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=2,
+        ).pack(side="left")
+        self._privacy_save_status = tk.Label(
+            status_row, text="", bg=col["panel"], fg=col["green"],
+            font=("Segoe UI", 8),
+        )
+        self._privacy_save_status.pack(side="right")
+        self._refresh_privacy_status()
+
+    def _refresh_privacy_status(self):
+        """Refresh the visible consent/session summary without exposing notification contents."""
+        label = getattr(self, "_privacy_live_status", None)
+        if label is None:
+            return
+        try:
+            from core.privacy import privacy_snapshot
+            prefs = privacy_snapshot()
+            agent = "ON" if bool(getattr(self, "_agent_power", False)) else "OFF"
+            session = "connected" if bool(getattr(self, "connected", False)) else "not connected"
+            mobile = "not connected"
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                snap = get_mobile_bridge().get_status_snapshot()
+                if snap.get("connected") or snap.get("devices"):
+                    mobile = "connected"
+            except Exception:
+                pass
+            onoff = lambda key: "ON" if prefs.get(key, False) else "OFF"
+            text = (
+                f"Agent {agent} · session {session} · mobile bridge {mobile}\\n"
+                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')}\\n"
+                f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}"
+            )
+            label.configure(text=text)
+        except Exception:
+            try:
+                label.configure(text="Status unavailable; privacy controls remain enforced by the capture owners.")
+            except Exception:
+                pass
+
+    def _settings_save_privacy(self):
+        """Persist all independent opt-ins and notify the existing runtime owners."""
+        try:
+            import user_profile as _up
+            from core.privacy import PRIVACY_CONTROLS, clear_privacy_cache, privacy_snapshot
+            updates = {
+                PRIVACY_CONTROLS[name][0]: bool(var.get())
+                for name, var in getattr(self, "_privacy_vars", {}).items()
+            }
+            _up.save_profile(updates)
+            clear_privacy_cache()
+            prefs = privacy_snapshot()
+            callback = getattr(self, "on_privacy_change", None)
+            if callable(callback):
+                callback(prefs)
+            status = getattr(self, "_privacy_save_status", None)
+            if status is not None:
+                status.configure(text="Saved", fg=self.col.get("green", "#7fd6a8"))
+            try:
+                self.write_log("SYS: Privacy choices saved; capture/collection follows the selected controls.")
+            except Exception:
+                pass
+            self._refresh_privacy_status()
+        except Exception as exc:
+            print(f"[UI] privacy settings save failed: {type(exc).__name__}")
+            status = getattr(self, "_privacy_save_status", None)
+            if status is not None:
+                try:
+                    status.configure(text="Save failed", fg=self.col.get("red", "#ff7272"))
+                except Exception:
+                    pass
+
+    def _settings_toggle_screen(self):
+        """Backward-compatible handler name for older UI wiring."""
+        self._settings_save_privacy()
 
     def _build_settings_telegram_tab(self, body):
         """Full Telegram Bot Token & Remote Access configuration tab (900x600,
@@ -5534,24 +5685,8 @@ class SonuAIUI:
         self._deck_command("__rerun_wizard__")
 
     def _settings_toggle_screen(self):
-        """v1.5.6 INV-3: persist the live-screen privacy toggle. The agent's
-        screen feed stops/starts on the very next tick — voice is untouched."""
-        try:
-            import user_profile as _up
-            _up.save_profile({"privacy_screen_visible":
-                              bool(self._screen_vis_var.get())})
-            try:
-                self.write_log(
-                    "SYS: Screen visibility " +
-                    ("ON — Sonu sees your screen (live)." if
-                     self._screen_vis_var.get() else
-                     "OFF — Sonu cannot see your screen."))
-            except Exception:
-                pass
-            self._privacy_status.configure(
-                text="\u2713 saved", fg=self.col.get("green", "#7fd6a8"))
-        except Exception:
-            pass
+        """Backward-compatible alias for the consolidated Privacy settings tab."""
+        self._settings_save_privacy()
 
 
     def _settings_pick_brain(self):

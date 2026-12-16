@@ -114,7 +114,7 @@ if (ROOT / "assets" / "app_icons").exists():
 if (ROOT / "assets" / "mobile").exists():
     datas.append((str(ROOT / "assets" / "mobile"), "assets/mobile"))
 # Rose sidebar brand mark + Win32 window icon (sonuai.ico MUST exist at runtime!)
-for _asset_name in ("brand-icon.png", "sonuai.ico", "banner.png"):
+for _asset_name in ("brand-icon.png", "sonuai.ico"):
     if (ROOT / "assets" / _asset_name).exists():
         datas.append((str(ROOT / "assets" / _asset_name), "assets"))
 # Config *templates* only — build_exe.cmd writes the real config\*.json

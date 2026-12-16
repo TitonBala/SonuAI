@@ -298,6 +298,13 @@ def mobile_control(
     social/chat operation, or lifelong mobile memory query."""
     params = dict(parameters or {})
     raw_action = str(params.get("action") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw_action in ("read_screen", "get_screen", "ui_tree", "inspect_screen"):
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("screen"):
+                return "Mobile screen capture is disabled in Settings → Privacy."
+        except Exception:
+            return "Screen permission could not be verified; no mobile screen was read."
     bridge = get_mobile_bridge()
     bridge.start()
 
@@ -324,6 +331,12 @@ def mobile_control(
         )
 
     if raw_action in ("recall_memory", "search_mobile_memory", "mobile_memory", "what_did_i_see"):
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("memory"):
+                return "Mobile memory lookup is disabled in Settings → Privacy."
+        except Exception:
+            return "Mobile memory permission could not be verified; no saved mobile data was read."
         q_mem = str(params.get("query") or params.get("text") or params.get("value") or "").strip()
         hits = search_mobile_memories(q_mem, limit=8)
         if not hits:

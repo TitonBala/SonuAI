@@ -114,8 +114,13 @@ def grab_shared_vision_frame() -> Any | None:
 
 
 def open_verified_capture(cv2_mod: Any, preferred_index: int | None = None, width: int = 640, height: int = 480):
-    """Open and return `(cap, first_valid_frame, index)` across indices `0..3`
-    and backends (`CAP_DSHOW`, `CAP_MSMF`, default), skipping black IR cameras."""
+    """Open a camera only after explicit camera-capture opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("camera"):
+            return None, None, -1
+    except Exception:
+        return None, None, -1
     global _CACHED_CAMERA
     with _BROKER_LOCK:
         saved = preferred_index if preferred_index is not None else load_saved_camera_index()
@@ -179,7 +184,15 @@ def open_verified_capture(cv2_mod: Any, preferred_index: int | None = None, widt
 
 
 def capture_verified_frame(cv2_mod: Any = None) -> Any:
-    """Capture a single verified BGR frame from shared VisionService or hardware camera."""
+    """Capture one verified BGR frame only after explicit camera opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("camera"):
+            raise PermissionError("Camera capture is disabled in Privacy settings.")
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError("Camera consent could not be verified.") from exc
     shared = grab_shared_vision_frame()
     if shared is not None:
         return shared

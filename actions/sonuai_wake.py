@@ -88,6 +88,14 @@ def _embed(samples: np.ndarray) -> np.ndarray | None:
 def record_dataset(n_pos: int = 20, n_neg: int = 8, seconds: float = 2.0,
                    prompt: str = "hey sonuai") -> str:
     """Record positive ("<prompt>") and negative (background) training clips."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("microphone"):
+            return "Microphone capture is disabled in Privacy settings."
+    except Exception:
+        return "Microphone consent could not be verified; no audio was captured."
+    if sd is None:
+        return "Audio input is unavailable."
     if not _load_models():
         return f"Wake-word audio engine unavailable ({_last_load_err or 'models missing'}), sir."
     n_pos = max(2, min(int(n_pos), 30))

@@ -29,6 +29,19 @@ BASE_DIR         = DEFAULT_BASE_DIR
 MEMORY_PATH      = get_memory_dir() / "long_term.json"
 _lock            = Lock()
 MAX_VALUE_LENGTH = 400
+_PC_INVENTORY_MEMORY_KEYS = frozenset({
+    "pc_calibration_status",
+    "pc_installed_apps",
+    "pc_key_workspaces",
+})
+
+
+def _pc_inventory_memory_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("pc_inventory")
+    except Exception:
+        return False
 
 
 def _active_scope_name() -> str:
@@ -514,6 +527,11 @@ def format_memory_for_prompt(memory: dict | None) -> str:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
 
     notes = memory.get("notes", {})
+    if notes and not _pc_inventory_memory_enabled():
+        notes = {
+            key: entry for key, entry in notes.items()
+            if str(key) not in _PC_INVENTORY_MEMORY_KEYS
+        }
     if notes:
         lines.append("")
         lines.append("Other notes:")
@@ -638,6 +656,7 @@ def search_memory(query: str, category: str = "") -> str:
         return ""
     q = query.lower().strip()
     search_terms = list(dict.fromkeys([q, *_MEMORY_QUERY_ALIASES.get(q, ())]))
+    pc_inventory_enabled = _pc_inventory_memory_enabled()
 
     findings: list[str] = []
     seen_pairs: set[str] = set()
@@ -656,6 +675,11 @@ def search_memory(query: str, category: str = "") -> str:
             top_k=8,
             use_cloud_embedding=bool(backup_dir is not None),
         )
+        if not pc_inventory_enabled:
+            db_hits = [
+                hit for hit in db_hits
+                if not any(f"notes/{key}" in str(hit) for key in _PC_INVENTORY_MEMORY_KEYS)
+            ]
         for hit in db_hits:
             norm_h = re.sub(r"\s*\[Earlier on [^\]]+\]|\s*\(\d{4}-\d{2}-\d{2}\)", "", hit).lower().strip()
             if norm_h not in seen_pairs:
@@ -683,6 +707,12 @@ def search_memory(query: str, category: str = "") -> str:
             if not isinstance(cat, dict):
                 continue
             for key, entry in cat.items():
+                if (
+                    not pc_inventory_enabled
+                    and cat_name == "notes"
+                    and str(key) in _PC_INVENTORY_MEMORY_KEYS
+                ):
+                    continue
                 val = entry.get("value") if isinstance(entry, dict) else entry
                 if val is None or str(val).strip() == "":
                     continue

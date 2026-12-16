@@ -85,6 +85,22 @@ def _ensure_pyautogui():
         )
 
 
+def _screen_capture_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("screen")
+    except Exception:
+        return False
+
+
+def _screen_visual_analysis_enabled() -> bool:
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("screen_process")
+    except Exception:
+        return False
+
+
 _FIRST_NAMES = [
     "Alex", "Jordan", "Taylor", "Morgan", "Casey", "Riley", "Drew", "Quinn",
     "Avery", "Blake", "Cameron", "Dakota", "Emerson", "Finley", "Harper"
@@ -193,6 +209,8 @@ def _click(x: int = None, y: int = None, button: str = "left",
     Clicks at coordinates or on a screen image.
     If image path given, locates it on screen and clicks.
     """
+    if image and not _screen_capture_enabled():
+        return "Image-based click blocked: enable PC screen capture in Settings → Privacy."
     _ensure_pyautogui()
 
     if image:
@@ -291,7 +309,9 @@ def _clipboard_set(text: str) -> str:
 
 
 def _screenshot(save_path: str = None) -> str:
-    """Takes a screenshot."""
+    """Save a local screenshot only after explicit screen-capture opt-in."""
+    if not _screen_capture_enabled():
+        return "Screenshot blocked: enable PC screen capture in Settings → Privacy."
     _ensure_pyautogui()
     if not save_path:
         save_path = str(Path.home() / "Desktop" / "screenshot.png")
@@ -307,7 +327,9 @@ def _wait(seconds: float) -> str:
 
 
 def _wait_for_image(image_path: str, timeout: int = 10) -> str:
-    """Waits until an image appears on screen (up to timeout seconds)."""
+    """Wait for an image only after explicit screen-capture opt-in."""
+    if not _screen_capture_enabled():
+        return "Image search blocked: enable PC screen capture in Settings → Privacy."
     _ensure_pyautogui()
     start = time.time()
     while time.time() - start < timeout:
@@ -419,6 +441,10 @@ def _analyze_screen_for_element(description: str) -> tuple[int, int] | None:
     Takes a screenshot and asks Gemini to find the coordinates
     of a described element on screen. Returns (x, y) or None.
     """
+    # Enforce both the local capture opt-in and the independent cloud-vision
+    # permission before importing credentials, opening the screen, or calling Gemini.
+    if not _screen_visual_analysis_enabled():
+        return None
     try:
         from agent import _genai_compat as genai
         import io
@@ -514,6 +540,9 @@ def computer_control(
 
     if not action:
         return "Please specify an action for computer_control, sir."
+
+    if action in ("screen_find", "screen_click") and not _screen_visual_analysis_enabled():
+        return "Screen analysis blocked: enable PC screen capture and Cloud vision in Settings → Privacy."
 
     if player:
         player.write_log(f"[Computer] {action}")

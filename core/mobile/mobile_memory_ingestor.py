@@ -32,6 +32,15 @@ _LOCK = threading.RLock()
 _MEM_SNAPSHOT: Optional[dict[str, Any]] = None
 _RECENT_HASHES: dict[str, float] = {}
 
+
+def _memory_consent_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("memory")
+    except Exception:
+        return False
+
+
 _MASKED_PASSWORD_RE = re.compile(r"[•●\*]{4,}")
 _BOILERPLATE_UI_NOISE = frozenset({
     "android system", "system ui", "status bar", "navigation bar",
@@ -114,7 +123,9 @@ def sync_mobile_installed_apps(
     device_name: str = "",
     base_dir: Optional[Path] = None,
 ) -> int:
-    """Persist the phone's full installed launcher app list on PC for instant resolution."""
+    """Persist the phone's installed-app list only after memory-collection opt-in."""
+    if not _memory_consent_enabled():
+        return 0
     if not isinstance(apps, list) or not apps:
         return 0
     cleaned: list[dict[str, str]] = []
@@ -136,6 +147,8 @@ def sync_mobile_installed_apps(
         return 0
     cleaned.sort(key=lambda x: x["name"].lower())
     with _LOCK:
+        if not _memory_consent_enabled():
+            return 0
         st = _load_state_unlocked(base_dir)
         if device_name:
             st["device_name"] = device_name
@@ -148,14 +161,18 @@ def resolve_calibrated_mobile_app(
     query: str,
     base_dir: Optional[Path] = None,
 ) -> Optional[dict[str, str]]:
-    """Resolve `query` against the actual apps synced from the paired Android phone."""
+    """Resolve a synced phone app only while mobile-memory access is opted in."""
+    if not _memory_consent_enabled():
+        return None
     q_comp = _clean_token(query)
     if len(q_comp) < 2:
         return None
     with _LOCK:
+        if not _memory_consent_enabled():
+            return None
         st = _load_state_unlocked(base_dir)
         apps = list(st.get("installed_apps") or [])
-    if not apps:
+    if not _memory_consent_enabled() or not apps:
         return None
 
     # Pass 1: exact compact name or exact package match
@@ -204,9 +221,9 @@ def ingest_mobile_screen_or_vision_memory(
     persist_lifelong: bool = True,
     base_dir: Optional[Path] = None,
 ) -> bool:
-    """Save what SONU AI saw on the phone screen or phone camera into PC lifelong memory!
-    Deduplicates identical frames so continuous monitoring never creates duplicate entries.
-    """
+    """Save mobile screen/camera observations only after memory-collection opt-in."""
+    if not _memory_consent_enabled():
+        return False
     clean = _sanitize_screen_text(summary_text)
     if len(clean) < 8:
         return False
@@ -220,6 +237,8 @@ def ingest_mobile_screen_or_vision_memory(
 
     now = time.time()
     with _LOCK:
+        if not _memory_consent_enabled():
+            return False
         prev_ts = _RECENT_HASHES.get(digest, 0.0)
         if (now - prev_ts) < 45.0:
             return False
@@ -244,7 +263,7 @@ def ingest_mobile_screen_or_vision_memory(
         st["recent_observations"] = obs[-80:]
         _save_state_unlocked(st, base_dir)
 
-    if persist_lifelong and not os.environ.get("SONU_SKIP_LIFELONG_SYNC"):
+    if persist_lifelong and not os.environ.get("SONU_SKIP_LIFELONG_SYNC") and _memory_consent_enabled():
         try:
             from memory.memory_manager import remember
 
@@ -261,11 +280,15 @@ def search_mobile_memories(
     limit: int = 8,
     base_dir: Optional[Path] = None,
 ) -> list[dict[str, Any]]:
-    """Search stored mobile screen & camera observations on PC."""
+    """Search stored mobile observations only while memory access is opted in."""
+    if not _memory_consent_enabled():
+        return []
     with _LOCK:
+        if not _memory_consent_enabled():
+            return []
         st = _load_state_unlocked(base_dir)
         obs = list(reversed(st.get("recent_observations") or []))
-    if not obs:
+    if not _memory_consent_enabled() or not obs:
         return []
     q = (query or "").strip().lower()
     if not q:
@@ -290,14 +313,18 @@ def format_mobile_memory_for_prompt(
     max_chars: int = 1100,
     base_dir: Optional[Path] = None,
 ) -> str:
-    """Format synced phone apps & recent mobile screen/camera memories for SONU AI's system prompt."""
+    """Format mobile-memory context only while memory access is opted in."""
+    if not _memory_consent_enabled():
+        return ""
     with _LOCK:
+        if not _memory_consent_enabled():
+            return ""
         st = _load_state_unlocked(base_dir)
         apps = list(st.get("installed_apps") or [])
         obs = list(st.get("recent_observations") or [])[-6:]
         dev_name = st.get("device_name") or "Paired Android Phone"
 
-    if not apps and not obs:
+    if not _memory_consent_enabled() or (not apps and not obs):
         return ""
     lines = [f"[PAIRED MOBILE ASSISTANT MEMORY — {dev_name}]"]
     if apps:

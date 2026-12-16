@@ -210,8 +210,13 @@ def heal_element_in_cdp(cdp: Any, intent: str, domain: str = "") -> dict[str, An
 
 
 def heal_via_cloud_vision(cdp: Any, intent: str) -> dict[str, Any] | None:
-    """Capture a lightweight viewport JPEG via CDP and query existing Cloud Gemini Vision
-    for normalized `{x_pct, y_pct}` coordinates of the requested UI control."""
+    """Use a viewport image only with screen-capture and cloud-vision consent."""
+    try:
+        from core.privacy import is_capability_enabled
+        if not is_capability_enabled("screen_process"):
+            return None
+    except Exception:
+        return None
     try:
         vp = cdp.eval_js("({w: window.innerWidth || 1200, h: window.innerHeight || 800})")
         vw = float((vp or {}).get("w") or 1200)

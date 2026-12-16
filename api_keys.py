@@ -236,11 +236,28 @@ def _config_has_tools(config) -> bool:
     return bool(getattr(config, "tools", None))
 
 
+def _require_cloud_vision_consent() -> None:
+    """Raise before any image-bearing request if opt-in is missing or unreadable."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("cloud_vision"):
+            raise PermissionError(
+                "Cloud vision is disabled in Privacy settings; no image was sent."
+            )
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError(
+            "Cloud vision consent could not be verified; no image was sent."
+        ) from exc
+
+
 def vision_generate(model, contents, fallback_model=None):
-    """Vision-specific generate_content: fast 7.5s timeout + key rotation +
-    automatic 404/429/503/timeout multi-model fallback + Groq Vision failover.
-    Prevents >25s vision stalls that previously rotated the Gemini Live WebSocket.
-    """
+    """Vision-specific cloud inference, requiring the explicit cloud-vision opt-in."""
+    _require_cloud_vision_consent()
+
+    # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
+    # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
     from google import genai          # ← kept inside vision_generate (test pin)
     import time
     raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
@@ -262,9 +279,11 @@ def vision_generate(model, contents, fallback_model=None):
     for m in seq:
         if (time.monotonic() - t_start) > 15.5:
             break
+        _require_cloud_vision_consent()
         for idx, k in enumerate(keys):
             if _is_model_cooling(k, m):
                 continue
+            _require_cloud_vision_consent()
             try:
                 client = genai.Client(
                     api_key=k,
@@ -294,7 +313,9 @@ def vision_generate(model, contents, fallback_model=None):
     if last_err is None:
         # Second pass ignoring transient cooldowns (fixes "vision_generate: no response"!)
         for m in seq[:2]:
+            _require_cloud_vision_consent()
             for k in keys[:2]:
+                _require_cloud_vision_consent()
                 try:
                     client = genai.Client(
                         api_key=k,
@@ -307,6 +328,7 @@ def vision_generate(model, contents, fallback_model=None):
                     if _is_invalid_key_error(e):
                         mark_exhausted(k)
     # Cloud fallback to Groq Llama-4 Vision when Gemini daily free-tier quota is exhausted
+    _require_cloud_vision_consent()
     try:
         import base64
         import urllib.request
@@ -325,6 +347,7 @@ def vision_generate(model, contents, fallback_model=None):
                         img_b64 = base64.b64encode(raw_d).decode("ascii")
             if img_b64 and q_txt:
                 for g_vis_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-90b-vision-preview"):
+                    _require_cloud_vision_consent()
                     try:
                         body = json.dumps({
                             "model": g_vis_model,
@@ -359,6 +382,7 @@ def vision_generate(model, contents, fallback_model=None):
                         continue
     except Exception:
         pass
+    _require_cloud_vision_consent()
     if last_err is not None:
         raise last_err
     raise RuntimeError("Vision models are temporarily cooling down; please retry in a few seconds.")

@@ -145,6 +145,7 @@ def test_v260_rich_app_specific_actions_dispatch_cleanly(monkeypatch):
 
 def test_v260_mobile_app_calibrator_and_lifelong_screen_memory(tmp_path, monkeypatch):
     from core.mobile import mobile_memory_ingestor as mmi
+    monkeypatch.setattr(mmi, "_memory_consent_enabled", lambda: True)
 
     cal_path = tmp_path / "mobile_calibration.json"
     cal_vault = tmp_path / "vault_mobile_calibration.json"

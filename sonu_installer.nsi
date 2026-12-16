@@ -7,8 +7,8 @@
 
 !define APP_NAME "Sonu AI"
 !define APP_EXE "SonuAI.exe"
-!define APP_PUBLISHER "Sonu AI Project"
-!define APP_URL "https://github.com/TitonBala/SonuAI"
+!define APP_PUBLISHER "Titon Bala"
+!define APP_URL "https://freelancertiton.me/"
 !define APP_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SonuAI"
 !define APP_INSTALL_KEY "Software\SonuAI"
 
@@ -20,13 +20,15 @@ SetCompressor /SOLID lzma
 Unicode true
 
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEFINISHPAGE_BITMAP "assets\sonuai-welcome-sidebar.bmp"
 !define MUI_HEADERIMAGE
-!define MUI_HEADERIMAGE_BITMAP "assets\installer-header.bmp"
+!define MUI_HEADERIMAGE_BITMAP "assets\sonuai-installer-header.bmp"
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_ICON "assets\sonuai.ico"
 !define MUI_UNICON "assets\sonuai.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Sonu AI"
+!define MUI_FINISHPAGE_TEXT "Sonu AI for PC + Android is installed and ready. Click Finish to open Titon Bala's developer site and launch the app."
+
+Var InstallCompleted
 
 VIProductVersion "${SONUAI_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
@@ -48,6 +50,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+    StrCpy $InstallCompleted "0"
     SetShellVarContext current
     ReadRegStr $INSTDIR HKCU "${APP_INSTALL_KEY}" "InstallDir"
     ${If} $INSTDIR == ""
@@ -57,6 +60,20 @@ Function .onInit
         ${EndIf}
         StrCpy $INSTDIR "$0\Programs\Sonu AI"
     ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+    StrCpy $InstallCompleted "1"
+FunctionEnd
+
+Function .onGUIEnd
+    ${If} $InstallCompleted == "1"
+        ; Keep CI's /S install smoke-test silent; user installs launch both targets after Finish.
+        IfSilent finish_gui_end
+        ExecShell "open" "${APP_URL}"
+        ExecShell "open" "$INSTDIR\${APP_EXE}"
+    ${EndIf}
+finish_gui_end:
 FunctionEnd
 
 Section "Sonu AI application (required)" SEC_APP
