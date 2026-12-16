@@ -77,13 +77,18 @@ def check_pre_project_clarification_needed(
     ref_arg = str(params.get("reference_path") or params.get("file") or "").strip()
     full_text = f"{title}\n{intro}".strip()
 
-    # Check if this is a Video creation request
-    is_video_req = p_kind == "video_studio"
-    if not is_video_req and not p_kind:
+    # Check if this is a Video creation request. Treat `auto` as unspecified:
+    # a default value must not bypass the required aspect-ratio/platform question.
+    is_video_req = p_kind in ("video_studio", "video", "reel", "teaser", "animation")
+    if not is_video_req and p_kind in ("", "auto"):
         try:
-            from core.studio.media_apk_engine import detect_project_modalities
-            mods = detect_project_modalities({"title": title, "intro": intro, "files": [ref_arg] if ref_arg else []})
-            is_video_req = (mods == {"video"})
+            from core.studio.domain_agents import infer_studio_project_kind
+            inferred = infer_studio_project_kind(
+                title=title,
+                brief=intro,
+                files=[ref_arg] if ref_arg else [],
+            )
+            is_video_req = inferred == "video_studio"
         except Exception:
             is_video_req = False
 

@@ -329,7 +329,7 @@ def _try_brain_pool_studio_fallback(
     except Exception:
         pass
 
-    # 2. Try Google Gemini Free-Tier Pool (`gemini-2.5-flash-lite` -> `gemini-2.5-flash`)
+    # 2. Try the Gemini text-model pool (Flash first, then Flash-Lite fallback).
     keys: list[str] = []
     try:
         import api_keys as _ak
@@ -958,7 +958,7 @@ def analyze_reference_image_for_studio(
             except Exception:
                 continue
 
-    # 2. Try Google Gemini Multimodal Vision (`gemini-2.5-flash-lite` -> `gemini-2.5-flash`)
+    # 2. Try Google Gemini Multimodal Vision using the supported 2.5 Flash endpoint.
     if not raw_json_txt and norm_bytes and _cloud_vision_enabled():
         keys: list[str] = []
         try:
@@ -980,7 +980,7 @@ def analyze_reference_image_for_studio(
                     try:
                         client = genai.Client(api_key=gkey)
                         img_part = _gtypes.Part.from_bytes(data=norm_bytes, mime_type=norm_mime)
-                        for gm in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
+                        for gm in ("gemini-2.5-flash",):
                             if not _cloud_vision_enabled():
                                 break
                             try:

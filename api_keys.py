@@ -252,6 +252,34 @@ def _require_cloud_vision_consent() -> None:
         ) from exc
 
 
+_RETIRED_VISION_MODELS = frozenset({"gemini-2.5-flash-lite"})
+
+
+def _expand_vision_model_chain(model, fallback_model=None) -> list[str]:
+    """Return a vision-capable fallback chain without the retired 2.5 Flash-Lite ID.
+
+    The Windows runtime log recorded a 404 for `gemini-2.5-flash-lite` on a new
+    account. Keep the supported Flash model first and never retry that retired
+    ID through an explicit primary or fallback argument.
+    """
+    raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
+    seq: list[str] = []
+    # The 2.5 Flash vision endpoint is the known-good baseline. Other 3.x lite
+    # aliases remain opt-in only because their multimodal availability varies.
+    for cand_m in ["gemini-2.5-flash", *raw_seq]:
+        if not cand_m:
+            continue
+        resolved = _RESOLVED_MODELS.get(cand_m, cand_m)
+        if cand_m in _RETIRED_VISION_MODELS and resolved == cand_m:
+            continue
+        if resolved in _RETIRED_VISION_MODELS or resolved in seq:
+            continue
+        if resolved in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") and resolved != model:
+            continue
+        seq.append(resolved)
+    return seq
+
+
 def vision_generate(model, contents, fallback_model=None):
     """Vision-specific cloud inference, requiring the explicit cloud-vision opt-in."""
     _require_cloud_vision_consent()
@@ -260,16 +288,7 @@ def vision_generate(model, contents, fallback_model=None):
     # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
     from google import genai          # ← kept inside vision_generate (test pin)
     import time
-    raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
-    # Prioritize real production Gemini 2.5 vision models first; skip retired/draft 3.x-lite aliases
-    # unless explicitly passed as `model` (keeps total worst-case latency < 14s so Live WS stays alive!).
-    seq: list[str] = []
-    for cand_m in ["gemini-2.5-flash", "gemini-2.5-flash-lite"] + raw_seq:
-        if not cand_m or cand_m in seq:
-            continue
-        if cand_m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") and cand_m != model:
-            continue
-        seq.append(cand_m)
+    seq = _expand_vision_model_chain(model, fallback_model)
     last_err = None
     keys = get_all_keys()
     if not keys:

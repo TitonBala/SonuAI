@@ -69,14 +69,86 @@ def _lifelong_paths() -> tuple[Path, Path | None]:
     return db_path, backup_dir
 
 
+def backup_lifelong_memory() -> dict:
+    """Create a forced, verified local memory snapshot without changing or deleting memory.
+
+    Production backups stay in the existing `.Sonu_AI/backups` vault. Test/temporary
+    storage deliberately returns `backup unavailable` rather than escaping its isolation.
+    """
+    from memory.lifelong_engine import (
+        MAX_ROLLING_BACKUPS,
+        _LAST_BACKUP_ERROR,
+        create_rolling_backup,
+    )
+    db_path, backup_dir = _lifelong_paths()
+    if backup_dir is None:
+        return {"ok": False, "error": "Local backup storage is disabled for this temporary/test data root."}
+    if not db_path.is_file():
+        return {"ok": False, "error": "No saved lifelong-memory database exists yet."}
+
+    snapshot = create_rolling_backup(db_path, backup_dir, force=True)
+    if snapshot is None:
+        return {
+            "ok": False,
+            "error": _LAST_BACKUP_ERROR.get(str(db_path), "Snapshot could not be created."),
+        }
+    try:
+        snapshots = sorted(
+            Path(backup_dir).glob("lifelong_backup_*.db.gz"),
+            key=lambda p: (p.stat().st_mtime, p.name),
+            reverse=True,
+        )
+        return {
+            "ok": True,
+            "path": str(snapshot),
+            "name": snapshot.name,
+            "bytes": snapshot.stat().st_size,
+            "count": len(snapshots),
+            "max_backups": MAX_ROLLING_BACKUPS,
+            "verified": True,
+        }
+    except OSError as exc:
+        return {"ok": False, "error": f"Snapshot was written but status could not be read: {exc}"}
+
+
+def lifelong_memory_backup_status() -> dict:
+    """Return metadata for the current rolling-backup set; never restore or delete files."""
+    from memory.lifelong_engine import MAX_ROLLING_BACKUPS
+    db_path, backup_dir = _lifelong_paths()
+    if backup_dir is None:
+        return {"ok": False, "error": "Local backup storage is disabled for this temporary/test data root."}
+    snapshots = sorted(
+        Path(backup_dir).glob("lifelong_backup_*.db.gz"),
+        key=lambda p: (p.stat().st_mtime, p.name),
+        reverse=True,
+    )
+    if not snapshots:
+        return {"ok": True, "count": 0, "max_backups": MAX_ROLLING_BACKUPS, "latest": ""}
+    latest = snapshots[0]
+    return {
+        "ok": True,
+        "count": len(snapshots),
+        "max_backups": MAX_ROLLING_BACKUPS,
+        "latest": latest.name,
+        "bytes": latest.stat().st_size,
+        "db_exists": db_path.is_file(),
+    }
+
+
 def force_lifelong_backup_and_gc() -> dict:
-    """Run self-cleaning garbage collection + create a verified `.db.gz` snapshot inside
-    the hidden `C:\\Users\\<User>\\.Sonu_AI\\backups` vault (pruning old backups > 3)."""
+    """Snapshot the current vault, run maintenance, and snapshot again if GC changes rows."""
     from memory.lifelong_engine import create_rolling_backup, run_lifelong_gc
     db_path, backup_dir = _lifelong_paths()
-    stats = run_lifelong_gc(db_path, backup_dir)
     snap = create_rolling_backup(db_path, backup_dir, force=True)
+    stats = run_lifelong_gc(db_path, backup_dir)
+    if any(int(stats.get(k, 0) or 0) for k in (
+        "expired_deleted", "stale_notes_deleted", "distilled_into_chapters"
+    )):
+        post_gc_snap = create_rolling_backup(db_path, backup_dir, force=True)
+        if post_gc_snap is not None:
+            snap = post_gc_snap
     stats["backup_path"] = str(snap) if snap else ""
+    stats["backup_ok"] = bool(snap)
     return stats
 
 # ── Per-character memory scope ───────────────────────────────────────────────

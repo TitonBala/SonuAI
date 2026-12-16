@@ -190,6 +190,7 @@ CHUNK_SIZE          = 1024
 ECHO_TAIL_S         = 0.85  # mic silence after physical speaker finish
 ECHO_TAIL_S_FAST    = 0.58  # fast-handoff laptop-safe tail (Settings §7, default)
 SCREEN_WATCH_S      = 2.5   # live-screen frame every N seconds (agent ON)
+FRAME_TIMEOUT_S     = 8.0   # Live video-send deadline; must exist before send coroutine creation
 SCREEN_WATCH_WIDTH  = 1280  # HD downscale width for live frames
 SCREEN_WATCH_Q      = 72    # crisp JPEG quality for live frames
                             # (echo drain — v1.5.1: 1.0 s swallowed the
@@ -1037,7 +1038,7 @@ TOOL_DECLARATIONS = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
+                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey (or hotkeys) | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
                 "text":        {"type": "STRING", "description": "Text to type or paste"},
                 "x":           {"type": "INTEGER", "description": "X coordinate"},
                 "y":           {"type": "INTEGER", "description": "Y coordinate"},
@@ -1241,6 +1242,22 @@ TOOL_DECLARATIONS = [
                 "value": {"type": "STRING", "description": "Concise value in English (e.g. Alex, pizza, older sister)"},
             },
             "required": ["category", "key", "value"]
+        }
+    },
+    {
+        "name": "memory_backup",
+        "description": (
+            "Create and verify a compressed local backup of saved lifelong memory, or check the "
+            "rolling-backup status. Backups stay inside SonuAI's existing local memory vault; "
+            "this tool never restores, exports, or deletes memory. Use only when the user asks "
+            "to back up or check memory backups."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "create (default) | status"}
+            },
+            "required": []
         }
     },
     {
@@ -3432,6 +3449,27 @@ class SonuAILive:
             from memory.memory_manager import clear_memory
             return clear_memory(args.get("category", ""))
 
+        def _backup_memory(args):
+            from memory.memory_manager import backup_lifelong_memory, lifelong_memory_backup_status
+            action = str((args or {}).get("action") or "create").strip().lower()
+            if action in ("status", "list", "check"):
+                status = lifelong_memory_backup_status()
+                if not status.get("ok"):
+                    return f"Memory backup status unavailable: {status.get('error', 'unknown error')}"
+                if not int(status.get("count", 0) or 0):
+                    return "No lifelong-memory backup exists yet. Ask me to create one."
+                return (
+                    f"Memory backup status: {status['count']}/{status['max_backups']} local snapshots; "
+                    f"latest {status['latest']} ({status['bytes']} bytes)."
+                )
+            result = backup_lifelong_memory()
+            if not result.get("ok"):
+                return f"Memory backup failed: {result.get('error', 'unknown error')}"
+            return (
+                f"Verified local memory backup created: {result['name']} "
+                f"({result['bytes']} bytes; {result['count']}/{result['max_backups']} retained)."
+            )
+
         def _wake(args):
             from actions.wake_word import wake_word as wake_word_action
             return wake_word_action(parameters=args, player=ui)
@@ -3443,6 +3481,13 @@ class SonuAILive:
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = backup_lifelong_memory()
+                    if not backup_result.get("ok"):
+                        return f"Saved, but no verified local backup was created: {backup_result.get('error', 'unknown error')}"
+                except Exception as backup_exc:
+                    return f"Saved, but memory backup failed: {str(backup_exc)[:120]}"
             return "ok"
 
         def _set_mode(args):
@@ -3601,6 +3646,7 @@ class SonuAILive:
             "clipboard":         (_lazy("actions.clipboard", "clipboard_action", player=ui), 45),
             "vision_gesture":    (_lazy("actions.vision_gesture", "vision_gesture", player=ui, speak=speak), 120),
             "recall_memory":     (_recall, 20),
+            "memory_backup":     (_backup_memory, 30),
             "forget_memory":     (_forget, 10),
             "clear_memory":      (_clear_mem, 10),
             "game_updater":      (_lazy("actions.game_updater", "game_updater", player=ui, speak=speak), 120),
@@ -3944,14 +3990,28 @@ class SonuAILive:
             category = args.get("category", "notes")
             key      = args.get("key", "")
             value    = args.get("value", "")
+            save_result = "ok"
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = await asyncio.to_thread(backup_lifelong_memory)
+                    if backup_result.get("ok"):
+                        self.ui.write_log("TOOL: Memory Backup · Saved fact and verified local snapshot")
+                    else:
+                        detail = backup_result.get("error", "not available")
+                        save_result = f"Saved, but no verified local backup was created: {detail}"
+                        self.ui.write_log(f"ERR: Memory backup · {detail}")
+                except Exception as backup_exc:
+                    detail = str(backup_exc)[:120]
+                    save_result = f"Saved, but memory backup failed: {detail}"
+                    self.ui.write_log(f"ERR: Memory backup · {detail}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
                 id=fc.id, name=name,
-                response={"result": "ok", "silent": True}
+                response={"result": save_result, "silent": True}
             )
 
         # ── set_mode / set_mood / set_voice: persist style across sessions ──

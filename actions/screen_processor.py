@@ -372,7 +372,7 @@ def _analyze_image_text(
     image_bytes: bytes,
     mime_type: str,
     user_text: str,
-    model: str = "gemini-2.5-flash-lite",
+    model: str = "gemini-2.5-flash",
     angle: str = "screen",
 ) -> str:
     """Synchronous vision: send image + question to Gemini, return the text answer.

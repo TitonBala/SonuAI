@@ -80,7 +80,7 @@ DEFAULT_STUDIO_AGENT_CONFIGS: dict[str, dict[str, Any]] = {
     "social": {
         "name": "Dedicated Social Media Publishing Agent",
         "goal": "Prepare high-converting Bangla/Hindi/English social captions, hashtags, messages, emails, and folder-media post packages via Google Gemini (Primary + Vision) + Groq API, and publish ONLY after explicit user permission.",
-        "preferred_model": "gemini-2.5-flash-lite",
+        "preferred_model": "gemini-2.5-flash",
         "provider_hub": "google+groq",
         "temperature": 0.6,
         "gpu_required": False,
@@ -111,6 +111,24 @@ def save_studio_agent_configs(cfg: dict[str, dict[str, Any]], path: Path | None 
         if k in merged and isinstance(v, dict):
             merged[k].update(v)
     p.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def infer_studio_project_kind(title: str = "", brief: str = "", files: list[str] | None = None) -> str:
+    """Infer only unambiguous image/video project kinds; leave software and unclear requests alone.
+
+    This is used before the Project Manager creates a workspace so a request to make a
+    video cannot inherit the kind of an unrelated, previously selected image project.
+    """
+    try:
+        domain, _ = classify_primary_domain({
+            "title": str(title or ""),
+            "intro": str(brief or ""),
+            "project_kind": "auto",
+            "files": list(files or []),
+        })
+    except Exception:
+        return ""
+    return {"image": "image_studio", "video": "video_studio"}.get(domain, "")
 
 
 def classify_primary_domain(project: dict) -> tuple[str, bool]:

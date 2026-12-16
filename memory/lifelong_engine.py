@@ -26,6 +26,7 @@ import calendar
 import ctypes
 import gzip
 import json
+import logging
 import math
 import os
 import re
@@ -52,8 +53,10 @@ BACKUP_MIN_INTERVAL_SEC = 600.0  # Auto-backup throttle (10 min) during normal c
 
 _DB_LOCK = threading.RLock()
 _LAST_BACKUP_MONO: dict[str, float] = {}
+_LAST_BACKUP_ERROR: dict[str, str] = {}
 _LAST_GC_MONO: dict[str, float] = {}
 _QUERY_EMBED_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_LOG = logging.getLogger(__name__)
 
 # Ephemeral operational noise that should NEVER pollute long-term memory
 _TRIVIAL_EPHEMERAL_RE = re.compile(
@@ -439,39 +442,71 @@ def create_rolling_backup(
     force: bool = False,
     max_backups: int = MAX_ROLLING_BACKUPS,
 ) -> Path | None:
-    """Create an atomic SQLite online backup compressed with gzip inside `.Sonu_AI/backups/`,
-    then immediately delete any backups older than `max_backups`."""
-    if backup_dir is None or not db_path.exists():
+    """Create and verify an atomic SQLite online snapshot in the local backup directory.
+
+    `None` means backup is disabled, the interval has not elapsed, or creation failed;
+    failures are retained in `_LAST_BACKUP_ERROR` and logged rather than silently lost.
+    """
+    db_path = Path(db_path)
+    if backup_dir is None or not db_path.is_file():
         return None
 
     key = str(db_path)
-    now_m = time.monotonic()
-    if not force and (now_m - _LAST_BACKUP_MONO.get(key, 0.0)) < BACKUP_MIN_INTERVAL_SEC:
-        return None
-
     with _DB_LOCK:
-        backup_dir.mkdir(parents=True, exist_ok=True)
+        now_m = time.monotonic()
+        if not force and (now_m - _LAST_BACKUP_MONO.get(key, 0.0)) < BACKUP_MIN_INTERVAL_SEC:
+            return None
+
+        backup_dir = Path(backup_dir)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         raw_tmp = backup_dir / f".snap_{stamp}.tmp"
         gz_tmp = backup_dir / f".snap_{stamp}.db.gz.tmp"
         final_gz = backup_dir / f"lifelong_backup_{stamp}.db.gz"
+        src_conn = None
+        dst_conn = None
         try:
+            backup_dir.mkdir(parents=True, exist_ok=True)
             src_conn = sqlite3.connect(str(db_path), timeout=10.0)
             dst_conn = sqlite3.connect(str(raw_tmp), timeout=10.0)
-            with dst_conn:
-                src_conn.backup(dst_conn)
+            src_conn.backup(dst_conn)
+            check = dst_conn.execute("PRAGMA quick_check;").fetchone()
+            if not check or str(check[0]).lower() != "ok":
+                raise sqlite3.DatabaseError("the SQLite snapshot failed PRAGMA quick_check")
             dst_conn.close()
+            dst_conn = None
             src_conn.close()
+            src_conn = None
 
             with open(raw_tmp, "rb") as f_in, gzip.open(gz_tmp, "wb", compresslevel=6) as f_out:
                 shutil.copyfileobj(f_in, f_out)
+            # Read to EOF before publishing so a truncated gzip stream/CRC error
+            # can never be mistaken for a healthy rolling backup.
+            with gzip.open(gz_tmp, "rb") as f_check:
+                while f_check.read(1024 * 1024):
+                    pass
+            if not gz_tmp.is_file() or gz_tmp.stat().st_size <= 0:
+                raise OSError("the compressed snapshot is empty")
+
             os.replace(gz_tmp, final_gz)
-            _LAST_BACKUP_MONO[key] = now_m
+            _LAST_BACKUP_MONO[key] = time.monotonic()
+            _LAST_BACKUP_ERROR.pop(key, None)
             prune_old_backups(backup_dir, max_backups=max_backups)
             return final_gz
-        except Exception:
+        except Exception as exc:
+            _LAST_BACKUP_ERROR[key] = f"{type(exc).__name__}: {exc}"
+            _LOG.warning("Could not create lifelong memory backup for %s: %s", db_path, exc)
             return None
         finally:
+            if dst_conn is not None:
+                try:
+                    dst_conn.close()
+                except Exception:
+                    pass
+            if src_conn is not None:
+                try:
+                    src_conn.close()
+                except Exception:
+                    pass
             raw_tmp.unlink(missing_ok=True)
             gz_tmp.unlink(missing_ok=True)
 

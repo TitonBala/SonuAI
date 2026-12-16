@@ -519,7 +519,7 @@ def computer_control(
       click         : Click at coordinates or on image
       double_click  : Double click
       right_click   : Right click
-      hotkey        : Key combination (e.g. ctrl+c)
+      hotkey / hotkeys : Key combination (e.g. ctrl+c)
       press         : Single key press
       scroll        : Scroll up/down/left/right
       move          : Move mouse to coordinates
@@ -600,7 +600,7 @@ def computer_control(
                 y2=int(parameters.get("y2", 0))
             )
 
-        elif action == "hotkey":
+        elif action in ("hotkey", "hotkeys"):
             keys = (
                 parameters.get("keys")
                 or parameters.get("hotkey")
