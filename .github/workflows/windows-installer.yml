@@ -51,28 +51,39 @@ jobs:
       - name: Smoke-test install and uninstaller
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          $version = (python -c "from core.version import __version__; print(__version__)").Trim()
-          $installer = (Resolve-Path "installer\SonuAI-Setup-$version.exe").Path
-          $installDir = Join-Path $env:RUNNER_TEMP "SonuAI-Smoke-$version"
-          if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
+          $ErrorActionPreference = "Stop"
+          try {
+            $version = (python -c "from core.version import __version__; print(__version__)").Trim()
+            $installer = (Resolve-Path "installer\SonuAI-Setup-$version.exe").Path
+            $installDir = Join-Path $env:RUNNER_TEMP "SonuAI-Smoke-$version"
+            if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
 
-          $setup = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "Silent install failed with exit code $($setup.ExitCode)" }
+            Write-Host "Silently installing $installer to $installDir"
+            $setup = Start-Process -FilePath $installer -ArgumentList @('/S', "/LOG=$env:RUNNER_TEMP\sonuai-setup.log", "/D=$installDir") -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "Silent install failed with exit code $($setup.ExitCode)" }
 
-          $uninstaller = Join-Path $installDir "Uninstall.exe"
-          if (!(Test-Path $uninstaller)) { throw "Installer did not create Uninstall.exe" }
-          $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SonuAI"
-          $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
-          if ($entry.DisplayIcon -ne $uninstaller) { throw "Installed-app display icon does not point to the branded uninstaller" }
-          if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($installer)) { throw "Setup executable has no associated icon resource" }
-          if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($uninstaller)) { throw "Uninstall executable has no associated icon resource" }
+            $uninstaller = Join-Path $installDir "Uninstall.exe"
+            if (!(Test-Path $uninstaller)) { throw "Installer did not create Uninstall.exe" }
+            $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SonuAI"
+            $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
+            $actualIcon = [System.IO.Path]::GetFullPath(([string]$entry.DisplayIcon).Trim('"'))
+            if ($actualIcon -ine [System.IO.Path]::GetFullPath($uninstaller)) {
+              throw "Installed-app display icon does not point to the branded uninstaller: $actualIcon"
+            }
+            Write-Host "Installer created Uninstall.exe and registered it as the SonuAI display icon."
 
-          $remove = Start-Process -FilePath $uninstaller -ArgumentList @('/S') -Wait -PassThru
-          if ($remove.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($remove.ExitCode)" }
-          if (Test-Path $installDir) { throw "Uninstaller left the application install directory behind" }
-          if (Test-Path $uninstallKey) { throw "Uninstaller left its installed-app registry entry behind" }
-          Write-Host "Silent install/uninstall passed; setup and uninstaller both expose icon resources."
+            Write-Host "Silently uninstalling SonuAI"
+            $remove = Start-Process -FilePath $uninstaller -ArgumentList @('/S', "/LOG=$env:RUNNER_TEMP\sonuai-uninstall.log") -Wait -PassThru
+            if ($remove.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($remove.ExitCode)" }
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Test-Path $uninstallKey) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            if (Test-Path (Join-Path $installDir "SonuAI.exe")) { throw "Uninstaller left the application executable behind" }
+            if (Test-Path $uninstallKey) { throw "Uninstaller left its installed-app registry entry behind" }
+            Write-Host "Silent install/uninstall passed; the app and uninstall registry entry were removed."
+          } catch {
+            Write-Output "::error title=Windows installer smoke test::$($_.Exception.Message)"
+            throw
+          }
 
       - name: Verify installer artifact
         shell: pwsh

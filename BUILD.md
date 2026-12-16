@@ -41,7 +41,8 @@ outside the install directory and is not removed by the uninstaller.
 
 The output is `installer\SonuAI-Setup-2.7.6.exe`. The GitHub Actions workflow
 `.github/workflows/windows-installer.yml` builds the onedir app and installer on
-a Windows runner for pull requests, verifies the EXE, and uploads it as the
+a Windows runner for pull requests, verifies the EXE, smoke-tests install and
+uninstall, and uploads it as the
 `SonuAI-V2.7.6-Windows-Installer` artifact (retained for 14 days). You can also
 start it manually from the repository's Actions tab. The Linux development
 container cannot compile or interactively test Windows installation and
