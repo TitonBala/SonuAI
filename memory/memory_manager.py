@@ -1,0 +1,726 @@
+"""
+memory_manager.py — SonuAI Hafıza Sistemi
+============================================
+Düzeltmeler:
+  - _MEMORY_EVERY_N_TURNS: 3 → 1 (her turda kontrol)
+  - Stage 1 YES/NO check daha geniş kriterlere sahip
+  - Extraction prompt daha kapsamlı ve agresif
+  - Projeleri, favori şeyleri, arkadaşları daha iyi yakalar
+"""
+from core.storage.paths import get_memory_dir, get_user_data_dir
+
+import json
+import os
+import re
+from datetime import datetime
+from threading import Lock
+from pathlib import Path
+import sys
+
+
+def get_base_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return Path(__file__).resolve().parent.parent
+
+
+DEFAULT_BASE_DIR = get_base_dir()
+BASE_DIR         = DEFAULT_BASE_DIR
+MEMORY_PATH      = get_memory_dir() / "long_term.json"
+_lock            = Lock()
+MAX_VALUE_LENGTH = 400
+
+
+def _active_scope_name() -> str:
+    return str(_SCOPE).strip() if _SCOPE else "global"
+
+
+def _lifelong_paths() -> tuple[Path, Path | None]:
+    from memory.lifelong_engine import (
+        import_legacy_sqlite_database,
+        migrate_legacy_json_if_needed,
+        resolve_active_db_and_vault,
+    )
+    db_path, backup_dir = resolve_active_db_and_vault(BASE_DIR, MEMORY_PATH, DEFAULT_BASE_DIR)
+    import_legacy_sqlite_database(get_memory_dir() / "lifelong_memory.db", db_path)
+    try:
+        memory_root = get_memory_dir().resolve(strict=False)
+        current_path = MEMORY_PATH.resolve(strict=False)
+        current_path.relative_to(memory_root)
+        legacy_root = get_user_data_dir()
+    except (OSError, ValueError):
+        # Tests and callers that deliberately redirect MEMORY_PATH stay isolated
+        # in their own base directory instead of touching the real user vault.
+        legacy_root = BASE_DIR
+    migrate_legacy_json_if_needed(db_path, legacy_root, backup_dir)
+    return db_path, backup_dir
+
+
+def force_lifelong_backup_and_gc() -> dict:
+    """Run self-cleaning garbage collection + create a verified `.db.gz` snapshot inside
+    the hidden `C:\\Users\\<User>\\.Sonu_AI\\backups` vault (pruning old backups > 3)."""
+    from memory.lifelong_engine import create_rolling_backup, run_lifelong_gc
+    db_path, backup_dir = _lifelong_paths()
+    stats = run_lifelong_gc(db_path, backup_dir)
+    snap = create_rolling_backup(db_path, backup_dir, force=True)
+    stats["backup_path"] = str(snap) if snap else ""
+    return stats
+
+# ── Per-character memory scope ───────────────────────────────────────────────
+# Each companion character gets its OWN long_term.json so memories never leak
+# between characters.  scope None (default) keeps the legacy single file.
+_SCOPE: str | None = None
+
+
+def set_character_scope(character) -> None:
+    """Point load/save at memory/characters/<id>/long_term.json.
+    None / "" → back to the legacy memory/long_term.json."""
+    global MEMORY_PATH, _SCOPE
+    scope = str(character or "").strip()
+    if scope and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", scope):
+        raise ValueError("character scope must be a simple identifier")
+    _SCOPE = scope or None
+    if _SCOPE:
+        MEMORY_PATH = get_memory_dir() / "characters" / _SCOPE / "long_term.json"
+    else:
+        MEMORY_PATH = get_memory_dir() / "long_term.json"
+
+
+def get_character_scope():
+    return _SCOPE
+
+
+def ensure_character_memory(character, seed: dict | None = None) -> None:
+    """Create (if needed) the memory file for `character`, optionally seeding
+    identity/preferences into it.  Restores nothing — caller manages scope."""
+    if not character:
+        return
+    set_character_scope(character)
+    if seed:
+        update_memory(seed)
+    else:
+        save_memory(load_memory())          # creates the file via save
+
+# Values that look like secrets are never stored — passwords, API keys,
+# bearer tokens, credit-card-ish numbers, etc.
+# Keys are matched broadly (token/auth/session/cookie/credential as a word);
+# values are matched only on high-signal secret shapes to avoid false
+# positives like "I booked a session with the dentist".
+_SECRET_KEY_RE = re.compile(
+    r"(?i)(api[_-]?key|secret|password|passwd|bearer|authorization|"
+    r"client[_-]?secret|access[_-]?token|refresh[_-]?token|"
+    r"(^|[^a-z])(token|auth|session|cookie|credential|id[_-]?token|"
+    r"app[_-]?password|client[_-]?id)([^a-z]|$))"
+)
+_SECRET_VAL_RE = re.compile(
+    r"(?i)(AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z]{16,}|"
+    r"AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|"
+    r"(api[_-]?key|secret|password|bearer|authorization|access[_-]?token)"
+    r"[=: ]+[^\s]{6,})"
+)
+
+
+def _empty_memory() -> dict:
+    return {
+        "identity":      {},
+        "preferences":   {},
+        "projects":      {},
+        "relationships": {},
+        "wishes":        {},
+        "notes":         {}
+    }
+
+
+def load_memory() -> dict:
+    if not MEMORY_PATH.exists():
+        # Seamless Lifelong Restore: if app folder was updated/re-extracted without
+        # reinstalling Windows, rehydrate active facts from `C:\Users\<User>\.Sonu_AI\lifelong_memory.db`!
+        try:
+            from memory.lifelong_engine import load_active_dict_from_db
+            db_path, backup_dir = _lifelong_paths()
+            restored = load_active_dict_from_db(db_path, _active_scope_name(), backup_dir)
+            if any(restored.values()):
+                save_memory(restored)
+                return restored
+        except Exception:
+            pass
+        return _empty_memory()
+
+    with _lock:
+        try:
+            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                base = _empty_memory()
+                for key in base:
+                    if key not in data:
+                        data[key] = {}
+                return data
+            return _empty_memory()
+        except Exception as e:
+            print(f"[Memory] ⚠️ Load error: {e}")
+            return _empty_memory()
+
+
+def save_memory(memory: dict) -> None:
+    if not isinstance(memory, dict):
+        return
+    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with _lock:
+        tmp = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(memory, indent=2, ensure_ascii=False),
+            encoding="utf-8"
+        )
+        os.replace(tmp, MEMORY_PATH)
+
+
+def _truncate_value(val: str, key: str = "") -> str:
+    limit = 1600 if key in ("latest_session_context", "active_commitments_summary") else MAX_VALUE_LENGTH
+    if isinstance(val, str) and len(val) > limit:
+        return val[:limit].rstrip() + "…"
+    return val
+
+
+def _recursive_update(target: dict, updates: dict) -> bool:
+    changed = False
+    for key, value in updates.items():
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+
+        if isinstance(value, dict) and "value" not in value:
+            if key not in target or not isinstance(target[key], dict):
+                target[key] = {}
+                changed = True
+            if _recursive_update(target[key], value):
+                changed = True
+        else:
+            if isinstance(value, dict) and "value" in value:
+                new_val = _truncate_value(str(value["value"]), str(key))
+            else:
+                new_val = _truncate_value(str(value), str(key))
+
+            if _SECRET_KEY_RE.search(str(key)) or _SECRET_VAL_RE.search(str(value)):
+                continue
+
+            entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
+            existing = target.get(key, {})
+            if not isinstance(existing, dict) or existing.get("value") != new_val:
+                target[key] = entry
+                changed = True
+
+    return changed
+
+
+def _extract_sanitized_nested(updates: dict) -> dict[str, dict[str, dict]]:
+    """Normalize `memory_update` into `{cat: {key: {'value': ...}}}` while stripping secrets."""
+    out: dict[str, dict[str, dict]] = {}
+    for cat_key, cat_val in (updates or {}).items():
+        if not isinstance(cat_val, dict):
+            continue
+        for k, v in cat_val.items():
+            if v is None:
+                continue
+            raw_v = v.get("value") if isinstance(v, dict) and "value" in v else v
+            if isinstance(raw_v, dict):
+                continue
+            val_s = _truncate_value(str(raw_v).strip())
+            if not val_s:
+                continue
+            if _SECRET_KEY_RE.search(str(k)) or _SECRET_VAL_RE.search(val_s):
+                continue
+            out.setdefault(str(cat_key), {})[str(k)] = {"value": val_s}
+    return out
+
+
+def update_memory(memory_update: dict, context_snippet: str = "") -> dict:
+    if not isinstance(memory_update, dict) or not memory_update:
+        return load_memory()
+
+    memory = load_memory()
+    # v2.2.0 Contradiction Resolver on JSON layer: remove conflicting synonymous slot keys
+    try:
+        from memory.lifelong_engine import canonicalize_fact_slot
+        for cat_k, cat_v in (memory_update or {}).items():
+            if isinstance(cat_v, dict) and isinstance(memory.get(cat_k), dict):
+                for new_k in list(cat_v.keys()):
+                    _, aliases = canonicalize_fact_slot(str(cat_k), str(new_k))
+                    if len(aliases) > 1:
+                        for old_k in list(memory[cat_k].keys()):
+                            if old_k != new_k and str(old_k).strip().lower() in aliases:
+                                memory[cat_k].pop(old_k, None)
+    except Exception:
+        pass
+    if _recursive_update(memory, memory_update):
+        prune_memory(memory)
+        save_memory(memory)
+        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+
+    # Persist into 4-Layer Lifelong SQLite Engine (with Temporal Versioning + Auto-GC + C:\.Sonu_AI Backup)
+    try:
+        clean_nested = _extract_sanitized_nested(memory_update)
+        if clean_nested:
+            from memory.lifelong_engine import upsert_facts_batch
+            db_path, backup_dir = _lifelong_paths()
+            upsert_facts_batch(
+                db_path,
+                _active_scope_name(),
+                clean_nested,
+                backup_dir=backup_dir,
+                context_snippet=context_snippet,
+            )
+    except Exception as e:
+        print(f"[Memory] ⚠️ Lifelong DB sync warning: {e}")
+
+    return memory
+
+
+def prune_memory(memory: dict, cap: int = 40) -> None:
+    """Keep long_term.json from growing unboundedly — cap entries per category,
+    keeping the most recently updated ones."""
+    if not isinstance(memory, dict):
+        return
+    for cat_name, cat in memory.items():
+        if not isinstance(cat, dict):
+            continue
+        if len(cat) <= cap:
+            continue
+        newest = sorted(
+            cat.items(),
+            key=lambda kv: str(kv[1].get("updated", "")) if isinstance(kv[1], dict) else "",
+            reverse=True,
+        )[:cap]
+        memory[cat_name] = dict(newest)
+        print(f"[Memory] ✂️ Pruned {cat_name}: kept {cap} most recent entries")
+
+
+_PERSONAL_FACT_RE = None
+
+
+def _looks_like_pure_command(user_text: str) -> bool:
+    """Fast 0ms local pre-filter so pure operational commands ('হ্যাঁ', 'ভলিউম বাড়াও',
+    'open whatsapp', 'pause video') don't burn LLM quota on every turn."""
+    global _PERSONAL_FACT_RE
+    import re
+    u = (user_text or "").strip().lower()
+    if len(u) < 7:
+        return True
+    if _PERSONAL_FACT_RE is None:
+        _PERSONAL_FACT_RE = re.compile(
+            r"(\bmy\b|\bi am\b|\bi'm\b|\bi like\b|\bi love\b|\bi hate\b|\bi want\b|\bi live\b|"
+            r"\bi work\b|\bname is\b|\bbirthday\b|\bfavorite\b|\bfriend\b|\bwife\b|\bhusband\b|"
+            r"\bproject\b|\bremember\b|আমার|আমি|ভালোবাসি|পছন্দ|নাম|বাড়ি|থাকি|কাজ করি|বন্ধু|জন্মদিন|মনে রেখো|"
+            r"मेरा|मेरी|मेरे|मैं|मुझे|पसंद|प्यार|नाम|घर|रहता|रहती|काम|दोस्त|जन्मदिन|याद)",
+            re.IGNORECASE,
+        )
+    if _PERSONAL_FACT_RE.search(u):
+        return False
+    if len(u.split()) <= 6:
+        return True
+    return False
+
+
+def should_extract_memory(user_text: str, assistant_text: str, api_key: str) -> bool:
+    """
+    Stage 1: Hızlı YES/NO kontrolü.
+    Öncekinden daha geniş kriterler — favori şeyler, projeler, arkadaşlar da dahil.
+    """
+    try:
+        if _looks_like_pure_command(user_text):
+            return False
+        # Dual-provider: when agent-brain = Grok, use it for this check;
+        # on any failure fall through to the Google path below (zero-harm).
+        try:
+            from providers import route
+            if route("agent_text") == "groq":
+                from providers import grok_chat  # Groq-backed
+                _combined0 = f"User: {user_text[:300]}\nSonuAI: {assistant_text[:200]}"
+                _prompt0 = (
+                    "Does this conversation contain ANY of the following?\n"
+                    "- Personal facts (name, age, city, job, birthday, nationality)\n"
+                    "- Preferences or favorites\n"
+                    "- Active projects or goals\n"
+                    "- People in the user's life\n"
+                    "- Future plans\n"
+                    "- Any other fact worth remembering long-term\n\n"
+                    "Reply only YES or NO.\n\nConversation:\n" + _combined0
+                )
+                _r = grok_chat(_prompt0, timeout=30.0)
+                return "YES" in (_r.text or "").upper()
+        except Exception:
+            pass
+
+        from api_keys import generate_with_retry
+
+        # Her iki tarafı da gönder — SonuAI'nin söyledikleri de bilgi içerebilir
+        combined = f"User: {user_text[:300]}\nSonuAI: {assistant_text[:200]}"
+
+        prompt = (
+            "Does this conversation contain ANY of the following?\n"
+            "- Personal facts (name, age, city, job, birthday, nationality)\n"
+            "- Preferences or favorites (food, color, music, sport, game, film, book, etc.)\n"
+            "- Active projects or goals the user is working on\n"
+            "- People in the user's life (friends, family, partner, colleagues)\n"
+            "- Things the user wants to do or buy in the future\n"
+            "- Any other fact worth remembering long-term\n\n"
+            "Reply only YES or NO.\n\nConversation:\n"
+            f"{combined}"
+        )
+        check = generate_with_retry("gemini-2.5-flash-lite", prompt)
+        return "YES" in (check.text or "").upper()
+    except Exception:
+        return False
+
+
+def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
+    """
+    Stage 2: Detaylı çıkarım. Her iki tarafı da analiz eder.
+    """
+    try:
+        # Dual-provider: Grok first when routed; any failure → Google path.
+        try:
+            from providers import route
+            if route("agent_text") == "groq":
+                from providers import grok_chat  # Groq-backed
+                _combined1 = f"User: {user_text[:500]}\nSonuAI: {assistant_text[:300]}"
+                _prompt1 = (
+                    "Extract ALL memorable personal facts from this conversation. "
+                    "Any language. Return ONLY valid JSON. Use {} if nothing.\n\n"
+                    "Categories: identity, preferences, projects, relationships, "
+                    "wishes, notes. Use concise English values.\n\nConversation:\n"
+                    + _combined1
+                )
+                _r1 = grok_chat(_prompt1, timeout=45.0)
+                import json as _json
+                try:
+                    _txt = (_r1.text or "").strip()
+                    _txt = _txt[_txt.find("{"): _txt.rfind("}") + 1] if "{" in _txt else "{}"
+                    _parsed = _json.loads(_txt)
+                    if isinstance(_parsed, dict):
+                        return _parsed
+                except Exception:
+                    pass  # fall through to Google
+        except Exception:
+            pass
+
+        from api_keys import generate_with_retry
+
+        combined = f"User: {user_text[:500]}\nSonuAI: {assistant_text[:300]}"
+
+        prompt = (
+            "Extract ALL memorable personal facts from this conversation. Any language.\n"
+            "Return ONLY valid JSON. Use {} if truly nothing is worth saving.\n\n"
+            "Category guide:\n"
+            "  identity      → name, age, birthday, city, country, job, school, nationality, language\n"
+            "  preferences   → ANY favorite or preferred thing:\n"
+            "                  favorite_food, favorite_color, favorite_music, favorite_film,\n"
+            "                  favorite_game, favorite_sport, favorite_book, favorite_artist,\n"
+            "                  favorite_country, hobbies, interests, dislikes, etc.\n"
+            "  projects      → projects being built, ongoing work, goals, ideas in progress\n"
+            "                  (e.g. sonuai: 'Building a personal AI assistant')\n"
+            "  relationships → people mentioned: friends, family, partner, colleagues\n"
+            "                  (e.g. best_friend_ali: 'Best friend, met in university')\n"
+            "  wishes        → future plans, things to buy, travel plans, dreams\n"
+            "  notes         → anything else worth remembering (habits, schedule, etc.)\n\n"
+            "IMPORTANT:\n"
+            "- Be LIBERAL: if something MIGHT be worth remembering, include it.\n"
+            "- Extract from BOTH user and SonuAI turns.\n"
+            "- Skip: weather, reminders, search results, one-time commands.\n"
+            "- Use concise English values regardless of conversation language.\n\n"
+            "Format:\n"
+            '{"identity":{"name":{"value":"Ali"}},\n'
+            ' "preferences":{"favorite_color":{"value":"blue"}, "hobby":{"value":"gaming"}},\n'
+            ' "projects":{"sonuai":{"value":"Personal AI assistant on Windows"}},\n'
+            ' "relationships":{"friend_yusuf":{"value":"close friend"}},\n'
+            ' "wishes":{"buy_guitar":{"value":"wants an acoustic guitar"}},\n'
+            ' "notes":{"works_at_night":{"value":"usually active late at night"}}}\n\n'
+            f"Conversation:\n{combined}\n\nJSON:"
+        )
+
+        resp = generate_with_retry("gemini-2.5-flash-lite", prompt)
+        raw = (resp.text or "").strip()
+
+        import re
+        raw = re.sub(r"```(?:json)?", "", raw).strip().rstrip("`").strip()
+        if not raw or raw == "{}":
+            return {}
+
+        return json.loads(raw)
+
+    except json.JSONDecodeError:
+        return {}
+    except Exception as e:
+        if "429" not in str(e):
+            print(f"[Memory] ⚠️ Extract failed: {e}")
+        return {}
+
+
+def format_memory_for_prompt(memory: dict | None) -> str:
+    if not memory:
+        return ""
+
+    lines = []
+
+    identity  = memory.get("identity", {})
+    id_fields = ["name", "age", "birthday", "city", "job", "language", "school", "nationality"]
+    for field in id_fields:
+        entry = identity.get(field)
+        if entry:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"{field.title()}: {val}")
+    for key, entry in identity.items():
+        if key in id_fields:
+            continue
+        val = entry.get("value") if isinstance(entry, dict) else entry
+        if val:
+            lines.append(f"{key.replace('_', ' ').title()}: {val}")
+
+    prefs = memory.get("preferences", {})
+    if prefs:
+        lines.append("")
+        lines.append("Preferences:")
+        for key, entry in list(prefs.items())[:15]:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
+
+    projects = memory.get("projects", {})
+    if projects:
+        lines.append("")
+        lines.append("Active Projects / Goals:")
+        for key, entry in list(projects.items())[:8]:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
+
+    rels = memory.get("relationships", {})
+    if rels:
+        lines.append("")
+        lines.append("People in their life:")
+        for key, entry in list(rels.items())[:10]:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
+
+    wishes = memory.get("wishes", {})
+    if wishes:
+        lines.append("")
+        lines.append("Wishes / Plans / Wants:")
+        for key, entry in list(wishes.items())[:8]:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
+
+    notes = memory.get("notes", {})
+    if notes:
+        lines.append("")
+        lines.append("Other notes:")
+        for key, entry in list(notes.items())[:8]:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if val:
+                lines.append(f"  - {key}: {val}")
+
+    # Layer 4 Continuity: Inject recent Monthly Life Chapters (`YYYY-MM`) from Lifelong Engine
+    try:
+        from memory.lifelong_engine import get_recent_monthly_chapters
+        db_path, _ = _lifelong_paths()
+        scopes = [_active_scope_name(), "global"] if _SCOPE else ["global"]
+        chapters = get_recent_monthly_chapters(db_path, scopes, limit=3)
+        if chapters:
+            lines.append("")
+            lines.append("Past Monthly Life Chapters (6-12 Month Continuity):")
+            for ch_line in chapters:
+                lines.append(f"  - {ch_line}")
+    except Exception:
+        pass
+
+    if not lines:
+        return ""
+
+    header = "[WHAT YOU KNOW ABOUT THIS PERSON — use naturally, never recite like a list]\n"
+    result = header + "\n".join(lines)
+    if len(result) > 2400:
+        result = result[:2397] + "…"
+
+    return result + "\n"
+
+
+def remember(key: str, value: str, category: str = "notes") -> str:
+    valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
+    if category not in valid:
+        category = "notes"
+    if _SECRET_KEY_RE.search(key) or _SECRET_VAL_RE.search(str(value)):
+        return "I can't store that — it looks like a secret (password or key)."
+    update_memory({category: {key: {"value": value}}})
+    return f"Remembered: {category}/{key} = {value}"
+
+
+def forget(key: str, category: str = "notes") -> str:
+    removed_db = 0
+    try:
+        from memory.lifelong_engine import delete_fact_from_db
+        db_path, backup_dir = _lifelong_paths()
+        removed_db = delete_fact_from_db(db_path, _active_scope_name(), category, key, backup_dir)
+    except Exception:
+        removed_db = 0
+
+    memory = load_memory()
+    cat    = memory.get(category, {})
+    if key in cat or removed_db > 0:
+        cat.pop(key, None)
+        memory[category] = cat
+        save_memory(memory)
+        return f"Forgotten: {category}/{key}"
+    return f"Not found: {category}/{key}"
+
+
+_MEMORY_QUERY_ALIASES = {
+    "name": ("name", "user_name", "username", "নাম", "नाम"),
+    "নাম": ("name", "user_name", "নাম"),
+    "नाम": ("name", "user_name", "नाम"),
+    "birthday": ("birthday", "birth_date", "dob", "জন্মদিন", "जन्मदिन"),
+    "জন্মদিন": ("birthday", "birth_date", "dob", "জন্মদিন"),
+    "जन्मदिन": ("birthday", "birth_date", "dob", "जन्मदिन"),
+    "age": ("age", "বয়স", "বয়স", "उम्र"),
+    "বয়স": ("age", "বয়স", "বয়স"),
+    "उम्र": ("age", "उम्र"),
+    "city": ("city", "location", "hometown", "শহর", "शहर"),
+    "শহর": ("city", "location", "শহর"),
+    "शहर": ("city", "location", "शहर"),
+    "language": ("language", "ভাষা", "भाषा"),
+    "job": ("job", "occupation", "work", "পেশা", "কাজ"),
+}
+
+
+def _collect_memory_sources() -> list[dict]:
+    """Gather active character memory, global `memory/long_term.json`, and `config/profile.json`
+    so `recall_memory('name')` ALWAYS remembers user='Titon' and profile details across characters!"""
+    sources: list[dict] = [load_memory()]
+
+    # 2. Global `memory/long_term.json` when character scope is active
+    global_path = get_memory_dir() / "long_term.json"
+    if _SCOPE and global_path.exists():
+        try:
+            g_data = json.loads(global_path.read_text(encoding="utf-8"))
+            if isinstance(g_data, dict):
+                sources.append(g_data)
+        except Exception:
+            pass
+
+    # 3. User profile (`config/profile.json` via `user_profile`)
+    try:
+        import user_profile as _up
+        prof = _up.load_profile() or {}
+        u_obj = prof.get("user") if isinstance(prof.get("user"), dict) else {}
+        prof_id: dict[str, str] = {}
+        for fld in ("name", "age", "birthday", "city", "job", "email"):
+            v = str(u_obj.get(fld) or prof.get(fld) or "").strip()
+            if v:
+                prof_id[fld] = v
+        if prof.get("language"):
+            prof_id.setdefault("language", str(prof["language"]))
+        if prof_id:
+            sources.append({"identity": prof_id})
+    except Exception:
+        pass
+
+    return sources
+
+
+def search_memory(query: str, category: str = "") -> str:
+    """4-Layer Hybrid Lifelong Memory Search (`v1.9.5`):
+    Combines SQLite FTS5 + Cloud Semantic Embedding + Trilingual Concept Synonym Graph
+    + Natural Timeline Window (`৬ মাস আগে` / `last month` / `গত বছর`) + Historical Fact Versioning
+    + `user_profile` Core Soul Identity."""
+    if not query or not query.strip():
+        return ""
+    q = query.lower().strip()
+    search_terms = list(dict.fromkeys([q, *_MEMORY_QUERY_ALIASES.get(q, ())]))
+
+    findings: list[str] = []
+    seen_pairs: set[str] = set()
+
+    # 1. Search 4-Layer Lifelong SQLite Engine (Active + Timeline + Historical Versions + Monthly Chapters)
+    try:
+        from memory.lifelong_engine import search_lifelong_memory
+        db_path, backup_dir = _lifelong_paths()
+        scopes = list(dict.fromkeys([_active_scope_name(), "global"])) if _SCOPE else ["global"]
+        db_hits = search_lifelong_memory(
+            db_path,
+            scopes,
+            query,
+            category=category,
+            backup_dir=backup_dir,
+            top_k=8,
+            use_cloud_embedding=bool(backup_dir is not None),
+        )
+        for hit in db_hits:
+            norm_h = re.sub(r"\s*\[Earlier on [^\]]+\]|\s*\(\d{4}-\d{2}-\d{2}\)", "", hit).lower().strip()
+            if norm_h not in seen_pairs:
+                seen_pairs.add(norm_h)
+                findings.append(hit)
+    except Exception:
+        pass
+
+    # 2. Also check in-memory / JSON / `user_profile` sources (ensures 0ms Core Identity & test compatibility)
+    try:
+        from memory.lifelong_engine import _expand_semantic_terms
+        expanded = _expand_semantic_terms(query)
+        for term in expanded:
+            if len(term) >= 2 and term not in search_terms:
+                search_terms.append(term)
+    except Exception:
+        pass
+
+    for mem_src in _collect_memory_sources():
+        if not isinstance(mem_src, dict):
+            continue
+        for cat_name, cat in mem_src.items():
+            if category and cat_name != category:
+                continue
+            if not isinstance(cat, dict):
+                continue
+            for key, entry in cat.items():
+                val = entry.get("value") if isinstance(entry, dict) else entry
+                if val is None or str(val).strip() == "":
+                    continue
+                val_s = str(val).strip()
+                key_s = str(key).replace("_", " ").lower()
+                if any(term in key_s or term in val_s.lower() for term in search_terms):
+                    dedup_k = f"{cat_name}/{str(key).lower()}: {val_s.lower()}"
+                    if dedup_k not in seen_pairs:
+                        seen_pairs.add(dedup_k)
+                        findings.append(f"{cat_name}/{key}: {val_s}")
+
+    if not findings:
+        return f"I don't have anything saved matching '{query}', sir."
+    if len(findings) > 8:
+        findings = findings[:8]
+    return "I remember: " + "; ".join(findings)
+
+
+# Alias — eski import'larla uyumluluk için
+forget_memory = forget
+
+
+def clear_memory(category: str = "") -> str:
+    """Clear all long-term memory, or just one category (across both JSON & Lifelong SQLite DB)."""
+    memory = load_memory()
+    cat = category.strip().lower()
+    try:
+        from memory.lifelong_engine import clear_scope_in_db
+        db_path, backup_dir = _lifelong_paths()
+        if not cat or cat in memory:
+            clear_scope_in_db(db_path, _active_scope_name(), category=cat, backup_dir=backup_dir)
+    except Exception:
+        pass
+    if cat:
+        if cat in memory:
+            memory[cat] = {}
+            save_memory(memory)
+            return f"Cleared '{cat}' memory."
+        return f"Category '{cat}' not found. Categories: " + ", ".join(memory.keys())
+    save_memory(_empty_memory())
+    return "All memory cleared."

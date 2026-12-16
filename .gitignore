@@ -1,0 +1,80 @@
+# Python bytecode and environments
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.python-version
+
+# Local logs, caches, builds, and test artifacts
+*.log
+logs/
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+out/
+installer/
+version.nsh
+coverage/
+htmlcov/
+
+# Local Dropbox download/cache; never commit the original source archive
+/dropbox/
+
+# User state and potentially private runtime data
+/data/
+/documents/
+/captures/
+/memory/*.json
+/memory/**/*.json
+/memory/*.db
+/memory/**/*.db
+/memory/*.sqlite*
+/memory/**/*.sqlite*
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+/config/*.json
+!/config/*.example.json
+/config/telegram_offset.txt
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Android build output, local SDK configuration, and signing material
+/mobile_app/.gradle/
+/mobile_app/build/
+/mobile_app/local.properties
+/mobile_app/keystore/
+/assets/mobile/*.apk
+*.apk
+
+# Generated / private model artifacts
+models/hey_jarvis*
+models/hey_sonuai*
+models/training/
+
+# IDE and OS files
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Reference clone for study (openjarvis)
+openjarvis_example/

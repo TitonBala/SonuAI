@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow local private LAN / Hotspot HTTP (192.168.x.x, 10.x.x.x, 172.16-31.x.x) -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Strictly enforce HTTPS/TLS on all public internet relay & edge tunnel domains -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">ntfy.sh</domain>
+        <domain includeSubdomains="true">ntfy.envs.net</domain>
+        <domain includeSubdomains="true">ntfy.tedomum.net</domain>
+        <domain includeSubdomains="true">trycloudflare.com</domain>
+        <domain includeSubdomains="true">localhost.run</domain>
+        <domain includeSubdomains="true">lhr.life</domain>
+    </domain-config>
+</network-security-config>
