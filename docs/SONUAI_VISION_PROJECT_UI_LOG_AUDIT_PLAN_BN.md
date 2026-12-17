@@ -2,7 +2,7 @@
 
 **অডিটের তারিখ:** ১৬ ডিসেম্বর ২০২৬ (UTC)
 **পরিধি:** consent-সুরক্ষিত vision capture, Project Studio-তে brief/size routing, chat/status layout, application log খুঁজে পাওয়া ও Windows packaging-এর প্রাসঙ্গিক অংশ।
-**অবস্থা:** source-level audit সম্পন্ন; সীমিত fix ও regression test যোগ করা হয়েছে। হার্ডওয়্যার/Windows packaged runtime পরীক্ষা বাকি।
+**অবস্থা:** source-level audit ও regression suite verified; Windows GitHub Actions installer build এবং install/uninstall smoke-test পাস। বাস্তব screen/camera, frozen `mss` capture ও UI visual পরীক্ষা বাকি।
 
 ## ১. সারসংক্ষেপ
 
@@ -12,7 +12,7 @@
 - Video size gate-এ `confirmed`, `clarification_answered` বা `size_confirmed` boolean দিয়ে target ছাড়া build চালানোর ফাঁক বন্ধ করা হয়েছে। আলাদা `task`-এর size/platform-ও পড়া হয়, এবং direct Projects UI build-সহ শেষ shared build boundary-তে fail-closed guard আছে। সাম্প্রতিক task পুরোনো saved aspect ratio-কে override করে।
 - Chat header-এ আগে স্থির “Live Duplex” লেখা থাকত, connection offline হলেও। এখন শিরোনামে ছোট connection status এবং তার নিচে microphone/mobile readiness আলাদা লাইনে দেখায়।
 - Settings → General & AI-তে **Open logs** control যোগ হয়েছে। এটি user-data log directory খুলে এবং সঠিক local path chat transcript-এ জানায়।
-- PyInstaller spec-এ `mss` explicit collection যোগ হয়েছে; `requirements.txt`-এ dependency আগে থেকেই ছিল। Windows frozen build এই অডিটে চালানো হয়নি।
+- PyInstaller spec-এ `mss` explicit collection যোগ হয়েছে; Windows Actions-এ onedir build, NSIS install/uninstall ও PE artifact check পাস। তবে installed/frozen app থেকে বাস্তব `mss` screen capture smoke test করা হয়নি।
 - Provider নথির ভুল “Gemini quota untouched” নিশ্চয়তা সংশোধন করা হয়েছে। Studio-র primary route OpenRouter/FreeLLMAPI হলেও resilience path এবং native image generation shared Gemini key pool ব্যবহার করতে পারে; runtime routing এই অডিটে বদলানো হয়নি।
 
 ## ২. অডিট ফল ও সিদ্ধান্ত
@@ -26,7 +26,7 @@
 | Existing video edit | সংযুক্ত source video থাকলে source resolution বজায় রাখার পূর্ব আচরণ ছিল। | Explicit reference video path থাকলে clarification skip হয়; saved project attachment শুধু request-এ edit intent থাকলে target clarification skip করতে পারে—শুধু পুরোনো/generated MP4 থাকলেই নতুন video gate আর bypass হয় না। | Unit test-এ new-vs-edit distinction আছে; বিভিন্ন Windows path/codec ও source resolution-এ manual regression বাকি। |
 | Chat/status layout | Status label-এ connection, mic ও mobile তথ্য একসঙ্গে লম্বা হয়ে header title-এর সঙ্গে সংকুচিত হতে পারত; subtitle সবসময় “Live Duplex” বলত। | Header-এ `Connected/Offline/Connecting/Agent Off`; readiness detail দ্বিতীয় লাইনে। | Status-state logic fake widget দিয়ে test; Tkinter নেই বলে বাস্তব layout/render, ছোট resolution, theme বা DPI screenshot পরীক্ষা হয়নি। |
 | Application log খোঁজা | `ui._write_log()` transcript/GPU UI queue-তে পাঠায়, durable logger-এ নয়। Durable text log `logger.py`-তে user-data `logs/` folder-এ যায়; `sonu_events.jsonl` আলাদা এবং 5 MB threshold-এ rotate করে 7টি rotated file রাখে। Text log-এর rotation নেই। | Settings-এ **Open logs** button; path transcript-এ দেখানো হয়। User-data directory convention অপরিবর্তিত। | File-manager call mock করা; Windows/macOS/Linux desktop-এ সত্যিকারের folder launch পরীক্ষা হয়নি। Text-log retention এখনো backlog। |
-| PyInstaller / `mss` | `mss` requirements-এ ছিল, কিন্তু spec-এর third-party dynamic-collection তালিকায় explicit ছিল না। | Spec-এ `mss` যোগ ও static regression test। | Windows PyInstaller build/installer চালানো হয়নি; frozen executable-এ import ও screenshot smoke test বাকি। |
+| PyInstaller / `mss` | `mss` requirements-এ ছিল, কিন্তু spec-এর third-party dynamic-collection তালিকায় explicit ছিল না। | Spec-এ `mss` যোগ; Windows CI-তে onedir build, NSIS installer/uninstaller ও PE artifact check চালানো হয়েছে। | Windows Actions build + install/uninstall smoke-test পাস। Installed/frozen executable থেকে `mss` import ও বাস্তব screenshot এখনও যাচাই হয়নি। |
 | Provider/quota নথি | Project API hub-এর দাবির সঙ্গে বাস্তব fallback-এর অমিল: text resilience fallback Groq/Gemini pool ব্যবহার করতে পারে; image path native Gemini/Imagen নিতে পারে। | API hub ও image helper-এর docstring বাস্তব আচরণ অনুযায়ী সংশোধন; provider behavior বদলানো হয়নি। | External API call/usage meter যাচাই করা হয়নি। Gemini fallback shared key pool ব্যবহার করতে পারে—এটি release note-এ পরিষ্কার রাখা দরকার। |
 
 ## ৩. এই পর্যায়ে যোগ করা code/test পরিবর্তন
@@ -51,6 +51,7 @@ Runtime log attachment শুধু locally পর্যালোচনা ক�
 python -m py_compile <পরিবর্তিত Python source ও test files>   PASS
 git diff --check                                             PASS
 61 passed, 1 skipped, 1 deselected
+Windows Actions: PyInstaller + NSIS build, install/uninstall smoke test, PE artifact check — PASS
 ```
 
 Targeted tests-এ consent fail-closed, legacy model ID বাদ দিয়ে বর্তমান Gemini vision fallback, Project Manager title/intro/task, video clarification/ratio precedence, direct build guard, chat status model, log-folder path, `mss` spec, privacy tests, logger redaction ও project-media regressions অন্তর্ভুক্ত।
@@ -97,17 +98,17 @@ Targeted tests-এ consent fail-closed, legacy model ID বাদ দিয়�
 
 ### ধাপ E — Frozen Windows package
 
-1. Windows CI/clean Windows VM-এ installer ও PyInstaller build চালান; build log-এ `mss` module collect হয়েছে দেখুন।
-2. Installed EXE-তে `actions.vision_click` import test, consent-off test এবং explicit consent-on screenshot smoke test করুন।
-3. `%LOCALAPPDATA%`-তে app logs তৈরি ও Settings-এর Open logs button দিয়ে খোলা যায় নিশ্চিত করুন; `Program Files` read-only install-এ user-data path writeable থাকে যাচাই করুন।
+1. ✅ Windows Actions-এ PyInstaller onedir build, NSIS installer/uninstaller ও PE artifact check পাস করেছে; artifact GitHub Actions-এ 14 দিন রাখা হবে।
+2. ☐ Installed EXE-তে `actions.vision_click`/`mss` import test, consent-off test এবং explicit consent-on screenshot smoke test করুন।
+3. ☐ `%LOCALAPPDATA%`-তে app logs তৈরি ও Settings-এর Open logs button দিয়ে খোলা যায় নিশ্চিত করুন; `Program Files` read-only install-এ user-data path writeable থাকে যাচাই করুন।
 
-**Pass শর্ত:** frozen app-এ `mss` missing error নেই; app settings বন্ধ থাকলে screen capture হয় না; user-data install path writeable; installer clean machine-এ চালু হয়।
+**অবশিষ্ট Pass শর্ত:** frozen app-এ `mss` missing error নেই; app settings বন্ধ থাকলে screen capture হয় না; user-data install path writeable। CI installer install/uninstall যাচাই করেছে, কিন্তু screen/camera capture acceptance করেনি।
 
 ## ৬. অবশিষ্ট ঝুঁকি ও follow-up
 
 | অগ্রাধিকার | Follow-up | কেন |
 |---|---|---|
-| P1 | Windows build/installer ও frozen `mss` smoke test | Static spec test packaged runtime প্রমাণ করে না। |
+| P1 | Frozen `mss` import ও consent-on/off screen capture smoke test | Windows CI build/install/uninstall ও PE artifact check পাস; CI-তে frozen screen capture চালানো হয়নি। |
 | P1 | বাস্তব screen/camera consent, revocation ও shared-camera test | Unit test hardware lock, driver, permission dialog বা race condition ধরতে পারে না। |
 | P1 | UI visual/manual check | Tkinter sandbox-এ নেই; pixel wrapping, DPI, minimum-width overlap যাচাই বাকি। |
 | P2 | Plain text log rotation/retention ও structured event coverage নির্ধারণ | Text log এখনো unbounded; structured event log source-এ boot event ছাড়া সীমিতভাবে ব্যবহৃত। |
@@ -121,4 +122,4 @@ Targeted tests-এ consent fail-closed, legacy model ID বাদ দিয়�
 - Consent ছাড়া screen/camera capture বা cloud vision হয় না।
 - Title/intro/task Project Studio পর্যন্ত পৌঁছে; newest task-এর precedence tests-এ বজায় থাকে।
 - Status headline ও mic/mobile detail আলাদা ও state-সঠিক; Settings থেকে local logs খোলা যায়।
-- Windows packaged build এবং বাস্তব device/GUI smoke tests সম্পন্ন না হওয়া পর্যন্ত এই audit-কে **source + unit-test verified**, কিন্তু **hardware/package/UI visually verified নয়** বলে চিহ্নিত করতে হবে।
+- Windows Actions installer build, install/uninstall smoke test ও PE artifact check পাস; তবে বাস্তব device/GUI এবং frozen `mss` screen/camera smoke test বাকি। তাই audit-টি **source + targeted tests + Windows installer CI verified**, কিন্তু **hardware/package capture/UI visually verified নয়** বলে চিহ্নিত করতে হবে।
