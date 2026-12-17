@@ -256,6 +256,27 @@ def try_uia_scroll_window(hwnd: int, direction: str = "down") -> tuple[bool, str
     return False, "no_scrollable_uia_pane"
 
 
+def read_screen_text() -> str:
+    """Capture and OCR the desktop locally, guarded by explicit screen consent."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return ""
+    except Exception:
+        return ""
+    try:
+        import numpy as np
+        from PIL import ImageGrab
+        from vision.ocr_engine import OCREngine
+
+        image = ImageGrab.grab().convert("RGB")
+        frame = np.asarray(image)[:, :, ::-1].copy()  # OCR engine expects OpenCV BGR.
+        events = OCREngine().extract(frame)
+        return " ".join(str(event.label) for event in events if str(event.label or "").strip())
+    except Exception:
+        return ""
+
+
 def compute_screen_dhash(rect: Optional[dict[str, int]] = None) -> Optional[int]:
     """Compute a local screen hash only after explicit screen opt-in."""
     try:

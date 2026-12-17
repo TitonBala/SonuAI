@@ -66,6 +66,21 @@ _MOBILE_FRAME_SOURCES = frozenset({
 })
 
 
+def _request_requires_hmac(headers: Any, client_host: str) -> bool:
+    """Require HMAC for TLS/proxy and non-LAN clients; token-only is LAN-only."""
+    try:
+        if (headers.get("CF-Connecting-IP") or "").strip() or (headers.get("X-Forwarded-For") or "").strip():
+            return True
+        origin = (headers.get("Origin") or "").strip().lower()
+        if origin.startswith("https://"):
+            return True
+        import ipaddress
+        address = ipaddress.ip_address(str(client_host or "").split("%", 1)[0])
+        return not (address.is_private or address.is_loopback or address.is_link_local)
+    except Exception:
+        return True
+
+
 def _required_consent_for_command(action: str, params: dict[str, Any]) -> str:
     """Return the control required for a capture command; empty means harmless/stop."""
     action = str(action or "").strip().lower()
@@ -223,7 +238,7 @@ def _ws_pack_frame(opcode: int, payload: bytes) -> bytes:
 
 
 def ensure_windows_firewall_ports(tcp_port: int, udp_port: int = 8766) -> None:
-    """Best-effort, non-intrusive Windows Firewall check so local Wi-Fi pairing isn't silently dropped."""
+    """Open bridge ports only to LocalSubnet on the Private firewall profile."""
     global _FIREWALL_CHECKED
     if _FIREWALL_CHECKED or os.name != "nt" or os.environ.get("PYTEST_CURRENT_TEST"):
         return
@@ -232,35 +247,52 @@ def ensure_windows_firewall_ports(tcp_port: int, udp_port: int = 8766) -> None:
     def _worker() -> None:
         try:
             cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            # Remove legacy rules that permitted inbound traffic on Public/Domain profiles.
+            for legacy_name in ("SonuAI Mobile Bridge", "SonuAI Mobile Discovery UDP"):
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={legacy_name}"],
+                    capture_output=True,
+                    timeout=4.0,
+                    creationflags=cflags,
+                )
+            tcp_rule = "SonuAI Mobile Bridge (Private LAN)"
+            udp_rule = "SonuAI Mobile Discovery (Private LAN)"
             chk = subprocess.run(
-                ["netsh", "advfirewall", "firewall", "show", "rule", "name=SonuAI Mobile Bridge"],
+                ["netsh", "advfirewall", "firewall", "show", "rule", f"name={tcp_rule}"],
                 capture_output=True,
                 text=True,
                 timeout=4.0,
                 creationflags=cflags,
             )
-            if chk.returncode == 0 and str(tcp_port) in (chk.stdout or ""):
-                return
-            subprocess.run(
-                [
-                    "netsh", "advfirewall", "firewall", "add", "rule",
-                    "name=SonuAI Mobile Bridge", "dir=in", "action=allow",
-                    "protocol=TCP", f"localport={tcp_port}", "profile=private,public,domain",
-                ],
+            if chk.returncode != 0 or str(tcp_port) not in (chk.stdout or ""):
+                subprocess.run(
+                    [
+                        "netsh", "advfirewall", "firewall", "add", "rule",
+                        f"name={tcp_rule}", "dir=in", "action=allow", "protocol=TCP",
+                        f"localport={tcp_port}", "profile=private", "remoteip=LocalSubnet",
+                    ],
+                    capture_output=True,
+                    timeout=4.0,
+                    creationflags=cflags,
+                )
+            chk_udp = subprocess.run(
+                ["netsh", "advfirewall", "firewall", "show", "rule", f"name={udp_rule}"],
                 capture_output=True,
+                text=True,
                 timeout=4.0,
                 creationflags=cflags,
             )
-            subprocess.run(
-                [
-                    "netsh", "advfirewall", "firewall", "add", "rule",
-                    "name=SonuAI Mobile Discovery UDP", "dir=in", "action=allow",
-                    "protocol=UDP", f"localport={udp_port}", "profile=private,public,domain",
-                ],
-                capture_output=True,
-                timeout=4.0,
-                creationflags=cflags,
-            )
+            if chk_udp.returncode != 0 or str(udp_port) not in (chk_udp.stdout or ""):
+                subprocess.run(
+                    [
+                        "netsh", "advfirewall", "firewall", "add", "rule",
+                        f"name={udp_rule}", "dir=in", "action=allow", "protocol=UDP",
+                        f"localport={udp_port}", "profile=private", "remoteip=LocalSubnet",
+                    ],
+                    capture_output=True,
+                    timeout=4.0,
+                    creationflags=cflags,
+                )
         except Exception:
             pass
 
@@ -301,14 +333,23 @@ def find_bundled_companion_apk() -> Optional[Path]:
     return None
 
 
-def _build_web_companion_html(pair_token: str, laptop_name: str, has_apk: bool) -> str:
-    """Zero-install mobile dark-glass companion portal served when QR code is scanned."""
+def _build_web_companion_html(
+    pair_token: str,
+    laptop_name: str,
+    has_apk: bool,
+    secret_hex: str = "",
+) -> str:
+    """Zero-install companion portal; remote HTTPS requests receive replay-protected HMAC."""
     token = str(pair_token or "")
+    secret = str(secret_hex or "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", token):
         raise ValueError("invalid mobile pairing token")
+    if secret and not re.fullmatch(r"[A-Fa-f0-9]{64}", secret):
+        raise ValueError("invalid mobile pairing secret")
     safe_host = html.escape(laptop_name or "Sonu AI Laptop")
     safe_tok = html.escape(token, quote=True)
     safe_tok_js = json.dumps(token, ensure_ascii=True)
+    safe_secret_js = json.dumps(secret, ensure_ascii=True)
     apk_banner = (
         '<a class="apk-btn" href="/download/SonuMobile-Companion.apk?t=' + safe_tok + '">'
         '📲 Download Sonu AI Agent Android App (APK) — Full Voice, Vision & Remote Control'
@@ -363,14 +404,43 @@ def _build_web_companion_html(pair_token: str, laptop_name: str, has_apk: bool) 
   </div>
 <script>
 const TOKEN = {safe_tok_js};
+const SECRET_HEX = {safe_secret_js};
 const DEV_ID = localStorage.getItem("sonu_dev_id") || ("web-" + Math.random().toString(36).slice(2, 10));
 localStorage.setItem("sonu_dev_id", DEV_ID);
-let micStream = null, micCtx = null, camStream = null, camTimer = null, spkActive = false, spkCtx = null;
+let micStream = null, micCtx = null, micRequested = false, micRequestGeneration = 0;
+let camStream = null, camTimer = null, spkActive = false, spkCtx = null;
+let speakerGeneration = 0, speakerAbortController = null;
+const speakerSources = new Set();
+let audioStateSeq = Number(localStorage.getItem("sonu_audio_state_seq") || "0");
+if (!Number.isSafeInteger(audioStateSeq) || audioStateSeq < 0) audioStateSeq = 0;
+function bumpAudioStateSeq() {{
+  audioStateSeq = Math.min(Number.MAX_SAFE_INTEGER, audioStateSeq + 1);
+  localStorage.setItem("sonu_audio_state_seq", String(audioStateSeq));
+}}
+// A reloaded portal starts with both streams OFF; publish a newer OFF epoch so
+// late telemetry from the previous page cannot resurrect either stream.
+bumpAudioStateSeq();
+
+async function requestAuthHeaders(path) {{
+  if (!SECRET_HEX || !window.crypto || !crypto.subtle) return {{}};
+  try {{
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(12));
+    const nonce = Array.from(nonceBytes).map(b => b.toString(16).padStart(2, "0")).join("");
+    const rawKey = new Uint8Array(SECRET_HEX.match(/.{{2}}/g).map(x => parseInt(x, 16)));
+    const hmacKey = await crypto.subtle.importKey("raw", rawKey, {{name:"HMAC", hash:"SHA-256"}}, false, ["sign"]);
+    const msg = new TextEncoder().encode(ts + ":" + nonce + ":" + path);
+    const signature = await crypto.subtle.sign("HMAC", hmacKey, msg);
+    const sig = Array.from(new Uint8Array(signature)).map(b => b.toString(16).padStart(2, "0")).join("");
+    return {{"X-Sonu-Ts":ts, "X-Sonu-Nonce":nonce, "X-Sonu-Sig":sig}};
+  }} catch (e) {{ return {{}}; }}
+}}
 
 async function apiPost(path, body) {{
+  const auth = await requestAuthHeaders(path);
   return fetch(path + "?t=" + encodeURIComponent(TOKEN), {{
     method: "POST",
-    headers: {{"Content-Type": "application/json", "X-Sonu-Token": TOKEN}},
+    headers: Object.assign({{"Content-Type": "application/json", "X-Sonu-Token": TOKEN}}, auth),
     body: JSON.stringify(Object.assign({{device_id: DEV_ID}}, body))
   }}).then(r => r.json()).catch(() => ({{}}));
 }}
@@ -409,8 +479,9 @@ async function pairNow() {{
     battery_pct: batPct,
     charging: charging,
     audio_route: route,
-    mic_streaming: !!micStream,
-    speaker_streaming: spkActive
+    mic_streaming: micRequested,
+    speaker_streaming: spkActive,
+    audio_state_seq: audioStateSeq
   }});
 }}
 pairNow();
@@ -436,19 +507,39 @@ async function startCam(facing) {{
   }} catch (e) {{ document.getElementById("statusTxt").textContent = "Camera note: " + e.message; }}
 }}
 
+function stopMicTracks() {{
+  if (micStream) {{ micStream.getTracks().forEach(t => t.stop()); micStream = null; }}
+  if (micCtx) {{ try {{ micCtx.close(); }} catch (e) {{}} micCtx = null; }}
+}}
+
 async function toggleMic() {{
   const btn = document.getElementById("btnMic");
-  if (micStream) {{
-    micStream.getTracks().forEach(t => t.stop()); micStream = null;
-    if (micCtx) micCtx.close(); micCtx = null;
-    btn.classList.remove("active"); pairNow(); return;
+  if (micRequested) {{
+    micRequestGeneration++;
+    micRequested = false;
+    bumpAudioStateSeq();
+    stopMicTracks();
+    btn.classList.remove("active");
+    void pairNow();
+    return;
   }}
+  const generation = ++micRequestGeneration;
+  micRequested = true;
+  bumpAudioStateSeq();
+  btn.classList.add("active");
+  void pairNow();
   try {{
-    micStream = await navigator.mediaDevices.getUserMedia({{audio: {{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}}});
+    const stream = await navigator.mediaDevices.getUserMedia({{audio: {{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}}});
+    if (generation !== micRequestGeneration || !micRequested) {{
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }}
+    micStream = stream;
     micCtx = new (window.AudioContext || window.webkitAudioContext)({{sampleRate: 16000}});
     const src = micCtx.createMediaStreamSource(micStream);
     const proc = micCtx.createScriptProcessor(4096, 1, 1);
     proc.onaudioprocess = (ev) => {{
+      if (!micRequested || generation !== micRequestGeneration) return;
       const f32 = ev.inputBuffer.getChannelData(0);
       const i16 = new Int16Array(f32.length);
       for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
@@ -457,19 +548,39 @@ async function toggleMic() {{
       apiPost("/api/mobile/mic_pcm", {{pcm_b64: btoa(bin), sample_rate: 16000}});
     }};
     src.connect(proc); proc.connect(micCtx.destination);
-    btn.classList.add("active"); pairNow();
-  }} catch (e) {{ document.getElementById("statusTxt").textContent = "Mic note: " + e.message; }}
+  }} catch (e) {{
+    if (generation === micRequestGeneration) {{
+      micRequested = false;
+      bumpAudioStateSeq();
+      stopMicTracks();
+      btn.classList.remove("active");
+      void pairNow();
+      document.getElementById("statusTxt").textContent = "Mic note: " + e.message;
+    }}
+  }}
 }}
 
 async function toggleSpeaker() {{
   spkActive = !spkActive;
+  const generation = ++speakerGeneration;
+  if (speakerAbortController) {{ speakerAbortController.abort(); speakerAbortController = null; }}
+  if (!spkActive) {{
+    for (const source of speakerSources) {{ try {{ source.stop(); }} catch (e) {{}} }}
+    speakerSources.clear();
+    bumpAudioStateSeq();
+  }} else {{
+    bumpAudioStateSeq();
+    if (!spkCtx) spkCtx = new (window.AudioContext || window.webkitAudioContext)({{sampleRate: 24000}});
+  }}
   document.getElementById("btnSpk").classList.toggle("active", spkActive);
-  if (spkActive && !spkCtx) spkCtx = new (window.AudioContext || window.webkitAudioContext)({{sampleRate: 24000}});
-  pairNow();
-  while (spkActive) {{
+  void pairNow();
+  while (spkActive && generation === speakerGeneration) {{
+    const controller = new AbortController();
+    speakerAbortController = controller;
     try {{
-      const r = await fetch("/api/mobile/speaker_pcm?t=" + encodeURIComponent(TOKEN) + "&device_id=" + DEV_ID);
+      const r = await fetch("/api/mobile/speaker_pcm?t=" + encodeURIComponent(TOKEN) + "&device_id=" + DEV_ID, {{signal: controller.signal}});
       const j = await r.json();
+      if (!spkActive || generation !== speakerGeneration) break;
       if (j.pcm_b64 && spkCtx) {{
         const bin = atob(j.pcm_b64);
         const u8 = new Uint8Array(bin.length);
@@ -478,13 +589,40 @@ async function toggleSpeaker() {{
         const buf = spkCtx.createBuffer(1, i16.length, j.sample_rate || 24000);
         const ch = buf.getChannelData(0);
         for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768.0;
-        const src = spkCtx.createBufferSource(); src.buffer = buf; src.connect(spkCtx.destination); src.start();
+        const src = spkCtx.createBufferSource();
+        speakerSources.add(src);
+        src.onended = () => speakerSources.delete(src);
+        src.buffer = buf; src.connect(spkCtx.destination); src.start();
       }} else {{
         await new Promise(res => setTimeout(res, 140));
       }}
-    }} catch (e) {{ await new Promise(res => setTimeout(res, 400)); }}
+    }} catch (e) {{
+      if (!spkActive || generation !== speakerGeneration) break;
+      await new Promise(res => setTimeout(res, 400));
+    }} finally {{
+      if (speakerAbortController === controller) speakerAbortController = null;
+    }}
   }}
 }}
+
+window.addEventListener("pagehide", () => {{
+  micRequestGeneration++;
+  micRequested = false;
+  stopMicTracks();
+  spkActive = false;
+  speakerGeneration++;
+  if (speakerAbortController) speakerAbortController.abort();
+  for (const source of speakerSources) {{ try {{ source.stop(); }} catch (e) {{}} }}
+  speakerSources.clear();
+  bumpAudioStateSeq();
+  // Best-effort final OFF telemetry, in addition to the persistent OFF epoch.
+  try {{
+    fetch(TOKEN ? "/api/mobile/pair?t=" + encodeURIComponent(TOKEN) : "/api/mobile/pair", {{
+      method: "POST", keepalive: true, headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{device_id: DEV_ID, mic_streaming: false, speaker_streaming: false, audio_state_seq: audioStateSeq}})
+    }});
+  }} catch (e) {{}}
+}});
 
 async function sendChat() {{
   const el = document.getElementById("chatInp");
@@ -581,7 +719,8 @@ class SonuMobileBridge:
     def _load_config(self) -> dict[str, Any]:
         default_cfg: dict[str, Any] = {
             "enabled": True,
-            "anywhere_internet_mode": True,
+            "anywhere_internet_mode": False,
+            "anywhere_internet_mode_user_opt_in": False,
             "custom_wan_url": "",
             "port": DEFAULT_MOBILE_PORT,
             "pair_id": "sp_" + secrets.token_hex(8),
@@ -597,6 +736,14 @@ class SonuMobileBridge:
             raw = _kr.load_json(self._cfg_path)
             if isinstance(raw, dict):
                 default_cfg.update(raw)
+                # Pre-v2.7.6 defaults enabled WAN exposure for new installs, so
+                # a persisted legacy True is not evidence of user consent.
+                # Require an explicit opt-in marker set by the Internet Mode UI.
+                internet_opt_in = raw.get("anywhere_internet_mode_user_opt_in") is True
+                default_cfg["anywhere_internet_mode_user_opt_in"] = internet_opt_in
+                default_cfg["anywhere_internet_mode"] = bool(
+                    internet_opt_in and raw.get("anywhere_internet_mode", False)
+                )
         except Exception:
             # Never bypass the keyring with a plaintext read/write fallback.
             # A fresh in-memory pairing config is safer than exposing secrets.
@@ -695,18 +842,29 @@ class SonuMobileBridge:
             return True
         return secrets.compare_digest(cand, bound)
 
-    def verify_request_security(self, token: str, headers: Any = None, path: str = "") -> bool:
-        """Verify QR pairing token AND optional HMAC-SHA256 + Nonce anti-replay header
-        when requests arrive over public networks (4G/5G Mobile Data or Public Wi-Fi)."""
+    def verify_request_security(
+        self,
+        token: str,
+        headers: Any = None,
+        path: str = "",
+        require_hmac: bool = False,
+    ) -> bool:
+        """Verify token on LAN and HMAC-SHA256 + nonce on remote/proxied requests."""
         if not self.verify_token(token):
             return False
         if headers is None:
-            return True
+            return not require_hmac
         sig = (headers.get("X-Sonu-Sig") or "").strip()
         ts_s = (headers.get("X-Sonu-Ts") or "").strip()
         nonce = (headers.get("X-Sonu-Nonce") or "").strip()
-        if not sig and not nonce:
-            return True  # Compatible with standard browser companion & local pairing
+        forwarded = bool(
+            (headers.get("CF-Connecting-IP") or "").strip()
+            or (headers.get("X-Forwarded-For") or "").strip()
+        )
+        if not sig and not ts_s and not nonce:
+            return not (forwarded or require_hmac)  # Token-only requests are LAN-only.
+        if not sig or not ts_s or not nonce:
+            return False
         try:
             ts_val = float(ts_s)
             # Allow up to 24h PC/Phone CMOS clock skew while enforcing strict HMAC-SHA256 + 1024-nonce replay protection
@@ -812,6 +970,15 @@ class SonuMobileBridge:
                     parsed = urllib.parse.urlparse(self.path)
                     q = urllib.parse.parse_qs(parsed.query)
                     tok = self._extract_token(q)
+                    # The scanned pairing URL is a one-time bootstrap carrying both QR credentials.
+                    # The web page signs subsequent proxied API requests with HMAC.
+                    bootstrap_secret = (q.get("sk") or [""])[0].strip()
+                    is_pairing_bootstrap = (
+                        parsed.path in ("/", "/pair", "/companion")
+                        and bridge_ref.verify_token(tok)
+                        and bool(bootstrap_secret)
+                        and secrets.compare_digest(bootstrap_secret, bridge_ref.secret_hex)
+                    )
 
                     if parsed.path == "/api/mobile/ping":
                         self._send_json({
@@ -827,7 +994,10 @@ class SonuMobileBridge:
                         })
                         return
 
-                    if not bridge_ref.verify_request_security(tok, self.headers, parsed.path):
+                    if not is_pairing_bootstrap and not bridge_ref.verify_request_security(
+                        tok, self.headers, parsed.path,
+                        require_hmac=_request_requires_hmac(self.headers, self.client_address[0]),
+                    ):
                         self._send_json({"ok": False, "error": "Invalid or expired QR pairing token."}, code=401)
                         return
 
@@ -890,6 +1060,7 @@ class SonuMobileBridge:
                             pair_token=tok,
                             laptop_name=socket.gethostname(),
                             has_apk=apk_p is not None,
+                            secret_hex=bridge_ref.secret_hex,
                         ).encode("utf-8")
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -965,7 +1136,18 @@ class SonuMobileBridge:
 
                     if parsed.path == "/api/mobile/pc_screen_frame":
                         bridge_ref._touch_device(req_dev_id)
-                        jpg_bytes = bridge_ref.capture_pc_screen_jpeg()
+                        try:
+                            screen_width = int((q.get("w") or ["960"])[0])
+                        except (TypeError, ValueError, OverflowError):
+                            screen_width = 960
+                        try:
+                            screen_quality = int((q.get("q") or ["68"])[0])
+                        except (TypeError, ValueError, OverflowError):
+                            screen_quality = 68
+                        jpg_bytes = bridge_ref.capture_pc_screen_jpeg(
+                            max_width=screen_width,
+                            quality=screen_quality,
+                        )
                         if not jpg_bytes:
                             self._send_json({"ok": False, "error": "PC screen capture unavailable"}, code=503)
                             return
@@ -1003,7 +1185,10 @@ class SonuMobileBridge:
                     if not tok:
                         tok = str(body.get("token") or "").strip()
 
-                    if not bridge_ref.verify_request_security(tok, self.headers, parsed.path):
+                    if not bridge_ref.verify_request_security(
+                        tok, self.headers, parsed.path,
+                        require_hmac=_request_requires_hmac(self.headers, self.client_address[0]),
+                    ):
                         self._send_json({"ok": False, "error": "Invalid or expired QR pairing token."}, code=401)
                         return
 
@@ -1198,7 +1383,9 @@ class SonuMobileBridge:
 
             # Start Hybrid Edge background worker (STUN P2P + Free Cloud WSS Tunnel + Encrypted Dead-Drop)
             # Skipped automatically inside offline unit tests (`PYTEST_CURRENT_TEST`) unless explicitly requested.
-            if not os.environ.get("PYTEST_CURRENT_TEST") and bool(self._cfg.get("anywhere_internet_mode", True)):
+            if (not os.environ.get("PYTEST_CURRENT_TEST")
+                    and bool(self._cfg.get("anywhere_internet_mode_user_opt_in", False))
+                    and bool(self._cfg.get("anywhere_internet_mode", False))):
                 self._edge.start_background(self._bound_port, enable_cloud_tunnel=True)
             else:
                 self._edge._local_port = self._bound_port
@@ -1222,6 +1409,7 @@ class SonuMobileBridge:
         """Enable or update Hybrid Edge Anywhere Mode (4G/5G Mobile Data + Public Wi-Fi)."""
         with self._lock:
             self._cfg["anywhere_internet_mode"] = bool(enabled)
+            self._cfg["anywhere_internet_mode_user_opt_in"] = True
             if custom_wan_url is not None:
                 self._cfg["custom_wan_url"] = str(custom_wan_url or "").strip().rstrip("/")
             self._save_config()
@@ -1308,6 +1496,7 @@ class SonuMobileBridge:
         if not allowed("screen"):
             self._pc_screen_cache_ts = 0.0
             self._pc_screen_cache_bytes = b""
+            self._pc_screen_cache_profile = None
             with self._lock:
                 summaries_cleared = False
                 for device in self._devices.values():
@@ -1372,7 +1561,13 @@ class SonuMobileBridge:
     # ------------------------------------------------------------------
     # Device Telemetry, Vision, Audio & Headphone Routing
     # ------------------------------------------------------------------
-    def register_or_update_device(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def register_or_update_device(
+        self,
+        payload: dict[str, Any],
+        *,
+        allow_audio_state_reset: bool = False,
+        allow_equal_audio_seq: bool = False,
+    ) -> dict[str, Any]:
         dev_id = str(payload.get("device_id") or "").strip() or ("mob-" + secrets.token_hex(4))
         now = time.time()
         with self._lock:
@@ -1384,6 +1579,54 @@ class SonuMobileBridge:
                     self._cfg["bound_device_id"] = dev_id
                     self._cfg["bound_device_name"] = str(payload.get("device_name") or "Bound Android Phone")[:64]
             existing = dict(self._devices.get(dev_id) or {})
+            previous_audio_seq = existing.get("audio_state_seq")
+            try:
+                previous_audio_seq = int(previous_audio_seq) if previous_audio_seq is not None else None
+                if previous_audio_seq is not None and not 0 <= previous_audio_seq <= 9_007_199_254_740_991:
+                    previous_audio_seq = None
+            except (TypeError, ValueError, OverflowError):
+                previous_audio_seq = None
+            incoming_audio_seq: int | None = None
+            if "audio_state_seq" in payload and (
+                "mic_streaming" in payload or "speaker_streaming" in payload
+            ):
+                try:
+                    parsed_seq = int(payload.get("audio_state_seq"))
+                    if 0 <= parsed_seq <= 9_007_199_254_740_991:
+                        incoming_audio_seq = parsed_seq
+                except (TypeError, ValueError, OverflowError):
+                    pass
+
+            mic_streaming = bool(payload.get("mic_streaming", existing.get("mic_streaming", False)))
+            speaker_streaming = bool(payload.get("speaker_streaming", existing.get("speaker_streaming", False)))
+            audio_seq = previous_audio_seq
+            if incoming_audio_seq is not None:
+                audio_seq = incoming_audio_seq if previous_audio_seq is None else max(previous_audio_seq, incoming_audio_seq)
+                stale_seq = previous_audio_seq is not None and incoming_audio_seq < previous_audio_seq
+                same_seq_conflict = (
+                    previous_audio_seq is not None
+                    and incoming_audio_seq == previous_audio_seq
+                    and not allow_equal_audio_seq
+                    and (
+                        ("mic_streaming" in payload and mic_streaming != bool(existing.get("mic_streaming", False)))
+                        or (
+                            "speaker_streaming" in payload
+                            and speaker_streaming != bool(existing.get("speaker_streaming", False))
+                        )
+                    )
+                )
+                if stale_seq or same_seq_conflict:
+                    # A delayed/reordered audio telemetry packet can never undo a
+                    # newer explicit local OFF. Equal-sequence reassertion is only
+                    # allowed on the first hello after a new socket reset.
+                    mic_streaming = bool(existing.get("mic_streaming", False))
+                    speaker_streaming = bool(existing.get("speaker_streaming", False))
+            elif previous_audio_seq is not None and not allow_audio_state_reset:
+                # Once a device has sequence-protected state, sequence-less legacy
+                # packets cannot change either audio control.
+                mic_streaming = bool(existing.get("mic_streaming", False))
+                speaker_streaming = bool(existing.get("speaker_streaming", False))
+
             rec = {
                 "device_id": dev_id,
                 "device_name": str(payload.get("device_name") or existing.get("device_name") or "Android Phone")[:64],
@@ -1395,8 +1638,9 @@ class SonuMobileBridge:
                 # Audio route: "bluetooth_headset" | "wired_headset" | "phone_earpiece" | "phone_speaker"
                 "audio_route": str(payload.get("audio_route") or existing.get("audio_route") or "phone_speaker")[:36],
                 "headset_name": str(payload.get("headset_name") or existing.get("headset_name") or "")[:64],
-                "mic_streaming": bool(payload.get("mic_streaming", existing.get("mic_streaming", False))),
-                "speaker_streaming": bool(payload.get("speaker_streaming", existing.get("speaker_streaming", False))),
+                "mic_streaming": mic_streaming,
+                "speaker_streaming": speaker_streaming,
+                "audio_state_seq": audio_seq,
                 "camera_facing": str(payload.get("camera_facing") or existing.get("camera_facing") or "off")[:16],
                 "screen_sharing": bool(payload.get("screen_sharing", existing.get("screen_sharing", False))),
                 "accessibility_enabled": bool(payload.get("accessibility_enabled", existing.get("accessibility_enabled", False))),
@@ -1426,13 +1670,23 @@ class SonuMobileBridge:
             # summaries are erased too when screen consent has been revoked.
             if not _privacy_enabled("screen"):
                 rec["ui_summary"] = ""
+            was_speaker_enabled = bool(existing.get("speaker_streaming", False))
             self._devices[dev_id] = rec
             self._cfg["paired_devices"] = list(self._devices.values())
             self._save_config()
             self._cmd_queues.setdefault(dev_id, collections.deque(maxlen=64))
-            self._speaker_queues.setdefault(dev_id, collections.deque(maxlen=640))
+            speaker_queue = self._speaker_queues.setdefault(dev_id, collections.deque(maxlen=640))
+            if not rec["speaker_streaming"]:
+                speaker_queue.clear()
+                if was_speaker_enabled:
+                    self._spk_clear_seq += 1
+                    self._mobile_spk_phys_until_ts = 0.0
+                    self._spk_cond.notify_all()
+            elif not was_speaker_enabled:
+                # Wake a long-poll/WebSocket writer waiting for explicit local opt-in.
+                self._spk_cond.notify_all()
             spk_rem_ms = int(payload.get("spk_playing_ms") or 0)
-            if spk_rem_ms > 0:
+            if rec["speaker_streaming"] and spk_rem_ms > 0:
                 self._mobile_spk_phys_until_ts = max(
                     self._mobile_spk_phys_until_ts,
                     now + (min(spk_rem_ms, 15000) / 1000.0) + 0.55,
@@ -1502,7 +1756,10 @@ class SonuMobileBridge:
             "tunnel_provider": edge_snap["tunnel_provider"],
             "stun_endpoint": edge_snap["stun_endpoint"],
             "rdv_topic": edge_snap["rdv_topic"],
-            "anywhere_internet_mode": bool(self._cfg.get("anywhere_internet_mode", True)),
+            "anywhere_internet_mode": bool(self._cfg.get("anywhere_internet_mode", False)),
+            "anywhere_internet_mode_user_opt_in": bool(
+                self._cfg.get("anywhere_internet_mode_user_opt_in", False)
+            ),
             "port": port,
             "connected": bool(primary),
             "bound_device_id": self.get_bound_device_id(),
@@ -1632,24 +1889,15 @@ class SonuMobileBridge:
             return False
         clean_dev = (dev_id or "").strip() or "mob_ws"
         with self._lock:
-            if (
-                clean_dev not in self._devices
-                and clean_dev not in self._PLACEHOLDER_DEVICE_IDS
-                and self.is_device_allowed(clean_dev)
-            ):
-                self.register_or_update_device({
-                    "device_id": clean_dev,
-                    "mic_streaming": True,
-                    "speaker_streaming": True,
-                    "audio_route": audio_route or "phone_speaker",
-                })
-            elif clean_dev in self._devices:
-                self._devices[clean_dev]["mic_streaming"] = True
-                self._devices[clean_dev]["speaker_streaming"] = True
-                self._devices[clean_dev]["last_seen_ts"] = time.time()
-                self._devices[clean_dev]["last_seen"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                if audio_route:
-                    self._devices[clean_dev]["audio_route"] = str(audio_route)[:36]
+            # Audio packets never grant microphone consent. The paired device must
+            # first report an explicit local mic-enabled telemetry state.
+            record = self._devices.get(clean_dev)
+            if record is None or not record.get("mic_streaming", False):
+                return False
+            record["last_seen_ts"] = time.time()
+            record["last_seen"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            if audio_route:
+                record["audio_route"] = str(audio_route)[:36]
             cb = self._mic_pcm_cb
         if callable(cb):
             try:
@@ -1721,8 +1969,10 @@ class SonuMobileBridge:
         with self._lock:
             self._ws_senders.append(_ws_send_json)
 
-        # Ensure initial device record exists so speaker audio routes immediately
-        if dev_box[0] not in self._devices and dev_box[0] not in self._PLACEHOLDER_DEVICE_IDS:
+        # Reset stream flags on every new socket, including reconnects. The client
+        # must re-assert its current local controls with hello telemetry before any
+        # audio is accepted or queued; persisted server state is not consent.
+        if dev_box[0] not in self._PLACEHOLDER_DEVICE_IDS:
             if not self.is_device_allowed(dev_box[0]):
                 _ws_send_json({"type": "error", "error": "device_locked", "bound_device_name": self.get_bound_device_name()})
                 _ws_send(0x8, b"")
@@ -1730,11 +1980,19 @@ class SonuMobileBridge:
                     if _ws_send_json in self._ws_senders:
                         self._ws_senders.remove(_ws_send_json)
                 return
-            self.register_or_update_device({
-                "device_id": dev_box[0],
-                "speaker_streaming": True,
-                "mic_streaming": True,
-            })
+            try:
+                self.register_or_update_device({
+                    "device_id": dev_box[0],
+                    "speaker_streaming": False,
+                    "mic_streaming": False,
+                }, allow_audio_state_reset=True)
+            except PermissionError:
+                _ws_send_json({"type": "error", "error": "device_locked", "bound_device_name": self.get_bound_device_name()})
+                _ws_send(0x8, b"")
+                with self._lock:
+                    if _ws_send_json in self._ws_senders:
+                        self._ws_senders.remove(_ws_send_json)
+                return
 
         def _writer_loop() -> None:
             last_clear = self._spk_clear_seq
@@ -1827,7 +2085,10 @@ class SonuMobileBridge:
                         if fwd_ip and not msg.get("route_tier"):
                             msg["route_tier"] = "CLOUD_WSS"
                         try:
-                            dev = self.register_or_update_device(msg)
+                            dev = self.register_or_update_device(
+                                msg,
+                                allow_equal_audio_seq=(mtype == "hello"),
+                            )
                         except PermissionError:
                             _ws_send_json({"type": "error", "error": "device_locked"})
                             _ws_send(0x8, b"")
@@ -1860,11 +2121,16 @@ class SonuMobileBridge:
                     elif mtype == "spk_status":
                         rem_ms = int(msg.get("spk_playing_ms") or 0)
                         with self._lock:
-                            if rem_ms > 0:
+                            speaker_allowed = bool(
+                                self._devices.get(dev_box[0], {}).get("speaker_streaming", False)
+                            )
+                            if speaker_allowed and rem_ms > 0:
                                 self._mobile_spk_phys_until_ts = max(
                                     self._mobile_spk_phys_until_ts,
                                     time.time() + (min(rem_ms, 15000) / 1000.0) + 0.55,
                                 )
+                            elif not speaker_allowed:
+                                self._mobile_spk_phys_until_ts = 0.0
                             else:
                                 self._mobile_spk_phys_until_ts = min(self._mobile_spk_phys_until_ts, time.time() + 0.45)
                     elif mtype == "chat":
@@ -1885,7 +2151,18 @@ class SonuMobileBridge:
                         self.ingest_mobile_frame(msg)
                     elif mtype == "req_pc_screen":
                         self._touch_device(dev_box[0])
-                        jpg_ws = self.capture_pc_screen_jpeg(max_width=880, quality=64)
+                        try:
+                            screen_width = int(msg.get("max_width", 960))
+                        except (TypeError, ValueError, OverflowError):
+                            screen_width = 960
+                        try:
+                            screen_quality = int(msg.get("quality", 68))
+                        except (TypeError, ValueError, OverflowError):
+                            screen_quality = 68
+                        jpg_ws = self.capture_pc_screen_jpeg(
+                            max_width=screen_width,
+                            quality=screen_quality,
+                        )
                         if jpg_ws:
                             _ws_send_json({
                                 "type": "pc_screen_frame",
@@ -1923,25 +2200,11 @@ class SonuMobileBridge:
         return False
 
     def ensure_mobile_speaker_ready(self) -> None:
-        """Ensure active mobile devices have speaker/headphone output stream enabled when a
-        turn originates from Mobile Mic or Mobile Chat, so the reply always plays on Mobile!"""
-        now = time.time()
-        with self._lock:
-            for dev_id, d in self._devices.items():
-                if (now - float(d.get("last_seen_ts") or 0.0)) <= 45.0:
-                    if not d.get("speaker_streaming"):
-                        d["speaker_streaming"] = True
-                        q_cmd = self._cmd_queues.setdefault(dev_id, collections.deque(maxlen=64))
-                        q_cmd.append({
-                            "cmd_id": "cmd_" + secrets.token_hex(5),
-                            "action": "enable_speaker_stream",
-                            "params": {},
-                            "ts": now,
-                        })
+        """Compatibility no-op: only the phone's local speaker control grants playback consent."""
+        return None
 
     def push_speaker_pcm(self, pcm_24k_mono: bytes) -> bool:
-        """Stream Sonu's 24kHz PCM16 voice exclusively to active phones during a Mobile-originated turn
-        (automatically played through the phone's Bluetooth Earbuds / Wired Headset / Speaker!)."""
+        """Queue voice only for recent phones whose local speaker control opted in."""
         if not pcm_24k_mono:
             return False
         if len(pcm_24k_mono) & 1:
@@ -1953,12 +2216,7 @@ class SonuMobileBridge:
         with self._spk_cond:
             for dev_id, d in self._devices.items():
                 age = now - float(d.get("last_seen_ts") or 0.0)
-                if age <= 45.0 and (
-                    d.get("speaker_streaming")
-                    or d.get("mic_streaming")
-                    or bool(self._ws_senders)
-                ):
-                    d["speaker_streaming"] = True
+                if age <= 45.0 and d.get("speaker_streaming"):
                     q = self._speaker_queues.setdefault(dev_id, collections.deque(maxlen=640))
                     q.append(bytes(pcm_24k_mono))
                     pushed = True
@@ -1983,14 +2241,20 @@ class SonuMobileBridge:
                 self._devices[clean_dev] = {
                     "device_id": clean_dev,
                     "device_name": self.get_bound_device_name() or "Android Phone",
-                    "speaker_streaming": True,
+                    "speaker_streaming": False,
                     "mic_streaming": False,
                     "last_seen_ts": time.time(),
                     "last_seen": time.strftime("%Y-%m-%d %H:%M:%S"),
                 }
-            elif clean_dev in self._devices:
-                self._devices[clean_dev]["speaker_streaming"] = True
             q = self._speaker_queues.setdefault(clean_dev, collections.deque(maxlen=640))
+            record = self._devices.get(clean_dev)
+            if record is None or not record.get("speaker_streaming", False):
+                q.clear()
+                if wait_ms > 0:
+                    self._spk_cond.wait(timeout=wait_ms / 1000.0)
+                record = self._devices.get(clean_dev)
+                if record is None or not record.get("speaker_streaming", False):
+                    return b"", int(self._spk_clear_seq), False
             if not q and wait_ms > 0:
                 self._spk_cond.wait(timeout=wait_ms / 1000.0)
             # Micro-coalesce 22ms on long-polled WAN requests so initial short frames bundle into smooth audio blocks
@@ -2319,15 +2583,26 @@ class SonuMobileBridge:
         }
 
     def capture_pc_screen_jpeg(self, max_width: int = 960, quality: int = 68) -> bytes:
-        """Capture a full-desktop JPEG only after the screen-capture opt-in."""
+        """Capture a consent-gated desktop JPEG with bounded, caller-selected profiles."""
+        try:
+            max_width = max(480, min(1600, int(max_width)))
+        except (TypeError, ValueError, OverflowError):
+            max_width = 960
+        try:
+            quality = max(45, min(88, int(quality)))
+        except (TypeError, ValueError, OverflowError):
+            quality = 68
+        profile = (max_width, quality)
         if not _privacy_enabled("screen"):
             self._pc_screen_cache_ts = 0.0
             self._pc_screen_cache_bytes = b""
+            self._pc_screen_cache_profile = None
             return b""
         now_cap = time.monotonic()
         cached_ts = float(getattr(self, "_pc_screen_cache_ts", 0.0) or 0.0)
         cached_bytes = getattr(self, "_pc_screen_cache_bytes", b"") or b""
-        if cached_bytes and (now_cap - cached_ts) < 0.085:
+        cached_profile = getattr(self, "_pc_screen_cache_profile", None)
+        if cached_bytes and cached_profile == profile and (now_cap - cached_ts) < 0.085:
             return cached_bytes
 
         try:
@@ -2389,6 +2664,7 @@ class SonuMobileBridge:
             if out_jpg:
                 self._pc_screen_cache_ts = now_cap
                 self._pc_screen_cache_bytes = out_jpg
+                self._pc_screen_cache_profile = profile
             return out_jpg
         except Exception as e:
             print(f"[MobileBridge] ⚠️ capture_pc_screen_jpeg error: {e}")

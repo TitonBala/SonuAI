@@ -403,7 +403,6 @@ def test_local_browser_capture_and_conditional_ocr_fail_closed(monkeypatch):
 
     import core.privacy as privacy
     from core.automation import browser_tab_manager, task_supervisor, uia_bridge
-    from vision import ocr_engine
 
     monkeypatch.setattr(privacy, "is_enabled", lambda _control: False)
     grabs = []
@@ -423,7 +422,7 @@ def test_local_browser_capture_and_conditional_ocr_fail_closed(monkeypatch):
         uia_bridge, "compute_screen_dhash", lambda: screen_checks.append(True)
     )
     monkeypatch.setattr(
-        ocr_engine, "read_screen_text", lambda: ocr_calls.append(True), raising=False
+        uia_bridge, "read_screen_text", lambda: ocr_calls.append(True)
     )
     supervisor = object.__new__(task_supervisor.TaskSupervisor)
     target = SimpleNamespace(stop_when_text="done", last_dhash=None)
@@ -432,6 +431,14 @@ def test_local_browser_capture_and_conditional_ocr_fail_closed(monkeypatch):
     assert ocr_calls == []
     # Tool output is non-capture data and can still satisfy a stop target.
     assert supervisor._check_conditional_stop_target(target, "Done successfully")
+
+    # With explicit screen consent, the real local OCR adapter is queried.
+    monkeypatch.setattr(privacy, "is_enabled", lambda _control: True)
+    monkeypatch.setattr(uia_bridge, "compute_screen_dhash", lambda: 123)
+    monkeypatch.setattr(uia_bridge, "read_screen_text", lambda: ocr_calls.append(True) or "Done")
+    target.last_dhash = None
+    assert supervisor._check_conditional_stop_target(target, "still running")
+    assert ocr_calls == [True]
 
 
 def test_mobile_capture_commands_are_gated_at_bridge_boundary(tmp_path, monkeypatch):

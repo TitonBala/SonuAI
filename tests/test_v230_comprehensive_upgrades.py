@@ -181,7 +181,12 @@ def test_open_app_strict_word_boundary_and_browser_tab_actions():
     assert _score_tab_match("Fiverr", tab_arena) < 0.35
 
 
-def test_social_notification_memory_persistence_and_proactive_briefing(tmp_path: Path):
+def test_social_notification_memory_persistence_and_proactive_briefing(tmp_path: Path, monkeypatch):
+    from core.privacy import consent
+    monkeypatch.setattr(consent, "_load_profile", lambda: {
+        "privacy_notifications_enabled": True,
+        "privacy_proactive_enabled": True,
+    })
     from core.notifications.social_memory_daemon import (
         SocialNotificationDaemon,
         SocialNotificationStore,

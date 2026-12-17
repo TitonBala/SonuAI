@@ -20,12 +20,6 @@ try:
 except ImportError:
     _BS4 = False
 
-try:
-    import requests
-    _REQUESTS = True
-except ImportError:
-    _REQUESTS = False
-
 
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -82,58 +76,44 @@ def _resolve_source(raw: str) -> str:
 
 
 def _is_private_target(url: str) -> bool:
-    """True if url resolves to a loopback/private/link-local/literal-IP host
-    (SSRF guard: never fetch internal networks or cloud metadata)."""
+    """True unless the URL resolves exclusively to globally routable IPs."""
+    from core.security.safe_http import UnsafeURL, validate_public_http_url
+
     try:
-        from urllib.parse import urlparse
-        host = (urlparse(url).hostname or "").strip().strip("[]").lower()
-    except Exception:
+        validate_public_http_url(url)
         return False
-    if not host:
+    except (UnsafeURL, OSError, ValueError):
         return True
-
-    import socket
-    try:
-        ip = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][4][0]
-    except Exception:
-        return True  # unresolvable — fail closed
-
-    if ip == "::1":
-        return True
-    try:
-        import ipaddress
-        return ipaddress.ip_address(ip).is_private or \
-            ipaddress.ip_address(ip).is_loopback or \
-            ipaddress.ip_address(ip).is_link_local
-    except Exception:
-        return ip.startswith("127.") or ip.startswith("169.254.")
 
 
 def _extract_url(url: str) -> str:
-    if not _REQUESTS:
-        raise RuntimeError("requests is not installed.")
-    from urllib.parse import urljoin
-    headers = {"User-Agent": "Mozilla/5.0 (SonuAI/assistant)"}
-    current_url = url
-    resp = None
-    for _ in range(5):
-        if _is_private_target(current_url) or "169.254.169.254" in current_url or "metadata.google.internal" in current_url:
-            raise RuntimeError("That URL is off-limits or points to an internal network, sir.")
-        resp = requests.get(current_url, headers=headers, timeout=20, allow_redirects=False)
-        if 300 <= resp.status_code < 400 and "Location" in resp.headers:
-            current_url = urljoin(current_url, resp.headers["Location"])
-            continue
-        resp.raise_for_status()
-        break
-    else:
-        raise RuntimeError("Too many redirects, sir.")
+    """Read a public URL through the shared DNS-pinned, redirect-safe HTTP client."""
+    from core.security.safe_http import fetch_public_url
+
+    try:
+        response = fetch_public_url(
+            url,
+            timeout=20,
+            max_bytes=8 * 1024 * 1024,
+            max_redirects=4,
+            headers={"User-Agent": "SonuAI/secure-document-fetch"},
+        )
+    except ValueError as exc:
+        raise RuntimeError("That URL is off-limits or points to an internal network, sir.") from exc
+
+    charset = "utf-8"
+    content_type = response.headers.get("content-type", "")
+    match = re.search(r"charset=([A-Za-z0-9._-]+)", content_type, re.I)
+    if match:
+        charset = match.group(1)
+    page_text = response.body.decode(charset, errors="replace")
     if _BS4:
-        soup = BeautifulSoup(resp.text, "html.parser")
+        soup = BeautifulSoup(page_text, "html.parser")
         for tag in soup(["script", "style", "noscript"]):
             tag.decompose()
         text = soup.get_text("\n", strip=True)
     else:
-        text = re.sub(r"<[^>]+>", " ", resp.text)
+        text = re.sub(r"<[^>]+>", " ", page_text)
     return re.sub(r"\n{3,}", "\n\n", text)
 
 

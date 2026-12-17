@@ -14,12 +14,11 @@ class _Tee:
         self._m = mirror
 
     def write(self, data):
+        # Raw stdout/stderr may contain conversation text, screen OCR, tool
+        # payloads, tokens, errors or temporary tunnel URLs. It remains visible
+        # in the active console but is never mirrored to persistent files.
         try:
             self._p.write(data)
-        except Exception:
-            pass
-        try:
-            self._m.write(data)
         except Exception:
             pass
         return len(data)
@@ -86,45 +85,41 @@ def setup_logger(base_dir) -> Path:
 
 
 def log(msg, level="INFO"):
+    timestamp = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{level}]"
     try:
-        print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{level}] {msg}")
+        print(f"{timestamp} {msg}")
     except Exception:
-        try:
-            if _LOGFILE is not None:
-                _LOGFILE.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{level}] {msg}\n")
-        except Exception:
-            pass
+        pass
+    # Persistent diagnostics intentionally contain metadata only. Detailed
+    # output is transient console text and is not saved to the user's profile.
+    try:
+        if _LOGFILE is not None:
+            _LOGFILE.write(f"{timestamp} [details omitted for privacy]\n")
+    except Exception:
+        pass
 
 
 def log_tool(name, args, result=None, error=None):
-    safe = _redact(args)
-    summary = " ".join(str(v) for v in safe.values())[:200]
-    line = f"ACTION  tool={name}  args={summary}"
+    try:
+        arg_names = sorted(str(k) for k in args.keys()) if isinstance(args, dict) else []
+    except Exception:
+        arg_names = []
+    line = f"ACTION tool={str(name)[:64]} arg_names={','.join(arg_names[:32])}"
     if error is not None:
-        line += f"  => ERROR: {error}"
+        line += f" error_type={type(error).__name__}"
     elif result is not None:
-        line += f"  => {str(result)[:200]}"
+        try:
+            size = len(result)
+        except Exception:
+            size = 0
+        line += f" result_type={type(result).__name__} result_size={size}"
     log(line, level="INFO")
 
 
-# Keys whose values are masked in logs (defense-in-depth: even callers that
-# forget to sanitize cannot leak secrets through the log file).
-_REDACT_KEYS = frozenset({
-    "api_key", "api_key_id", "apikey", "token", "access_token", "auth_token",
-    "password", "passwd", "secret", "client_secret", "key",
-})
-
-
 def _redact(value, depth=0):
-    if depth > 3:
-        return value
-    if isinstance(value, dict):
-        return {
-            k: ("***" if str(k).lower() in _REDACT_KEYS
-                or "token" in str(k).lower() or "secret" in str(k).lower()
-                else _redact(v, depth + 1))
-            for k, v in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_redact(v, depth + 1) for v in value]
-    return value
+    """Compatibility wrapper around the shared structured log redactor."""
+    try:
+        from core.security.log_redaction import redact_fields
+        return redact_fields(value, depth=depth)
+    except Exception:
+        return "[redacted]"

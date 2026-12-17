@@ -142,6 +142,13 @@ def test_self_healing_dom_trilingual_scorer_and_cache(tmp_path: Path):
 
 
 def test_self_healing_cloud_vision_coordinate_fallback(monkeypatch):
+    import core.privacy as privacy
+
+    # This fake provider response is only expected after explicit test consent.
+    monkeypatch.setattr(
+        privacy, "is_capability_enabled", lambda capability: capability == "screen_process"
+    )
+
     class _FakeCDP:
         def eval_js(self, expr: str):
             if "innerWidth" in expr:
@@ -158,7 +165,7 @@ def test_self_healing_cloud_vision_coordinate_fallback(monkeypatch):
     monkeypatch.setattr(
         api_keys,
         "vision_generate",
-        lambda prompt, img_bytes, mime_type="image/jpeg": '{"found": true, "x_pct": 75.0, "y_pct": 90.0}',
+        lambda prompt, img_bytes, mime_type="image/jpeg", **_kwargs: '{"found": true, "x_pct": 75.0, "y_pct": 90.0}',
     )
 
     healed = heal_element_in_cdp(_FakeCDP(), intent="send", domain="example.messenger.com")
@@ -171,6 +178,6 @@ def test_self_healing_cloud_vision_coordinate_fallback(monkeypatch):
     monkeypatch.setattr(
         api_keys,
         "vision_generate",
-        lambda prompt, img_bytes, mime_type="image/jpeg": '{"found": true, "x_pct": 150.0, "y_pct": -5.0}',
+        lambda prompt, img_bytes, mime_type="image/jpeg", **_kwargs: '{"found": true, "x_pct": 150.0, "y_pct": -5.0}',
     )
     assert heal_via_cloud_vision(_FakeCDP(), "send") is None

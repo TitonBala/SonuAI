@@ -3,20 +3,22 @@
 - **তারিখ:** 2026-12-16
 - **Branch:** `arena/b9dad407-sonuai`
 - **Git base commit:** `2d9222c05c0ff7c84daff73acedcddd2364ae15e`
-- **Audit target:** 2026-12-16-এর active `arena/b9dad407-sonuai` code snapshot; এতে privacy, mobile-memory, chat-style ও deletion follow-up source/test updates অন্তর্ভুক্ত। Reportটি static/source-based, release approval বা platform acceptance নয়।
+- **Audit target:** historical source commit `0845e5e3312fc8bef02fe6da7f0d4d7bf4801987` on active `arena/b9dad407-sonuai`; এতে privacy, mobile-memory, chat-style ও deletion follow-up source/test updates অন্তর্ভুক্ত, কিন্তু পরবর্তী cumulative working-tree fixes নয়।
 - **সঙ্গী আর্কিটেকচার:** [`SonuAI_v2.7.6_Full_3D_Architecture.html`](../SonuAI_v2.7.6_Full_3D_Architecture.html)
 
-> **সীমা ও প্রমাণের মানদণ্ড:** এটি repository-wide inventory এবং cross-cutting path-গুলোর source-based static audit; 246টি Python file-এর প্রত্যেকটি line-by-line formal security review নয়। File/route উপস্থিতি runtime success প্রমাণ করে না। Report-এ baseline source findings, 2026-12-16 working-tree corrections, isolated temporary-data regression tests এবং runtime/device-needed acceptance আলাদা রাখা হয়েছে। কোনো raw log, tunnel URL, credential বা নির্দিষ্ট user query এখানে রাখা হয়নি। Code-level correction source scope-এ করা হয়েছে; এটি release approval, live-provider/device acceptance বা full security review নয়।
+> **সীমা ও প্রমাণের মানদণ্ড:** এটি repository-wide inventory এবং cross-cutting path-গুলোর source-based static audit; 246টি Python file-এর প্রত্যেকটি line-by-line formal security review নয়। File/route উপস্থিতি runtime success প্রমাণ করে না। Report-এর finding-গুলো baseline source commit `0845e5e`-এর line-reference-এ লেখা; পরবর্তী working tree-তে `core/security/safe_http.py`, tunnel/auth, logging/redaction, Android secret/backup policy, Studio validation ও audio/screen source-এ পরিবর্তন হয়েছে। তাই নিচের finding-কে current/unfixed হিসেবে ধরে নেওয়ার আগে current code re-audit করুন। Latest source/test verdict ও exact test log [`SONUAI_V2.7.6_STATUS.md`](SONUAI_V2.7.6_STATUS.md)-এ আছে। কোনো raw log, tunnel URL, credential বা নির্দিষ্ট user query এখানে রাখা হয়নি। এই static report release approval, live-provider/device acceptance বা full security review নয়।
 
 ## সারসংক্ষেপ
 
 সবচেয়ে আগে triage করা উচিত **web-search URL fetch-এর SSRF boundary**, **Android cleartext ও pairing-secret storage**, **bridge-এর default WAN/tunnel/firewall exposure**, **স্বয়ংক্রিয়ভাবে নামানো tunnel binary-র integrity check**, **user data-এর logging**, এবং **memory-at-rest encryption/backup retention**। এগুলোর source path আছে; কোনো exploit বা real-device compromise পরীক্ষা করা হয়নি।
 
-2026-12-16 working-tree corrections-এ local memory default করা হয়েছে: `cloud_memory` আলাদা OFF-by-default opt-in ছাড়া conversation fact extraction বা memory embeddings provider-এ যাবে না; embedding key URL থেকে header-এ গেছে। Mobile prompt-context call এখন `limit=5` গ্রহণ করে, timestamped historical context দেয়, আর `forget`/`clear` linked mobile copy-ও সরায়। Camera multimodal ও mobile `read_screen` provider boundary-তে source + cloud consent যাচাই করে। Explicit memory delete এখন পুরোনো recovery snapshots invalidates করে, missing DB থেকে backup restore করে তারপর delete করে; details F-08-এ। Rose chat customizer typography/spacing/message controls দেয়, hue override দেয় না। Follow-up-এর targeted mocked/temp tests চলেছে; provider retention, at-rest encryption ও hardware/device behavior এখনও acceptance-needed।
+0845e5e-এর পর cumulative working-tree corrections-এ local memory default/`cloud_memory` consent gating, embedding key header, mobile prompt context, linked-memory delete/backup invalidation, camera/provider consent, Rose chat customization, safe URL fetching, tunnel/pairing/log hardening, Android secret/backup controls, Studio deliverable validation, এবং বর্তমান audio OFF epoch/Live PC Screen adaptive quality পরিবর্তন আছে। Targeted mocked/temp tests pass করেছে; provider retention, at-rest encryption ও hardware/device behavior এখনও acceptance-needed। Security finding-গুলোকে corrected বা closed বলার আগে current source/tests ও platform acceptance পুনরায় মিলিয়ে নিন।
 
 অন্য গুরুত্বপূর্ণ logic/quality gap-এর মধ্যে আছে: Studio deliverable validator-এর workspace/domain boundary না মানা; task supervisor-এর OCR API mismatch; web search-এর model-aware key API mismatch; compare fallback-এ citation/relevance validation না থাকা; এবং planner prompt-এর rule/example drift। Custom mobile crypto-কে design-review item বলা হয়েছে—প্রমাণিত exploit নয়।
 
-**P0 confirmed finding নেই।** P1 finding-গুলো release/public exposure-এর আগে ঠিক বা স্পষ্টভাবে risk-accept করা উচিত। P2 finding-গুলো correctness, privacy expectation ও testability কমায়।
+**Historical full regression retest (source state at that time): 455 passed, 53 failed, 3 skipped, 19 collection errors; NOT GREEN.** Cumulative working-tree latest full run: **490 passed, 47 failed, 3 skipped, 19 collection errors**; current run evidence/limits [`SONUAI_V2.7.6_STATUS.md`](SONUAI_V2.7.6_STATUS.md)-এ। PR #2 open, v2.7.6 tag/GitHub Release নেই। পুরোনো Windows installer CI exact source commit `0845e5e`-এ pass করেছে, current-tree build নয়।
+
+**P0 confirmed finding নেই (এই historical audit snapshot-এ)।** নিচের P1/P2-গুলো base-commit-এ source findings; cumulative working tree-তে কিছু remediation আছে, তাই বর্তমান open/closed state status document ও fresh review থেকে নির্ধারণ করুন। Platform/device acceptance ছাড়া remediation-এর runtime success প্রমাণিত নয়।
 
 ### Severity
 
@@ -66,11 +68,11 @@
 
 **সুপারিশ:** “latest” নয়, version-pinned release ব্যবহার করুন; trusted digest/signature/AuthentiCode verify না হলে file execute করবেন না; temporary file যাচাই শেষে atomic install করুন। SSH fallback রাখলে host-key pinning/verification যোগ করুন বা এটি opt-in করুন।
 
-### F-06 · P1 baseline finding — Memory provider transfer consent/key handling (working-tree fix applied)
+### F-06 · P1 baseline finding — Memory provider transfer consent/key handling (active-branch correction implemented)
 
 **Baseline source evidence:** আগের `memory/lifelong_engine.py` path-এ `importance >= 5`, production `backup_dir`, ও async embedding চালু থাকলে fact text Google embedding API-তে যেত; পৃথক cloud-memory consent ছিল না এবং API key URL query-তে যুক্ত ছিল। `main.py` automatic conversation extraction-ও `memory` opt-in-এ Gemini/Groq provider route-এ conversation excerpt পাঠাত। Local memory save/capture consent-কে provider-transfer consent হিসেবে ব্যাখ্যা করা user-facing UI-তে স্পষ্ট ছিল না.
 
-**2026-12-16 correction in active working tree:** `core/privacy/consent.py`-তে `cloud_memory` control যোগ হয়েছে; `user_profile.py` fresh profile-এ OFF; `ui.py`-তে saved facts, selected conversation text, prompt/recall, extraction ও embeddings provider-এ যাওয়ার ব্যাখ্যাসহ আলাদা toggle ও status আছে। `main.py` automatic extraction চালাতে `memory` ও `cloud_memory`—দুটোই চায় এবং revocation-এ queued/stale work invalidates করে; `memory_manager.should_extract_memory()`/`extract_memory()` নিজেরাও provider call-এর আগে consent recheck করে। `format_memory_for_prompt(..., for_provider=True)` এবং mobile prompt/recall path cloud-memory OFF থাকলে facts provider context-এ দেয় না। Query/fact embeddings explicit cloud-memory opt-in-এ চলে; `memory/lifelong_engine.py` send-এর আগে/পরে recheck করে এবং `x-goog-api-key` header ব্যবহার করে, URL-এ key নয়। High-importance/backup/async embedding selection এখনও প্রযোজ্য; কোনো live provider request করা হয়নি।
+**2026-12-16 correction in active branch (source commit `0845e5e`):** `core/privacy/consent.py`-তে `cloud_memory` control যোগ হয়েছে; `user_profile.py` fresh profile-এ OFF; `ui.py`-তে saved facts, selected conversation text, prompt/recall, extraction ও embeddings provider-এ যাওয়ার ব্যাখ্যাসহ আলাদা toggle ও status আছে। `main.py` automatic extraction চালাতে `memory` ও `cloud_memory`—দুটোই চায় এবং revocation-এ queued/stale work invalidates করে; `memory_manager.should_extract_memory()`/`extract_memory()` নিজেরাও provider call-এর আগে consent recheck করে। `format_memory_for_prompt(..., for_provider=True)` এবং mobile prompt/recall path cloud-memory OFF থাকলে facts provider context-এ দেয় না। Query/fact embeddings explicit cloud-memory opt-in-এ চলে; `memory/lifelong_engine.py` send-এর আগে/পরে recheck করে এবং `x-goog-api-key` header ব্যবহার করে, URL-এ key নয়। High-importance/backup/async embedding selection এখনও প্রযোজ্য; কোনো live provider request করা হয়নি।
 
 **অবশিষ্ট ঝুঁকি/acceptance:** ইতিমধ্যে শুরু হওয়া network request consent revoke করলেও বাতিল করা যায় না; extraction revocation-এর পর stale result persist করে না, embedding response revoke হওয়ার পর cache/DB-তে যায় না। Explicit forget/clear pre-delete backup purge এখন implemented (F-08); scheduled backup retention, memory-at-rest encryption ও provider retention এখনও আলাদা সিদ্ধান্ত। Regression tests-এ OFF/cache-hit/consent-race no-network, opted-in header, provider-prompt/recall gating ও automatic extraction provider-stage gating mock করা হয়েছে। Fresh profile ও real Windows UI/provider acceptance দরকার।
 
@@ -189,11 +191,13 @@
 
 **রাখুন:** সাত-স্তরের overview, source links, search/scenario filtering, tour, dependency/data-flow edges—যদি current source ও test evidence-এ আপডেট হয়। **বাদ দিন:** C1–C9/Always-On, unverified metrics, 25-app, 12-action, 100%/zero-token/1080p/“fully works” claims এবং file presence-কে runtime proof বলা। **সংশোধন করুন:** memory consent/storage/recall/forget, cloud provider boundaries, stale observation semantics, device-specific capture, route manifest এবং project artifact validation।
 
-## Historical status / CI evidence — এই follow-up-এ পুনরায় চালানো হয়নি
+## Current branch, release এবং CI evidence (2026-12-16)
 
-`docs/SONUAI_V2.7.6_STATUS.md` নিজেই release state-কে **work in progress; not a validated release** বলে। ওই status note-এ আগের focused selection-এর ফল 57 passed/1 skipped, আরেকটি selection 85 passed/2 deselected, নির্বাচিত vision tests 17 passed, এবং পৃথক biometric test 1 passed হিসেবে লেখা আছে; এগুলো এই task-এ পুনরায় চালানো হয়নি। এই turn-এর fresh test ফল নিচের validation অংশে আলাদা।
-
-Status note-এ Windows Actions run `49880780844`-কে commit `88605d486a3db42c7a93933ec20233f6212d8376`-এ onedir build, NSIS, silent install/uninstall smoke, payload verification ও artifact upload পর্যন্ত সফল বলা হয়েছে। Artifact-এর reported size 267,410,139 bytes এবং archive digest `sha256:95eaf972159b79088a1a06ae7c5b222784e8c9b227f1fe6c2d02b5c4518e5f2b`; download blob-host EOF-তে ব্যর্থ হওয়ায় `.exe` locally verify হয়নি। Standard-user interactive upgrade/launch/data-preservation acceptance বাকি এবং Android APK rebuild হয়নি—এগুলোও status note-এরই record। এই historical CI run বর্তমান untracked working-tree snapshot-এর build নয়; release approval বা বর্তমান tree-এর runtime evidence হিসেবে গণ্য করা হয়নি।
+- `HEAD` ও `origin/arena/b9dad407-sonuai` উভয়ই source commit `0845e5e3312fc8bef02fe6da7f0d4d7bf4801987`; PR **#2 OPEN**, base `main`, Windows check passing।
+- Git tag নেই; GitHub Releases API-তে release নেই; `v2.7.6` release view “not found”। এই branch এখনো `main`-এ merge হয়নি। সুতরাং installer artifact তৈরি হলেও v2.7.6 প্রকাশিত/সম্পূর্ণ—এ দাবি করা যায় না।
+- Windows Actions run `50080552007` (workflow_dispatch) এবং একই SHA-র PR check `50080556179` সফল। Onedir build, NSIS, silent install/uninstall smoke, installed payload file/hash verification এবং artifact upload pass করেছে।
+- Artifact `SonuAI-V2.7.6-Windows-Installer`, ID `17131205649`, size **267,502,894 bytes**, GitHub artifact digest `sha256:fc55013b776a8a3114911330fd383c6230cc43e146d74a3429c84ec8fc974fcf`, expiry **2026-12-31 15:03:07 UTC**। এটি GitHub Actions archive-এর digest; final extracted `.exe`-এর independent local signature/hash verification নয়। Artifact expiry-এর আগে archive করতে হবে।
+- CI silent install test interactive wizard, launch, standard-user upgrade/data preservation বা real user device acceptance করে না। Android APK checkout-এ নেই; Gradle/device/signing acceptance আলাদা।
 
 ## Redacted runtime observation — source finding নয়
 
@@ -205,29 +209,31 @@ Status note-এ Windows Actions run `49880780844`-কে commit `88605d486a3db42
 
 ### Current focused follow-up (2026-12-16)
 
-- Chat-style, cloud-memory consent, memory deletion/backup, mobile mirror, এবং `tests/test_memory.py` targeted pytest selection — **34 passed**. Tests use temporary DB/JSON/mobile paths and mocked provider/network calls.
-- Mobile privacy + V2.6 mobile-memory integration selection — **5 passed, 26 deselected**. Includes mobile read-screen cloud-vision opt-in and saved-memory/source-consent checks.
-- `python -m compileall -q` on changed application modules and regression tests — **PASS**; targeted trailing-whitespace scan — **clean**; `git diff --check` — **clean**.
-- Rose chat-style helpers were unit-tested; Tk rendering/Windows font behavior was not launched or accepted. Pytest was installed under `/tmp/sonu-pytest`, not in the repository. Full suite and current-tree Windows build remain unverified.
+- Chat-style, cloud-memory consent, memory deletion/backup, mobile mirror ও `tests/test_memory.py` selection — **34 passed**; mobile privacy + V2.6 mobile-memory selection — **5 passed, 26 deselected**। Tests temporary data ও mocked provider/network-এ চলে।
+- Edited source/tests-এ `compileall` — **PASS**; targeted trailing-whitespace scan — **clean**; `git diff --check` — **clean**। Rose chat customizer helpers test হয়েছে, Tk window/Windows font behavior manualভাবে চালানো হয়নি।
 
-### Earlier audit validation (historical; not rerun in this follow-up)
+### Full pytest rerun (2026-12-16; non-green, headless Linux)
 
-- `python -m compileall -q .` — **PASS**.
-- `python -m unittest discover -s tests -p 'test_version_consistency.py' -v` — **5 passed**।
-- `python -m unittest discover -s tests -p 'test_storage_paths.py' -v` — **6 passed**।
-- `python -m unittest discover -s tests -p 'test_mobile_pair_token.py' -v` — **4 passed**।
-- `python -m unittest discover -s tests -p 'test_secret_storage_wiring.py' -v` — **9 passed**।
-- HTML stdlib parser — **PASS**; 30 unique DOM ids; 7 layers, 29 nodes, 41 edges, 12 tour steps; 63 unique source references present; duplicate node/DOM ID বা dangling edge নেই।
-- Inline JavaScript `node --check` — **PASS**।
-- মূল audit-এ দুইটি issue temporary data-তে reproduce করা হয়েছিল: validator workspace-এর বাইরের file নেয়; explicit delete-এর পর পূর্ববর্তী backup-এ deleted fact ছিল। দ্বিতীয় regression F-08 follow-up-এ addressed এবং নতুন tests-এ covered; validator finding এখনও খোলা।
+Python **3.11.2** Linux sandbox-এ missing Python packages `/tmp/sonu-release-testdeps` এবং pytest `/tmp/sonu-pytest`-এ বসিয়ে (repo-র বাইরে) full run চালানো হয়। দ্বিতীয় dependency-augmented run-এর exact result: **455 passed, 53 failed, 3 skipped, 19 errors in 126.96s**। 511 test execute হয়েছে; আরও 19টি module collection-এই থেমেছে। ফলে এটি full-suite PASS নয় এবং release gate পূরণ করে না। Log: `/tmp/sonuai-full-pytest-deps2.log` (workspace artifact নয়)। API-key environment variables unset ছিল; live provider call ইচ্ছাকৃতভাবে করা হয়নি।
 
-### করা হয়নি / পরিবেশের সীমা
+**Triage classification (সব failure fix বা re-run হয়েছে—এমন নয়):**
 
-- এই environment-এ Chromium/Firefox বা Playwright/Puppeteer পাওয়া যায়নি; তাই HTML-এর browser render, Canvas/WebGL drawing ও interactive tour আচরণ পরীক্ষা হয়নি।
-- মূল audit capture-এর system Python **3.11.2**-তে `pytest` ছিল না। এই follow-up-এ pytest আলাদা `/tmp/sonu-pytest` target-এ install করে focused selection চালানো হয়েছে; full pytest suite এখনও চালানো হয়নি। Studio manifest test-কে `unittest discover` দিয়ে চালালে কোনো unittest case discover হয়নি।
-- `tests/test_v195_lifelong_memory_engine.py` import-এ system `tkinter` না থাকায় collect হয়নি (`ModuleNotFoundError: tkinter`)।
-- Environment-এ `numpy`, `PIL`, `cv2`, `google.genai`, `requests`, `cryptography`, `pytesseract` উপস্থিত নয়; তাই তাদের উপর নির্ভরশীল multimedia/provider/OCR runtime path যাচাই হয়নি।
-- Android APK build বা real-device pairing/backup/cleartext/audio acceptance, Windows installer interactive acceptance, GPU/FFmpeg render, live provider request, tunnel exposure/teardown, SSRF attempt, crypto analysis—কোনোটিই এই task-এ চালানো হয়নি।
+- 19 collection errors এবং 53 failures-এর মধ্যে 38টি `ModuleNotFoundError: tkinter`-এ থেমেছে; UI/main import ও ঐতিহাসিক regression tests-এর assertions চালানো যায়নি। System-এ Tk/Tcl native runtime নেই; supported Windows Python/Tk environment প্রয়োজন।
+- 5 failure `assets/mobile/SonuMobile-Companion.apk` missing হওয়ায়। Checkout-এ APK নেই; mobile source/build config থাকলেও Gradle wrapper নেই। APK release artifact হিসেবে scope-এর মধ্যে হলে signed artifact, hash/version/permissions/signature ও real-device test দরকার।
+- 2 failure test-এর repository-বহির্ভূত sibling path `SonuAI_v2.1.2_Full_3D_Architecture.html` এবং `SonuAI_v2.2.0_Full_3D_Architecture.html` অনুপস্থিত। Test-গুলোকে versioned repo artifact-এ point বা historical-only assertion হিসেবে স্পষ্টভাবে retire করতে হবে।
+- 5 capture/provider-boundary failures opt-in না থাকার কারণে নতুন fail-closed contract-এ ঘটেছে: 2 camera, 1 notification-memory, 1 mobile-mic WebSocket ও 1 cloud-vision fallback test। Code-এর consent gate দুর্বল না করে সংশ্লিষ্ট test-এ শুধু প্রয়োজনীয় consent test fixture-এ enable করে পুনরায় যাচাই করা দরকার। Opt-in-এর পরও fail করলে তবেই product defect classification।
+- `SetupConfigTest` `ROOT` redirect করলেও `get_config_dir()` temp folder-এ patch করে না; run-এ user-data config-এ `test.json` তৈরি হয়েছিল। সেই exact empty `{}` artifact সরানো হয়েছে। Test isolation fix করতে হবে।
+- `icons.py`-এর broad Pillow/ImageTk import handler Tkinter unavailable হলে PIL-only names-ও hide করে; `glyph_image()` `NameError: Image` দেয়। Optional Tk image adapter থেকে pure PIL renderer আলাদা করে regression fix করতে হবে।
+- 1 wake-word/ONNX failure Linux-এ `PortAudio library not found`; native audio dependency unavailable। Windows/audio-capable runner-এ rerun বাকি।
+- First dependency-augmented attempt ছিল **452 passed, 56 failed, 3 skipped, 19 errors**; দ্বিতীয়টিতে Python-level package dependency যোগের পর 455/53 হয়েছে। উন্নতি green status নয়। Skip reason `-rs` ছাড়া record করা হয়নি; next run-এ reason প্রকাশ আবশ্যক।
+
+### Earlier audit validation (historical; current full run-এর বিকল্প নয়)
+
+- `python -m compileall -q .` — **PASS**।
+- `tests/test_version_consistency.py` — **5 passed**; `tests/test_storage_paths.py` — **6 passed**; `tests/test_mobile_pair_token.py` — **4 passed**; `tests/test_secret_storage_wiring.py` — **9 passed**।
+- HTML stdlib parser — **PASS**; historical map: 30 unique DOM IDs; 7 layers, 29 nodes, 41 edges, 12 tour steps; 63 unique source references present; duplicate node/DOM ID বা dangling edge নেই। Inline JavaScript `node --check` — **PASS**। Browser Canvas/WebGL/tour rendering পরীক্ষা হয়নি।
+- Original audit-এ temporary test data দিয়ে validator workspace escape এবং deleted fact backup-restore regression reproduce হয়েছিল। Backup resurrection F-08 correction/focused tests-এ addressed; F-10 validator finding এখনো open।
+- Android APK/device pairing/backup/cleartext/audio, Windows interactive install/upgrade, GPU/FFmpeg render, live provider, tunnel exposure/teardown, SSRF exploit attempt এবং independent crypto review—এগুলো চালানো হয়নি।
 
 ## প্রস্তাবিত remediation ক্রম
 

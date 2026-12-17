@@ -13,10 +13,19 @@ import math
 from typing import Dict, Tuple
 
 try:
-    from PIL import Image, ImageDraw, ImageFont, ImageTk
+    from PIL import Image, ImageDraw, ImageFont
     _PIL_OK = True
 except Exception:
+    Image = ImageDraw = ImageFont = None
     _PIL_OK = False
+
+# Pillow's pure-PIL drawing works in headless Python builds without Tk. Keep the
+# optional Tk adapter separate so a missing tkinter module does not disable all
+# raster/vector generation helpers.
+try:
+    from PIL import ImageTk
+except Exception:
+    ImageTk = None
 
 # Cache keyed by (id(tk_root), kind, glyph, size, fg, bg) so PhotoImages
 # stay alive across widget redraws AND never leak across separate Tk instances.

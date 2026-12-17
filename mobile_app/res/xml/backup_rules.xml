@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The pairing prefs contain bearer credentials and Android Keystore ciphertext. -->
+    <exclude domain="sharedpref" path="sonu_pairing_secrets.xml" />
+    <!-- Historical preference versions stored QR credentials and raw pairing URLs here. -->
+    <exclude domain="sharedpref" path="sonu_prefs.xml" />
+</full-backup-content>

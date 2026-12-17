@@ -179,6 +179,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!PairingSecretStore.migrateLegacyCredentials(this)) {
+            Toast.makeText(this,
+                    "Saved pairing credentials could not be migrated securely. Please pair again.",
+                    Toast.LENGTH_LONG).show();
+        }
         CURRENT = this;
         alive = true;
         applyKeepScreenAwakePref();
@@ -208,6 +213,8 @@ public class MainActivity extends AppCompatActivity {
                 if (!alive) return;
                 SonuBridgeService svcCheck = SonuBridgeService.INSTANCE;
                 boolean voiceActiveNow = svcCheck != null && (svcCheck.micStreaming || svcCheck.speakerStreaming);
+                boolean fastWifiScreen = svcCheck != null && "wifi".equals(svcCheck.networkType)
+                        && !svcCheck.weakNetworkDetected;
                 if (dashboardMounted
                         && activeTab == 3
                         && pcLiveScreenEnabled
@@ -251,8 +258,10 @@ public class MainActivity extends AppCompatActivity {
                         }).start();
                     }
                 }
-                // Voice-Priority Smart Pacing: relax frame rate automatically while Mic/Speaker is active!
-                long nextDelayMs = !pcLiveScreenEnabled ? 500L : (voiceActiveNow ? 820L : 260L);
+                // HD is fluid on strong Wi-Fi; slower pacing limits cellular data and preserves voice.
+                long nextDelayMs = !pcLiveScreenEnabled ? 500L
+                        : (voiceActiveNow ? (fastWifiScreen ? 820L : 1100L)
+                        : (fastWifiScreen ? 360L : 900L));
                 uiHandler.postDelayed(this, nextDelayMs);
             }
         }, 320);
@@ -1672,14 +1681,14 @@ public class MainActivity extends AppCompatActivity {
         addTwoButtons(vRow, btnMic, btnSpeaker);
         voiceCard.addView(vRow);
 
-        btnBargeIn = makeActionButton("✋ Interrupt Sonu / Speak Now", "#3B1936", v -> {
+        btnBargeIn = makeActionButton("✋ Interrupt Sonu (Mic Stays Manual)", "#3B1936", v -> {
             if (!ensureAgentMasterActive()) return;
             vibrateGentle();
             SonuBridgeService s = SonuBridgeService.INSTANCE;
             if (s != null) {
                 s.triggerManualBargeIn();
-                if (!s.micStreaming && ensurePermission(Manifest.permission.RECORD_AUDIO, "Microphone permission required")) {
-                    s.setMicStreaming(true);
+                if (!s.micStreaming) {
+                    Toast.makeText(this, "Mic remains OFF. Use the Mic control to turn it on.", Toast.LENGTH_SHORT).show();
                 }
                 refreshUiState();
             }
@@ -1966,8 +1975,10 @@ public class MainActivity extends AppCompatActivity {
         qrCard.addView(btnScanNow);
 
         SharedPreferences sp = getSharedPreferences(AppStrings.PREFS_NAME, MODE_PRIVATE);
+        PairingSecretStore.clearLegacyPairingUrl(this);
         pairUrlInput = makeInput("http://192.168.x.x:8765/pair?t=...");
-        pairUrlInput.setText(sp.getString("last_pair_raw", ""));
+        // Do not persist the QR URL: it contains both the bearer token and HMAC key.
+        pairUrlInput.setText(sp.getString("base_url", ""));
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         pLp.topMargin = dp(10);
@@ -2044,7 +2055,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void updatePcLiveScreenToggleVisuals() {
         if (btnTogglePcLiveScreen != null) {
-            btnTogglePcLiveScreen.setText(pcLiveScreenEnabled ? "🟢 ON" : "⚪ OFF");
+            btnTogglePcLiveScreen.setText(pcLiveScreenEnabled ? "🟢 LIVE ON" : "⚪ LIVE OFF");
             GradientDrawable tBg = new GradientDrawable();
             tBg.setColor(Color.parseColor(pcLiveScreenEnabled ? "#059669" : "#271B36"));
             tBg.setCornerRadius(dp(99));
@@ -2061,13 +2072,13 @@ public class MainActivity extends AppCompatActivity {
             }
             if (pcScreenHintView != null) {
                 pcScreenHintView.setVisibility(View.VISIBLE);
-                pcScreenHintView.setText("🖥 Live Screen OFF\nTap 'OFF' button on top-right to view PC Screen\n(Touchpad & arrows work anytime)");
+                pcScreenHintView.setText("🖥 Live PC Screen is OFF\nTap LIVE OFF at the top-right to start viewing\n(Touchpad & arrows work anytime)");
                 pcScreenHintView.setTextColor(Color.parseColor("#94A3B8"));
             }
         } else {
             if (pcScreenHintView != null) {
                 pcScreenHintView.setVisibility(View.VISIBLE);
-                pcScreenHintView.setText("🖥 Connecting Live PC Screen...\nPinch or use 🔍+/− to Zoom · Tap to click");
+                pcScreenHintView.setText("🖥 Connecting to Live PC Screen...\nHD on strong Wi-Fi · data-saving on mobile data\nPinch or use 🔍+/− to zoom · Tap to click");
                 pcScreenHintView.setTextColor(Color.parseColor("#94A3B8"));
             }
         }
@@ -2821,31 +2832,69 @@ public class MainActivity extends AppCompatActivity {
                 base = (wanParam != null && !wanParam.isEmpty()) ? wanParam : (lanParam != null ? lanParam : "");
             }
 
+            boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base)
+                    || (lanParam != null && !lanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(lanParam))
+                    || (wanParam != null && !wanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(wanParam));
+            if (!unsafeCleartextEndpoint && !extraLanUrlsCsv.isEmpty()) {
+                for (String candidate : extraLanUrlsCsv.split(",")) {
+                    if (!BridgeUrlPolicy.isAllowed(candidate)) {
+                        unsafeCleartextEndpoint = true;
+                        break;
+                    }
+                }
+            }
+            if (unsafeCleartextEndpoint) {
+                Toast.makeText(this,
+                        "For safety, HTTP pairing is limited to private LAN IPs; public endpoints must use HTTPS.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (tok == null || tok.isEmpty() || pid == null || pid.isEmpty()
+                    || sk == null || !sk.matches("(?i)[0-9a-f]{64}")) {
+                Toast.makeText(this, "This pairing QR is incomplete or outdated. Generate a new SonuLink QR.", Toast.LENGTH_LONG).show();
+                return;
+            }
+
             if (!base.isEmpty() && tok != null && !tok.isEmpty()) {
                 SharedPreferences spLock = getSharedPreferences(AppStrings.PREFS_NAME, MODE_PRIVATE);
                 boolean alreadyPaired = AppStrings.isQrPairingCompleted(this)
-                        && (!spLock.getString("bound_pair_token", "").isEmpty()
-                        || !spLock.getString("pair_token", "").isEmpty());
+                        && (!PairingSecretStore.get(this, "bound_pair_token").isEmpty()
+                        || !PairingSecretStore.get(this, "pair_token").isEmpty());
                 if (alreadyPaired && !matchesBoundPc(rawUrl)) {
                     showBlockedByOneToOneLockDialog();
+                    return;
+                }
+                boolean secretsSaved = PairingSecretStore.put(this, "pair_token", tok)
+                        && PairingSecretStore.put(this, "bound_pair_token", tok);
+                if (pid != null && !pid.isEmpty()) {
+                    secretsSaved = secretsSaved
+                            && PairingSecretStore.put(this, "pair_id", pid)
+                            && PairingSecretStore.put(this, "bound_pair_id", pid);
+                } else {
+                    PairingSecretStore.remove(this, "pair_id");
+                    PairingSecretStore.remove(this, "bound_pair_id");
+                }
+                if (sk != null && !sk.isEmpty()) {
+                    secretsSaved = secretsSaved && PairingSecretStore.put(this, "secret_key_hex", sk);
+                } else {
+                    PairingSecretStore.remove(this, "secret_key_hex");
+                }
+                if (!secretsSaved) {
+                    PairingSecretStore.clear(this);
+                    Toast.makeText(this, "Pairing was not saved because secure storage is unavailable.", Toast.LENGTH_LONG).show();
                     return;
                 }
                 AppStrings.setQrPairingCompleted(this, true);
                 AppStrings.setAgentMasterOn(this, true);
                 SharedPreferences.Editor pEd = spLock.edit()
-                        .putString("last_pair_raw", rawUrl.trim())
+                        .remove("last_pair_raw")
                         .putString("base_url", base)
-                        .putString("pair_token", tok)
-                        .putString("bound_pair_token", tok)
-                        .putString("bound_pair_id", pid != null ? pid : "")
                         .putString("bound_base_url", base);
-                if (pid != null && !pid.isEmpty()) pEd.putString("pair_id", pid);
-                if (sk != null && !sk.isEmpty()) pEd.putString("secret_key_hex", sk);
                 if (lanParam != null && !lanParam.isEmpty()) pEd.putString("lan_url", lanParam);
                 if (wanParam != null && !wanParam.isEmpty()) pEd.putString("public_url", wanParam);
                 if (!extraLanUrlsCsv.isEmpty()) pEd.putString("extra_lan_urls", extraLanUrlsCsv);
                 pEd.apply();
-                if (pairUrlInput != null) pairUrlInput.setText(rawUrl.trim());
+                if (pairUrlInput != null) pairUrlInput.setText(base);
                 Intent sIn = new Intent(this, SonuBridgeService.class);
                 sIn.putExtra("base_url", base);
                 sIn.putExtra("pair_token", tok);
@@ -3221,8 +3270,10 @@ public class MainActivity extends AppCompatActivity {
         if (candidateQrUrl == null || candidateQrUrl.trim().isEmpty()) return false;
         try {
             SharedPreferences sp = getSharedPreferences(AppStrings.PREFS_NAME, MODE_PRIVATE);
-            String curTok = sp.getString("bound_pair_token", sp.getString("pair_token", "")).trim();
-            String curPid = sp.getString("bound_pair_id", sp.getString("pair_id", "")).trim();
+            String curTok = PairingSecretStore.get(this, "bound_pair_token").trim();
+            if (curTok.isEmpty()) curTok = PairingSecretStore.get(this, "pair_token").trim();
+            String curPid = PairingSecretStore.get(this, "bound_pair_id").trim();
+            if (curPid.isEmpty()) curPid = PairingSecretStore.get(this, "pair_id").trim();
             String curBase = sp.getString("bound_base_url", sp.getString("base_url", "")).trim();
             if (curTok.isEmpty() && curPid.isEmpty() && curBase.isEmpty()) {
                 return true;
@@ -3373,22 +3424,21 @@ public class MainActivity extends AppCompatActivity {
             }).start();
             s.setAgentMasterEnabled(false);
         }
+        boolean pairingSecretsCleared = PairingSecretStore.clear(this);
         SharedPreferences sp = getSharedPreferences(AppStrings.PREFS_NAME, MODE_PRIVATE);
         sp.edit()
                 .remove("base_url")
                 .remove("lan_url")
                 .remove("public_url")
-                .remove("pair_token")
-                .remove("pair_id")
-                .remove("secret_key_hex")
-                .remove("bound_pair_token")
-                .remove("bound_pair_id")
                 .remove("bound_base_url")
-                .remove("last_pair_raw")
+                .remove("extra_lan_urls")
                 .putBoolean(AppStrings.KEY_QR_PAIRED, false)
                 .apply();
         setIntent(new Intent());
-        Toast.makeText(this, AppStrings.t(this, "unbind_done_toast"), Toast.LENGTH_LONG).show();
+        String unbindMessage = pairingSecretsCleared
+                ? AppStrings.t(this, "unbind_done_toast")
+                : "Pairing data could not be fully removed from secure storage. Please retry before sharing this device.";
+        Toast.makeText(this, unbindMessage, Toast.LENGTH_LONG).show();
         renderOnboardingOrDashboard();
     }
 

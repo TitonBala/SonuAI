@@ -2773,7 +2773,11 @@ class ProjectRunner:
 
             # SMART-02: Validate non-zero deliverables on disk before declaring build success!
             from core.studio.agent_protocol import validate_deliverables
-            verified_deliverables = validate_deliverables(ws, studio_artifacts, expected_domain=domain_type)
+            verification_domains = sorted(set(studio_modalities) - {"code"})
+            expected_domain = "+".join(verification_domains) or domain_type
+            verified_deliverables = validate_deliverables(
+                ws, studio_artifacts, expected_domain=expected_domain
+            )
             results["files_written"] = len(verified_deliverables)
             results["entry_point"] = primary_entry if primary_entry in verified_deliverables else (verified_deliverables[0] if verified_deliverables else "")
             results["app_type"] = domain_type

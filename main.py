@@ -2666,11 +2666,6 @@ class SonuAILive:
         if str(source or "pc").lower() == "mobile":
             self._active_audio_target = "mobile"
             self._last_mobile_speech_ts = time.monotonic()
-            try:
-                from core.mobile.mobile_bridge import get_mobile_bridge
-                get_mobile_bridge().ensure_mobile_speaker_ready()
-            except Exception:
-                pass
         else:
             self._active_audio_target = "pc"
             self._last_pc_speech_ts = time.monotonic()
@@ -3241,11 +3236,6 @@ class SonuAILive:
                 if getattr(self, "_active_audio_target", "pc") != "mobile":
                     print("[SONUAI] 📱 Audio channel locked -> MOBILE (Phone / Phone Headset input)")
                 self._active_audio_target = "mobile"
-                try:
-                    from core.mobile.mobile_bridge import get_mobile_bridge
-                    get_mobile_bridge().ensure_mobile_speaker_ready()
-                except Exception:
-                    pass
             else:
                 self._mob_speech_streak = 0
 

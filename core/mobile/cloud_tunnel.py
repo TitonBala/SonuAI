@@ -4,14 +4,15 @@ Implements the Zero-Cost ($0 forever), Ultra-Lightweight 3-Tier Mobile-Laptop Br
   - Tier 1 (LAN Fast-Path): Multi-interface local IPv4 (`2ms` latency, `0 MB` data).
   - Tier 2 (STUN P2P UDP): Pure-Python RFC-5389 STUN Binding discovery (`stun.l.google.com:19302`
     & `stun.cloudflare.com:3478`) + authenticated UDP keepalive/hole-punch responder.
-  - Tier 3 (Cloudflare Free WSS/HTTPS Edge Tunnel + Windows OpenSSH `localhost.run` Fallback):
-    Works behind double CGNAT (GP/Robi/Banglalink/Teletalk 4G/5G + Home ISP CGNAT) and strict
-    public/office Wi-Fi firewalls over port 443 (`https://` / `wss://`), without any paid VPS!
+  - Tier 3 (opt-in Cloudflare WSS/HTTPS Edge Tunnel):
+    Works behind double CGNAT and public Wi-Fi over TLS without bundling a VPS.
+    Automatic tunnel startup stays disabled until the user explicitly enables Internet Mode.
   - Encrypted Dead-Drop Auto-Sync: Publishes updated tunnel/STUN/LAN endpoints via `rendezvous.py`
     so the user scans the QR code ONCE and reconnects automatically forever.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import secrets
@@ -35,11 +36,16 @@ STUN_SERVERS: tuple[tuple[str, int], ...] = (
     ("stun.cloudflare.com", 3478),
 )
 
+# Pinned Cloudflare release asset. Update the version and digest together only
+# after independently checking the release asset's published SHA-256 digest.
+_CLOUDFLARED_VERSION = "2026.12.1"
 _CLOUDFLARED_WIN_URL = (
-    "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+    "https://github.com/cloudflare/cloudflared/releases/download/"
+    f"{_CLOUDFLARED_VERSION}/cloudflared-windows-amd64.exe"
 )
+_CLOUDFLARED_WIN_SHA256 = "a2d069c637a199e208a83fc38247ae7cccd128d90d2335ed74f31224cb83db3b"
+_CLOUDFLARED_WIN_SIZE = 55_949_712
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-z0-9.-]+\.trycloudflare\.com", re.IGNORECASE)
-_LOCALHOSTRUN_RE = re.compile(r"https://[a-z0-9.-]+\.lhr\.life", re.IGNORECASE)
 
 
 def _is_virtual_or_hypervisor_ip(ip: str) -> bool:
@@ -150,39 +156,72 @@ def _sonu_bin_cache_dir() -> Path:
     return get_cache_dir("bin", create=True)
 
 
+def _cloudflared_file_is_verified(path: Path) -> bool:
+    try:
+        if not path.is_file() or path.stat().st_size != _CLOUDFLARED_WIN_SIZE:
+            return False
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return secrets.compare_digest(digest.hexdigest(), _CLOUDFLARED_WIN_SHA256)
+    except OSError:
+        return False
+
+
 def find_or_provision_cloudflared(auto_download: bool = False) -> Optional[str]:
-    """Locate `cloudflared` on PATH or in Sonu's lightweight on-demand cache.
-    Never bloats the installer — downloads once ONLY on Windows when Internet Mode is active."""
+    """Locate a system binary or verify a version-pinned Windows download by SHA-256."""
     sys_bin = shutil.which("cloudflared")
     if sys_bin:
         return sys_bin
 
     cached = _sonu_bin_cache_dir() / ("cloudflared.exe" if sys.platform == "win32" else "cloudflared")
-    if cached.is_file() and cached.stat().st_size > 2_000_000:
+    if sys.platform != "win32" and cached.is_file() and cached.stat().st_size > 2_000_000:
         return str(cached)
+    if sys.platform == "win32" and _cloudflared_file_is_verified(cached):
+        return str(cached)
+    if sys.platform == "win32" and cached.exists():
+        try:
+            cached.unlink()
+        except OSError:
+            return None
 
     if not auto_download or sys.platform != "win32":
         return None
 
-    tmp_dl = cached.with_suffix(".downloading")
+    tmp_dl = cached.with_name(cached.name + ".downloading")
     try:
+        cached.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(
             _CLOUDFLARED_WIN_URL,
             headers={"User-Agent": f"SonuAI/{APP_VERSION}"},
         )
-        with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_dl, "wb") as out_f:
-            shutil.copyfileobj(resp, out_f)
-        if tmp_dl.stat().st_size > 5_000_000:
-            tmp_dl.replace(cached)
-            return str(cached)
+        digest = hashlib.sha256()
+        size = 0
+        with urllib.request.urlopen(req, timeout=120) as resp, tmp_dl.open("wb") as out_f:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _CLOUDFLARED_WIN_SIZE:
+                    raise ValueError("Cloudflared release asset size mismatch")
+                digest.update(chunk)
+                out_f.write(chunk)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+        if (size != _CLOUDFLARED_WIN_SIZE
+                or not secrets.compare_digest(digest.hexdigest(), _CLOUDFLARED_WIN_SHA256)):
+            raise ValueError("Cloudflared release asset SHA-256 mismatch")
+        tmp_dl.replace(cached)
+        return str(cached)
     except Exception:
-        pass
+        return None
     finally:
         try:
             tmp_dl.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             pass
-    return None
 
 
 class HybridEdgeManager:
@@ -318,22 +357,41 @@ class HybridEdgeManager:
             t.start()
 
     def stop(self) -> None:
+        """Stop discovery/tunnel workers and reap the child process before returning."""
         self._stop_ev.set()
         with self._lock:
-            proc = self._tunnel_proc
-            self._tunnel_proc = None
+            worker = self._worker_thread
             usock = self._p2p_udp_sock
             self._p2p_udp_sock = None
-        if proc is not None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
         if usock is not None:
             try:
                 usock.close()
             except Exception:
                 pass
+        with self._lock:
+            proc = self._tunnel_proc
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
+        worker_alive = bool(worker is not None and worker.is_alive())
+        with self._lock:
+            self._wan_url = ""
+            self._tunnel_provider = "standby"
+            self._stun_info = None
+            self._p2p_udp_port = 0
+            if not worker_alive:
+                self._tunnel_proc = None
+                self._worker_thread = None
 
     def _start_p2p_udp_responder(self) -> None:
         """Bind a lightweight UDP socket for STUN discovery + P2P NAT keepalive pings."""
@@ -425,11 +483,17 @@ class HybridEdgeManager:
                 continue
             m = pattern.search(line)
             if m:
+                if self._stop_ev.is_set():
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                    return None
                 url = m.group(0).rstrip("/")
                 with self._lock:
                     self._wan_url = url
                     self._tunnel_provider = provider_ready
-                print(f"[SONUAI] 🌐 Hybrid Edge Cloud Tunnel ONLINE: {url} ({provider_ready})")
+                print(f"[SONUAI] Hybrid Edge Cloud Tunnel ONLINE ({provider_ready})")
                 return url
 
         try:
@@ -438,16 +502,19 @@ class HybridEdgeManager:
             pass
         return None
 
-    def _launch_cloudflare_or_ssh_tunnel(self) -> Optional[str]:
-        """Bring up a zero-cost HTTPS/WSS tunnel for 4G/5G Mobile Data & Public Wi-Fi:
-        - Prioritizes Cloudflare Edge (`cloudflared --protocol http2`, local Dhaka/Kolkata POP,
-          <25ms 4G RTT, unthrottled full-duplex binary WebSockets), auto-provisioning `cloudflared`
-          in this background worker thread on first launch;
-        - Falls back cleanly to built-in OpenSSH (`localhost.run`) if Cloudflare is unreachable."""
-        # 1) Primary: Cloudflare Edge (`--protocol http2` bypasses ISP UDP QUIC blocks & gives <25ms regional RTT!)
+    def _launch_cloudflare_tunnel(self) -> Optional[str]:
+        """Start the checksum-pinned Cloudflare tunnel; fail closed if unavailable.
+
+        The unauthenticated OpenSSH/localhost.run fallback was removed because it
+        disabled host-key verification and could not authenticate the SSH server.
+        """
         cf_bin = find_or_provision_cloudflared(auto_download=True)
+        if self._stop_ev.is_set():
+            return None
         if cf_bin:
             for proto_args in (["--protocol", "http2"], []):
+                if self._stop_ev.is_set():
+                    break
                 try:
                     url = self._spawn_and_match_tunnel_url(
                         [
@@ -466,36 +533,7 @@ class HybridEdgeManager:
                     if url:
                         return url
                 except Exception as exc:
-                    print(f"[SONUAI] ⚠️ cloudflared launch warning ({proto_args}): {exc}")
-
-        # 2) Fallback: Zero-Install Built-in OpenSSH Tunnel (`localhost.run`)
-        ssh_bin = shutil.which("ssh")
-        if ssh_bin:
-            try:
-                known_hosts_null = "NUL" if sys.platform == "win32" else "/dev/null"
-                url = self._spawn_and_match_tunnel_url(
-                    [
-                        ssh_bin,
-                        "-T",
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", f"UserKnownHostsFile={known_hosts_null}",
-                        "-o", "BatchMode=yes",
-                        "-o", "ServerAliveInterval=25",
-                        "-o", "ServerAliveCountMax=3",
-                        "-o", "ExitOnForwardFailure=yes",
-                        "-o", "ConnectTimeout=8",
-                        "-R", f"80:127.0.0.1:{self._local_port}",
-                        "nokey@localhost.run",
-                    ],
-                    _LOCALHOSTRUN_RE,
-                    "ssh_starting",
-                    "localhost_run_edge",
-                    timeout_sec=15.0,
-                )
-                if url:
-                    return url
-            except Exception as exc:
-                print(f"[SONUAI] ⚠️ OpenSSH tunnel fallback warning: {exc}")
+                    print(f"[SONUAI] cloudflared launch failed ({type(exc).__name__})")
 
         with self._lock:
             if not self._wan_url:
@@ -526,7 +564,7 @@ class HybridEdgeManager:
 
         # Step 2: Bring up Free WSS/HTTPS Outbound Tunnel if enabled and no custom URL set
         if enable_cloud_tunnel and not self._wan_url:
-            found_url = self._launch_cloudflare_or_ssh_tunnel()
+            found_url = self._launch_cloudflare_tunnel()
             if found_url:
                 self.sync_dead_drop(use_network=True, force=True)
                 if callable(self._on_update):
@@ -559,7 +597,7 @@ class HybridEdgeManager:
                     else:
                         probe_fail_streak += 1
                         if probe_fail_streak >= 3:
-                            print(f"[SONUAI] ⚠️ Cloud tunnel unresponsive ({cur_wan}) — rotating fresh tunnel!")
+                            print("[SONUAI] Cloud tunnel unresponsive — rotating endpoint")
                             proc_dead = True
                             probe_fail_streak = 0
                             try:
@@ -572,7 +610,7 @@ class HybridEdgeManager:
                     with self._lock:
                         if proc_dead:
                             self._wan_url = ""
-                    re_url = self._launch_cloudflare_or_ssh_tunnel()
+                    re_url = self._launch_cloudflare_tunnel()
                     if re_url:
                         self.sync_dead_drop(use_network=True, force=True)
                         if callable(self._on_update):

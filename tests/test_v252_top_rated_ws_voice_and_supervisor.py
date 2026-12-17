@@ -146,9 +146,13 @@ def test_v252_p1_to_p5_supervisor_conditional_stop_and_durable_task_queue(tmp_pa
     assert st is not None and st["goal"] == "Generate quarterly sales summary report"
 
 
-def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path):
+def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, monkeypatch):
     from core.mobile.cloud_tunnel import _is_virtual_or_hypervisor_ip
-    from core.mobile.mobile_bridge import SonuMobileBridge
+    from core.mobile import mobile_bridge
+
+    # This transport test explicitly opts in to desktop microphone ingestion.
+    monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda control: control == "microphone")
+    SonuMobileBridge = mobile_bridge.SonuMobileBridge
 
     # VirtualBox / WSL2 / Docker virtual IPs must be identified and deprioritized
     assert _is_virtual_or_hypervisor_ip("192.168.56.1") is True

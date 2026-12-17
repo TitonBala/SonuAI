@@ -920,11 +920,10 @@ class TaskSupervisor:
         except Exception:
             pass
         try:
-            from vision import ocr_engine
-            if hasattr(ocr_engine, "read_screen_text"):
-                txt = str(ocr_engine.read_screen_text() or "").lower()
-                if needle in txt:
-                    return True
+            from core.automation.uia_bridge import read_screen_text
+            txt = str(read_screen_text() or "").lower()
+            if needle in txt:
+                return True
         except Exception:
             pass
         return False
