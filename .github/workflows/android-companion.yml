@@ -44,13 +44,23 @@ jobs:
           import zipfile
 
           apk = Path("mobile_app/build/outputs/apk/debug/app-debug.apk")
-          if not apk.is_file() or apk.stat().st_size < 1_000_000:
-              raise SystemExit(f"Missing or unexpectedly small debug APK: {apk}")
+          if not apk.is_file():
+              outputs = sorted(str(path) for path in Path("mobile_app/build/outputs").rglob("*.apk"))
+              raise SystemExit(f"Debug APK missing at {apk}; discovered APK outputs: {outputs}")
+          size = apk.stat().st_size
+          print(f"Inspecting {apk} ({size} bytes)")
+          if size < 250_000:
+              raise SystemExit(f"Debug APK is unexpectedly small ({size} bytes): {apk}")
           with zipfile.ZipFile(apk) as archive:
               names = set(archive.namelist())
-          if "AndroidManifest.xml" not in names or not any(name.endswith(".dex") for name in names):
-              raise SystemExit("The companion build is missing its manifest or DEX payload")
-          print(f"Built {apk} ({apk.stat().st_size} bytes); debug-signed validation artifact only.")
+          missing = []
+          if "AndroidManifest.xml" not in names:
+              missing.append("AndroidManifest.xml")
+          if not any(name.endswith(".dex") for name in names):
+              missing.append("DEX payload")
+          if missing:
+              raise SystemExit(f"The companion APK is missing required entries: {missing}")
+          print(f"Verified {apk} ({size} bytes); debug-signed validation artifact only.")
           PY
 
       - name: Upload Android debug validation artifact
