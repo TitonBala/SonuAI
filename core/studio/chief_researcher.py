@@ -1,4 +1,4 @@
-"""Sonu AI v2.1.2 — Chief Deep Researcher, Pre-Project Clarification Gate & Demo Blueprint Architect.
+"""Sonu AI Chief Deep Researcher, Pre-Project Clarification Gate & Demo Blueprint Architect.
 
 Enforces three strict engineering principles before ANY project begins:
   1. Understand-First Clarification Gate (`check_pre_project_clarification_needed`):
@@ -361,7 +361,7 @@ def run_chief_researcher_and_demo_architect(
 
     # ── v2.1.2 SINGLE-CALL UNIFIED RESEARCH + MASTER SPEC + QA AUDIT (~78% Token Savings!) ──
     research_sys = (
-        "You are the CHIEF RESEARCH ARCHITECT of Sonu AI Studio (v2.1.2). "
+        "You are the CHIEF RESEARCH ARCHITECT of Sonu AI Studio. "
         "Conduct deep domain, UX, architecture, and edge-case research in ONE unified pass. "
         "Respect exact `p_kind` strictly (NEVER turn `html_web` into server/PWA/APK; ZERO 'Lorem ipsum'). "
         "Return ONLY valid JSON with these keys:\n"

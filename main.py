@@ -3174,7 +3174,7 @@ class SonuAILive:
 
             rms_mob = _block_rms(data)
 
-            # v2.6.0 4-Layer Anti-Echo Shield for Mobile Mic & Phone Loudspeaker:
+            # 4-Layer Anti-Echo Shield for Mobile Mic & Phone Loudspeaker:
             # - On `phone_speaker` (no headset), strictly drop frames while Sonu's voice is
             #   exiting the phone's loudspeaker + 850ms room reverb tail so Sonu NEVER hears
             #   or interrupts herself! (User can tap "Interrupt / Speak Now" on phone anytime.)
@@ -5398,7 +5398,7 @@ class SonuAILive:
         (~0.64 s) playback is stopped and a real-audio window opens.
         """
         try:
-            # Cross-Device Room Echo Shield (`v2.6.0`): if Sonu's voice is currently playing
+            # Cross-Device Room Echo Shield: if Sonu's voice is currently playing
             # out of the paired phone's speaker across the desk, never let PC room mic mistake
             # the phone loudspeaker for a human barge-in!
             try:

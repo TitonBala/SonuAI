@@ -41,7 +41,12 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
+          import re
+          import subprocess
           import zipfile
+
+          from core.version import VERSION_CODE as expected_code, __version__ as source_version
 
           output_dir = Path("mobile_app/build/outputs/apk/debug")
           outputs = sorted(path for path in output_dir.glob("*.apk") if path.is_file())
@@ -64,7 +69,38 @@ jobs:
               missing.append("DEX payload")
           if missing:
               raise SystemExit(f"The companion APK is missing required entries: {missing}")
-          print(f"Verified {apk} ({size} bytes); debug-signed validation artifact only.")
+
+          sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+          if not sdk_root:
+              raise SystemExit("Android SDK root is not set; cannot verify compiled APK version metadata")
+          aapt = Path(sdk_root) / "build-tools" / "34.0.0" / "aapt"
+          if not aapt.is_file():
+              raise SystemExit(f"Android build-tools aapt was not found: {aapt}")
+          badging = subprocess.run(
+              [str(aapt), "dump", "badging", str(apk)],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          package = re.search(
+              r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",
+              badging,
+              re.MULTILINE,
+          )
+          if not package:
+              raise SystemExit(f"Could not read package/version metadata from {apk}")
+          package_name, version_code, version_name = package.groups()
+          if package_name != "ai.sonu.mobile":
+              raise SystemExit(f"Unexpected companion package name: {package_name}")
+          if version_name != source_version or int(version_code) != expected_code:
+              raise SystemExit(
+                  f"APK version mismatch: built {version_name}/{version_code}; "
+                  f"source requires {source_version}/{expected_code}"
+              )
+          print(
+              f"Verified APK package={package_name}, versionName={version_name}, "
+              f"versionCode={version_code}; {size} bytes. Debug-signed validation artifact only."
+          )
           PY
 
       - name: Upload Android debug validation artifact

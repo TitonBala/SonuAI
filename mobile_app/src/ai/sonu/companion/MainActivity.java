@@ -245,7 +245,7 @@ public class MainActivity extends AppCompatActivity {
                                         uiHandler.post(() -> {
                                             if (pcScreenHintView != null && pcLiveScreenEnabled) {
                                                 pcScreenHintView.setVisibility(View.VISIBLE);
-                                                pcScreenHintView.setText("⚠️ Update PC Sonu AI to v2.5.5+\nto stream Live Desktop Screen!");
+                                                pcScreenHintView.setText("⚠️ Update PC Sonu AI to a compatible version\nfor Live Desktop Screen support.");
                                                 pcScreenHintView.setTextColor(Color.parseColor("#FDE68A"));
                                             }
                                         });
@@ -3055,7 +3055,7 @@ public class MainActivity extends AppCompatActivity {
             String wsTag = s.wsConnected ? " · ⚡WS" : "";
             statusLabel.setText(AppStrings.t(this, "status_connected_prefix") + s.laptopName + " (" + routePretty + wsTag + ")");
             statusLabel.setTextColor(Color.parseColor("#6EE7B7"));
-            pcHealthLabel.setText("💻 PC v" + s.desktopVersion + " · CPU " + Math.round(s.pcCpuPct) + "% · RAM " + Math.round(s.pcRamPct) + "%");
+            pcHealthLabel.setText("💻 Connected PC v" + s.desktopVersion + " · CPU " + Math.round(s.pcCpuPct) + "% · RAM " + Math.round(s.pcRamPct) + "%");
             if (activeTaskPillView != null) {
                 String badge = s.activeTasksBadge != null ? s.activeTasksBadge.trim() : "";
                 if (!badge.isEmpty()) {

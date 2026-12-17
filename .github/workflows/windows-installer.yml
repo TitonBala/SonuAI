@@ -66,6 +66,9 @@ jobs:
             if (!(Test-Path $uninstaller)) { throw "Installer did not create Uninstall.exe" }
             $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SonuAI"
             $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
+            if ([string]$entry.DisplayVersion -ne $version) {
+              throw "Installed-app version is '$($entry.DisplayVersion)', expected '$version'"
+            }
             $actualIcon = [System.IO.Path]::GetFullPath(([string]$entry.DisplayIcon).Trim('"'))
             if ($actualIcon -ine [System.IO.Path]::GetFullPath($uninstaller)) {
               throw "Installed-app display icon does not point to the branded uninstaller: $actualIcon"

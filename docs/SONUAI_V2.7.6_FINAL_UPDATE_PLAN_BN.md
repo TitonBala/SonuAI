@@ -2,16 +2,14 @@
 
 - **সর্বশেষ পর্যালোচনা:** 2026-12-16 (UTC)
 - **ভাষা:** বাংলা
-- **পরিকল্পনার অবস্থা:** audio OFF-persistence ও adaptive HD Live PC Screen source/test পরিবর্তন সম্পন্ন; headless full pytest **761 passed, 8 skipped**; Windows installer CI built/smoke-verified for committed `6e08ef0` only (not the current uncommitted working tree); Android Gradle validation blocked at SDK setup
-- **লক্ষ্য সংস্করণ:** `2.7.6` · Android version code `20706`
-- **রিপোজিটরি:** `TitonBala/SonuAI`
-- **সক্রিয় branch:** `arena/b9dad407-sonuai` · Arena-provided base commit `2d9222c05c0ff7c84daff73acedcddd2364ae15e` · current HEAD `6e08ef0c0c49cbbf3016bbebb49cd85180e57598` (working tree changes uncommitted)
-- **PR:** #2 `OPEN`, base `main` (পুরোনো commit-এর checks বর্তমান uncommitted source-এর check নয়)
-- **Release publication:** v2.7.6 tag/GitHub Release নেই; এই নথি release approval নয়
-- **Current Windows artifact:** run `50104706491`, artifact ID `17140663650`, 267,489,136 bytes, archive digest `sha256:9f8347a125eda21a3817d95b6765ab4f7a2358cd19654b4b7b49ec7de4769597`, expires 2026-12-31 16:57:21 UTC; all Windows installer workflow steps passed on source commit `6e08ef0c0c49cbbf3016bbebb49cd85180e57598`.
-- **Old Windows artifact:** ID `17131205649`, SHA-256 `fc55013b776a8a3114911330fd383c6230cc43e146d74a3429c84ec8fc974fcf`; base HEAD only, superseded.
+- **পরিকল্পনার version target:** `2.7.6` · Android version code `20706`; canonical source `core/version.py`
+- **রিপোজিটরি/branch:** `TitonBala/SonuAI` · `arena/b9dad407-sonuai` (active) · base `main`
+- **PR:** #2 `OPEN`; merge/release অনুমোদন হিসেবে এই নথি ব্যবহার করা যাবে না
+- **Current CI/artifact truth:** exact latest branch head ও তার artifact [`Actions branch view`](https://github.com/TitonBala/SonuAI/actions?query=branch%3Aarena%2Fb9dad407-sonuai)-এ যাচাই করুন। Run `headSha` না মিললে পুরোনো EXE/APK বর্তমান build নয়।
+- **Version display audit:** desktop ও SonuMobile runtime shared `2.7.6` source ব্যবহার করে; Android build output-এর manifest metadata `aapt` দিয়ে যাচাই করা হচ্ছে। `PC v…` health label connected Windows process-এর version দেখায়, ফোনের APK version নয়। পুরোনো `v2.5.5+` Live Screen hint সরানো হয়েছে। বিস্তারিত [`SONUAI_V2.7.6_STATUS.md`](SONUAI_V2.7.6_STATUS.md)-তে।
+- **Release boundary:** Android CI artifact debug-signed validation APK; production-signed APK নয়। `.Sonu_AI` vault touch নয়; zero-local-model/offline-TTS policy অক্ষুণ্ণ; এই plan release approval নয়।
 
-> **Current source of truth:** [`SONUAI_V2.7.6_STATUS.md`](SONUAI_V2.7.6_STATUS.md)। Latest full pytest: **761 passed, 8 skipped, 0 failed, 0 collection errors** (`/tmp/sonuai-v276-full-pytest-final-headless.log`); 7 Tk/display tests and 1 APK binary test skipped for unavailable environment/artifact. Audio/screen focused set: **14 passed**. Windows installer is CI smoke-verified on `6e08ef0`; download from [run 50104706491](https://github.com/TitonBala/SonuAI/actions/runs/50104706491). Android SDK setup failed twice, so its Gradle/APK compile remains unverified. This is not a signed/published GitHub Release.
+> **Historical snapshot notice:** নিচের বিস্তারিত audit/retest rows-এর কিছু ফল commit `6e08ef0` ও তার সময়কার working tree থেকে এসেছে। সেগুলো ইতিহাস ও scope বোঝাতে রাখা হয়েছে; current source, tests, build/artifact বা acceptance প্রমাণ হিসেবে নয়। বর্তমান validation ও খোলা gate-এর source of truth হলো [`SONUAI_V2.7.6_STATUS.md`](SONUAI_V2.7.6_STATUS.md) এবং latest exact-head Actions run।
 
 ---
 
@@ -19,7 +17,7 @@
 
 এই পরিকল্পনা পুরোনো audit snapshot, active source ও test evidence-এর পার্থক্য বোঝাতে ব্যবহৃত। **বর্তমান branch-এর source ও পুনরুৎপাদনযোগ্য test-ই বাস্তব অবস্থা নির্ধারণ করবে**; diagram, পুরোনো audit, changelog বা class/file-এর অস্তিত্ব একা runtime প্রমাণ নয়। Release status ও শেষ validation-এর জন্য উপরের status document-ই authoritative.
 
-### বর্তমান re-test snapshot (2026-12-16)
+### Historical re-test snapshot — source state at commit `6e08ef0` (2026-12-16)
 
 - Arena-provided branch base commit `2d9222c05c0ff7c84daff73acedcddd2364ae15e`; source HEAD `6e08ef0c0c49cbbf3016bbebb49cd85180e57598`; cumulative working tree uncommitted। Audio epoch/off-race এবং Live PC Screen adaptive capture/profile/pacing-এর targeted tests **14 passed**।
 - Latest full pytest: **761 passed, 8 skipped, 0 failed, 0 collection errors** in 227.85s (`/tmp/sonuai-v276-full-pytest-final-headless.log`), with provider-key environment variables unset and temporary dependencies on `PYTHONPATH`. 7 Tk/display-dependent tests skipped because this sandbox lacks Tcl/Tk/display; the optional APK binary test skipped because no APK is bundled. Full suite is green for the headless environment, but live desktop UI and Android binary/device acceptance remain open.
@@ -100,7 +98,7 @@ V2.7.6 HTML-এর HUD/comment `29 nodes / 36 edges` বললেও JavaScript 
 ### ৩.১ এই কাজের শক্ত সীমা
 
 1. **`.Sonu_AI` vault-এ হাত দেবেন না।** সরবরাহকৃত changelog-এ থাকা ব্যবহারকারী-নির্দেশ অনুসারে real vault-এ migration, merge, rename, clean-up, retention/GC পরিবর্তন বা deletion নয়। এই অংশের automated test হলে কেবল isolated temporary directory/fixture ব্যবহার করতে হবে; real user path খুলে পরীক্ষা নয়। Installer/uninstaller-ও vault-টি স্পর্শ করবে না।
-2. **APK rebuild নয়।** ব্যবহারকারী APK তৈরি করেছেন। Source/version acceptance দরকার হলে তাঁর বিদ্যমান APK-তেই read-only metadata/install/device test; artifact না থাকলে সেটিকে “প্রমাণ অনুপস্থিত” লিখুন, rebuild নয়।
+2. **Android deliverable scope:** বর্তমান অনুরোধ অনুযায়ী `mobile_app`-এর SonuMobile companion-ই latest source থেকে build/verify হবে; এটি PC assistant-এর offline Android port নয়। CI debug APK-কে release-signed APK বা production device acceptance বলা যাবে না। Release signing key থাকলে protected build environment-এ ব্যবহার করতে হবে; secret chat-এ নয়।
 3. **Duplicate architecture implementation নয়।** `main.py`, `core/session`, `agent/`, `memory/`, `vision/`, `core/vision/` ও `core/mobile/`-এর দায়িত্ব মানচিত্র না করে নতুন `core/brain/`, দ্বিতীয় camera manager, দ্বিতীয় memory store বা দ্বিতীয় mobile bridge যোগ করবেন না।
 4. **Privacy permission একে অন্যের বিকল্প নয়।** Camera permission মানেই screen capture permission নয়; screen fallback মানেই camera consent নয়। Background notification collection, wake-word, microphone, cloud caption বা proactive outreach-কে নীরবে চালু করা যাবে না।
 5. **এই turn-এ কোনো Dropbox upload নয়।** ভবিষ্যতে ব্যবহারকারী স্পষ্টভাবে চাইলে তবেই distribution; পুরোনো archive/CMD অনুমান না করে বর্তমান artifact থেকে filename, byte-size, checksum ও split plan তৈরি করতে হবে।
@@ -167,12 +165,12 @@ V2.7.6 HTML-এর HUD/comment `29 nodes / 36 edges` বললেও JavaScript 
 5. Tests: capture off → zero frame send; no consent → no camera open; camera busy/black/IR/denied → clear degraded status; active shared camera → duplicate open নয়; stale frame expiry; screen multi-monitor; mobile frame/desktop fallback; session reconnect; app stop-এ camera release; cloud captions off mode; sensitive frame log/disk cleanup. Hardware result আলাদা নথিভুক্ত করুন।
 - **Exit gate:** permission, frame source/time, UI status, shutdown ও network send আচরণ real Windows PC-তে প্রত্যক্ষভাবে যাচাই; untested OS/device-এ guarantee নয়।
 
-### ধাপ ৫ — CrossPlatform/mobile bridge ও existing APK acceptance (**P1**)
+### ধাপ ৫ — CrossPlatform/mobile bridge ও SonuMobile build/device acceptance (**P1**)
 
 1. Source-এর SonuLink `protocol_min/max`, pairing token/authentication, request validation, device-bound state, disconnect/reset ও version negotiation-কে contract test-এ বাঁধুন; reconnect-এ পুরোনো mic/frame queue/session leak হয় কি না যাচাই করুন।
 2. Android app list D3 অনুযায়ী এক জায়গায় স্থির করে source, manifest queries, UI, test ও architecture doc একসাথে align করুন। User decision না পাওয়া পর্যন্ত ২৯-app source list থেকে Discord/Spotify/CapCut বাদ দেবেন না।
 3. Voice test-এ network mode/queue অনুযায়ী বর্তমান adaptive PCM batching ধরে sample duration, sample-rate conversion, jitter/underrun, interrupt/barge-in ও stop latency মাপুন; diagram-এর 4800B-কে একমাত্র valid size ধরে regression তৈরি করবেন না।
-4. Source-এ `build.gradle` shared `2.7.6/20706` দেয়, কিন্তু user APK অন্য build-এ তৈরি হয়ে থাকতে পারে। APK হাতে থাকলে read-only `aapt`/package metadata/signature/install test; না থাকলে **APK acceptance pending** নথিভুক্ত করুন। কোনো APK rebuild/replace নয়।
+4. `build.gradle` shared source থেকে `2.7.6/20706` তৈরি করে। Latest CI companion APK-এ `aapt dump badging` দিয়ে package/version metadata match করান; debug signature-কে release signature ভাববেন না। Protected release key ছাড়া production update/signature continuity ও device install acceptance pending থাকবে।
 5. Android device test: permission denial/first grant, background-service policy, battery optimization, screen lock, Wi-Fi→mobile-data switch, pairing/revoke, weak network, disconnect, reinstall/upgrade, Bengali UI/voice. Cleartext/backup behavior release policy-র সঙ্গে মিলিয়ে যাচাই করুন।
 - **Exit gate:** ব্যবহারকারীর অনুমোদিত APK ও real device-এ pair→voice/frame→stop/disconnect→reconnect test; data/credential scope ও version match প্রমাণিত।
 
@@ -260,7 +258,7 @@ V2.7.6-কে final/release-ready বলা যাবে কেবল তখন�
 1. সব ১২টি supplied document-এর claims reconcile হয়েছে; stale audit/diagram থেকে কোনো unverified bug বা feature সরাসরি code-এ নেওয়া হয়নি।
 2. প্রতিটি shipped feature-এর canonical owner, permission, test ও evidence ledger-এ আছে; C1–C9 ambiguity আর hidden assumption নয়।
 3. Active source/version metadata ঠিক; Java source বা version-number ভুল বোঝা থেকে duplicate work হয়নি।
-4. `.Sonu_AI` vault অক্ষত; APK rebuild হয়নি; unrequested Dropbox upload নেই।
+4. `.Sonu_AI` vault অক্ষত; requested SonuMobile build latest source/version metadata-র সঙ্গে মেলে; release signing/device acceptance আলাদা gate; unrequested Dropbox upload নেই।
 5. Full suite এবং feature-specific regression tests পাস/triage; skipped/unavailable hardware tests স্পষ্ট।
 6. Screen/camera/microphone/notification/cloud data flow consent-gated ও user-visible; stop সত্যিই stop করে।
 7. Memory ownership/scope, crash/reconnect, migration ও rollback data-loss test পাস—real vault touch না করে।
@@ -278,7 +276,7 @@ V2.7.6-কে **নতুন “Always-On Brain” architecture শূন্য 
 
 সবচেয়ে জরুরি বাকি gate: **(১) C1–C9 ও always-on scope অনুমোদন, (২) capture/privacy defaults, (৩) ২৫ বনাম ২৯ Android app list, (৪) ১২/১৪/১৭ Studio inventory, (৫) Tk-enabled desktop UI ও Windows interactive install/upgrade/data-preservation acceptance, (৬) Android APK/device validation**। Headless full pytest green (**761 passed, 8 skipped**); skipped GUI/APK coverage-কে platform acceptance হিসেবে গণ্য করবেন না।
 
-NSIS uninstall program ও setup/uninstaller brand icon-এর source/CI baseline ইতিমধ্যে আছে; সেটি নতুন করে লেখার প্রয়োজন নেই। কোনো অনুমোদিত code change হলে Windows CI পুনরায় চালাতে হবে। ব্যবহারকারীর তৈরি APK rebuild করা হবে না, `.Sonu_AI` vault স্পর্শ করা হবে না, এবং এই পরিকল্পনা একা release বা Dropbox publication-এর অনুমতি নয়।
+NSIS uninstall program ও setup/uninstaller brand icon-এর source/CI baseline ইতিমধ্যে আছে; সেটি নতুন করে লেখার প্রয়োজন নেই। কোনো app/source change হলে Windows ও Android CI latest head-এ পুনরায় চালাতে হবে। অনুরোধকৃত SonuMobile companion build করা যাবে; release key/device acceptance ছাড়া production-signed APK দাবি নয়। `.Sonu_AI` vault স্পর্শ করা হবে না, এবং এই পরিকল্পনা একা release বা Dropbox publication-এর অনুমতি নয়।
 
 
 ## ৮. পরবর্তী feature release — V2.7.6 থেকে আলাদা

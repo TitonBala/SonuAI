@@ -404,7 +404,7 @@ public class SonuBridgeService extends Service {
                 if (voiceCpuWakeLock != null && !voiceCpuWakeLock.isHeld()) {
                     voiceCpuWakeLock.acquire(4 * 60 * 60 * 1000L);
                 }
-                // v2.6.0 Zero-Interference Coexistence:
+                // Zero-Interference Coexistence:
                 // Intentionally DO NOT request `AUDIOFOCUS_GAIN` (`AudioFocusRequest` kept null)
                 // so Spotify, YouTube, TikTok, Reels, Games, and Music NEVER pause while SONU AI
                 // is open in foreground or running in background!
@@ -978,7 +978,7 @@ public class SonuBridgeService extends Service {
                     boolean spkActiveOrTail = speakerStreaming
                             && (remPlayMs > 0L || nowMs < (speakerPlayoutUntilMs + 200L));
 
-                    // v2.6.0 Hardware Playhead + Pure Digital Zero-Mute Shield:
+                    // Hardware Playhead + Pure Digital Zero-Mute Shield:
                     // On `phone_speaker` (loudspeaker 2 cm from mic), strictly transmit pure digital
                     // zeros while Sonu's voice + 820ms room reverb + 200ms ring-buffer drain is active
                     // so Sonu NEVER hears, interrupts, or replies to her own voice!
@@ -1601,7 +1601,7 @@ public class SonuBridgeService extends Service {
     }
 
     /**
-     * Pro Mobile Camera Photo Capture (`v2.6.0`):
+     * Pro Mobile Camera Photo Capture:
      * Captures a high-resolution `1280x960` photo from Front or Back Camera2, saves it directly
      * to Phone Gallery (`DCIM/SonuAI`), and returns `[galleryPath, base64Jpeg]` for PC Vision & Memory!
      */

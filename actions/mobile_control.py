@@ -1,4 +1,4 @@
-"""Sonu Mobile Control Action (`v2.6.0` — Complete 29-App Mobile System Assistant).
+"""Sonu Mobile Control Action — Full 29-App Mobile System Assistant.
 
 Allows SONU AI on PC to inspect, remember, and fully control a QR-paired Android smartphone
 over Wi-Fi, Hotspot, or 4G/5G Mobile Data without blocking Music, Video, or Phone Calls:

@@ -7,7 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Tri-Lingual Localization & Onboarding State Engine for Sonu AI Agent v2.5.0.
+ * Tri-Lingual Localization & Onboarding State Engine for the Sonu AI companion.
  * Supports English ("en"), Bengali ("bn"), and Hindi ("hi") with zero-restart live switching.
  */
 public final class AppStrings {
