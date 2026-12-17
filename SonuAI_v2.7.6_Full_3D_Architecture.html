@@ -1,0 +1,1509 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SONU AI v2.7.6 (TITON) — সম্পূর্ণ ৭-ডেক ইন্টারেক্টিভ Full 3D সিস্টেম আর্কিটেকচার</title>
+<style>
+  :root {
+    --bg-deep: #04020b;
+    --bg-mid: #100822;
+    --panel: rgba(13, 9, 26, 0.90);
+    --panel-strong: rgba(16, 11, 33, 0.96);
+    --border: rgba(244, 114, 182, 0.30);
+    --border-cyan: rgba(56, 189, 248, 0.32);
+    --rose: #f472b6;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --gold: #fbbf24;
+    --violet: #a78bfa;
+    --orange: #fb923c;
+    --red: #fb7185;
+    --txt: #f8fafc;
+    --dim: #cbd5e1;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw; height: 100vh; overflow: hidden;
+    background: radial-gradient(circle at 38% 36%, #22103c 0%, #0a0517 56%, #030208 100%);
+    color: var(--txt);
+    font-family: "Nirmala UI", "Hind Siliguri", "Segoe UI", system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+  #canvas3d { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
+  #canvas3d:active { cursor: grabbing; }
+  .top-hud {
+    position: fixed; top: 10px; left: 12px; right: 382px;
+    padding: 9px 14px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 15px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    z-index: 22; box-shadow: 0 14px 38px rgba(0,0,0,0.65), 0 0 26px rgba(244,114,182,0.12);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .badge-3d {
+    width: 48px; height: 46px; border-radius: 13px; padding: 2px;
+    background: conic-gradient(from 35deg, #f472b6, #38bdf8, #34d399, #fbbf24, #a78bfa, #f472b6);
+    box-shadow: 0 0 22px rgba(244,114,182,0.48); flex-shrink: 0;
+  }
+  .badge-3d-in {
+    width: 100%; height: 100%; border-radius: 11px; background: #0d071b;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 900; font-size: 9.8px; color: #fbcfe8; line-height: 1.15; letter-spacing: 0.3px;
+  }
+  .badge-3d-in span { font-size: 8px; color: #7dd3fc; }
+  .hud-title { font-size: 13px; font-weight: 800; color: #fbcfe8; }
+  .hud-sub { font-size: 9.5px; color: var(--muted); }
+  .hud-stats { display: flex; gap: 14px; flex-wrap: wrap; }
+  .hud-stat { font-size: 9px; color: var(--dim); }
+  .hud-stat b { color: #7dd3fc; font-weight: 700; }
+  .hud-ctrls { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn-ctrl {
+    padding: 4px 10px; border-radius: 9px; font-size: 9.5px; font-weight: 600;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+    color: var(--dim); cursor: pointer; transition: all 0.2s;
+  }
+  .btn-ctrl:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .btn-ctrl.active { background: rgba(244,114,182,0.25); border-color: var(--rose); color: #fbcfe8; }
+  .search-box {
+    position: fixed; top: 10px; right: 382px; width: 360px; z-index: 22;
+    padding: 8px 12px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; backdrop-filter: blur(16px);
+  }
+  .search-box input {
+    width: 100%; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; padding: 6px 10px; color: #fff; font-size: 10px; font-family: inherit;
+  }
+  .search-box input:focus { outline: none; border-color: var(--rose); }
+  .scenario-bar {
+    position: fixed; top: 70px; right: 382px; z-index: 22;
+    display: flex; gap: 4px; flex-wrap: wrap; max-width: 360px;
+    padding: 6px 10px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 10px; backdrop-filter: blur(16px);
+  }
+  .scen-btn {
+    padding: 3px 9px; border-radius: 7px; font-size: 8.5px; font-weight: 600;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    color: var(--muted); cursor: pointer; transition: all 0.2s; white-space: nowrap;
+  }
+  .scen-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+  .scen-btn.active { background: rgba(56,189,248,0.2); border-color: var(--cyan); color: #7dd3fc; }
+  .spread-bar {
+    position: fixed; top: 112px; right: 382px; z-index: 22;
+    padding: 5px 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; backdrop-filter: blur(16px);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .spread-bar label { font-size: 8.5px; color: var(--muted); font-weight: 600; }
+  .spread-bar input[type="range"] {
+    width: 120px; accent-color: var(--rose); cursor: pointer;
+  }
+  .spread-bar .spread-val { font-size: 8.5px; color: var(--cyan); font-weight: 700; width: 40px; }
+  .inspector {
+    position: fixed; top: 150px; right: 12px; bottom: 12px; width: 360px; z-index: 22;
+    background: var(--panel-strong); border: 1px solid var(--border); border-radius: 16px;
+    backdrop-filter: blur(20px); overflow-y: auto; padding: 16px;
+    box-shadow: 0 14px 38px rgba(0,0,0,0.65), 0 0 26px rgba(56,189,248,0.08);
+  }
+  .insp-header { margin-bottom: 12px; }
+  .insp-badge {
+    display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 9px; font-weight: 800;
+    color: #040712; margin-bottom: 6px;
+  }
+  .insp-name { font-size: 14px; font-weight: 800; color: #fff; margin-bottom: 4px; }
+  .insp-sub { font-size: 9.5px; color: var(--muted); font-family: Consolas, monospace; }
+  .insp-zone {
+    display: block; padding: 6px 10px; border-radius: 8px; font-size: 9px; font-weight: 700;
+    border-left: 3px solid; margin: 10px 0;
+  }
+  .insp-v276 {
+    display: none; padding: 4px 10px; border-radius: 6px; font-size: 8.5px; font-weight: 800;
+    color: #fbbf24; background: rgba(251,191,36,0.15); border: 1px solid rgba(251,191,36,0.3);
+    text-align: center; margin-bottom: 10px;
+  }
+  .insp-section { margin-bottom: 12px; }
+  .insp-label { font-size: 9px; font-weight: 700; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .insp-api { font-size: 9.5px; color: var(--dim); line-height: 1.5; }
+  .insp-summary {
+    font-size: 9.5px; color: var(--dim); line-height: 1.6; padding: 8px 10px;
+    background: rgba(0,0,0,0.3); border-radius: 8px; border-left: 3px solid;
+  }
+  .insp-io { font-size: 9px; color: var(--muted); margin-bottom: 4px; }
+  .insp-io b { color: var(--cyan); font-weight: 700; }
+  .pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .pill-tag {
+    padding: 2px 8px; border-radius: 6px; font-size: 8.5px; font-weight: 600;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.1); color: var(--dim);
+  }
+  .file-tag {
+    display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 8px; font-family: Consolas, monospace;
+    background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.2); color: #7dd3fc;
+  }
+  ul.bullets { list-style: none; margin: 6px 0; }
+  ul.bullets li { font-size: 9px; color: var(--dim); padding: 3px 0 3px 14px; position: relative; line-height: 1.5; }
+  ul.bullets li::before { content: "▸"; position: absolute; left: 0; color: var(--rose); }
+  .tour-bar {
+    position: fixed; bottom: 12px; left: 12px; right: 382px; z-index: 22;
+    padding: 8px 14px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 12px; backdrop-filter: blur(16px);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .tour-counter { font-size: 10px; font-weight: 700; color: var(--cyan); }
+  .tour-msg { font-size: 10px; color: var(--dim); flex: 1; }
+  .tour-btns { display: flex; gap: 6px; }
+  .touch-hint {
+    position: fixed; bottom: 12px; right: 12px; z-index: 22;
+    padding: 4px 8px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 8px; font-size: 8px; color: var(--muted);
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .touch-hint { display: block; }
+    .top-hud { right: 320px; }
+    .search-box { width: 300px; right: 320px; }
+    .scenario-bar { right: 320px; max-width: 300px; }
+    .spread-bar { right: 320px; }
+    .tour-bar { right: 320px; }
+    .inspector { width: 300px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas3d"></canvas>
+
+<div class="top-hud">
+  <div class="brand">
+    <div class="badge-3d"><div class="badge-3d-in">SONU AI<span>v2.7.6</span></div></div>
+    <div>
+      <div class="hud-title">SONU AI v2.7.6 (TITON) — সম্পূর্ণ ৭-ডেক ৩ডি সিস্টেম আর্কিটেকচার</div>
+      <div class="hud-sub">Cloud-First AI · Always-On Brain · 9 Capabilities · Vision Engine · Permission-Fixed · Onedir exe</div>
+    </div>
+  </div>
+  <div class="hud-stats">
+    <div class="hud-stat"><b>7</b> Decks</div>
+    <div class="hud-stat"><b>29</b> Nodes</div>
+    <div class="hud-stat"><b>36</b> Edges</div>
+    <div class="hud-stat"><b>9</b> Brain</div>
+  </div>
+  <div class="hud-ctrls">
+    <button class="btn-ctrl" id="btnIso">⟳ Iso</button>
+    <button class="btn-ctrl" id="btnFront">▢ Front</button>
+    <button class="btn-ctrl" id="btnTop">△ Top</button>
+    <button class="btn-ctrl" id="btnSpin">↻ Spin</button>
+  </div>
+</div>
+
+<div class="search-box">
+  <input type="text" id="nodeSearch" placeholder="🔍 নোড খুঁজুন — নাম, ফাইল, টুল, ফিচার..." />
+</div>
+
+<div class="scenario-bar" id="scenarioBar">
+  <button class="scen-btn active" data-scen="all">সব</button>
+  <button class="scen-btn" data-scen="brain_vision">ব্রেন ভিশন</button>
+  <button class="scen-btn" data-scen="memory">মেমোরি</button>
+  <button class="scen-btn" data-scen="studio">স্টুডিও</button>
+  <button class="scen-btn" data-scen="office">অফিস</button>
+  <button class="scen-btn" data-scen="installer">ইনস্টলার</button>
+  <button class="scen-btn" data-scen="dual_voice">ডুয়াল ভয়েস</button>
+  <button class="scen-btn" data-scen="code_team">কোড টিম</button>
+</div>
+
+<div class="spread-bar">
+  <label>Vertical Spread:</label>
+  <input type="range" id="rngSpread" min="50" max="150" value="106" />
+  <span class="spread-val" id="spreadVal">106%</span>
+</div>
+
+<div class="inspector" id="inspector">
+  <div class="insp-header">
+    <div class="insp-badge" id="inspBadge" style="background:rgba(244,114,182,0.9)"></div>
+    <div class="insp-name" id="inspName"></div>
+    <div class="insp-sub" id="inspSub"></div>
+  </div>
+  <div class="insp-v276" id="inspV276">★ v2.7.6 UPGRADE</div>
+  <div class="insp-zone" id="inspZone"></div>
+  <div class="insp-section">
+    <div class="insp-label">Engine / Protocol</div>
+    <div class="insp-api" id="inspApi"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">Summary</div>
+    <div class="insp-summary" id="inspSummary"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">Input</div>
+    <div class="insp-io"><b>→</b> <span id="inspInput"></span></div>
+    <div class="insp-label" style="margin-top:6px">Output</div>
+    <div class="insp-io"><b>←</b> <span id="inspOutput"></span></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">Key Features</div>
+    <div class="pills" id="inspPills"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">Details</div>
+    <ul class="bullets" id="inspBullets"></ul>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">Source Files</div>
+    <div id="inspFiles" style="display:flex;flex-wrap:wrap;gap:3px;"></div>
+  </div>
+</div>
+
+<div class="tour-bar">
+  <div class="tour-counter" id="tourCounter">ধাপ ০/১২</div>
+  <div class="tour-msg" id="tourMsg">Drag to orbit · Click a node to inspect · Use arrow keys for tour</div>
+  <div class="tour-btns">
+    <button class="btn-ctrl" id="btnPrev">◀ Prev</button>
+    <button class="btn-ctrl" id="btnNext">Next ▶</button>
+    <button class="btn-ctrl" id="btnPlayTour">▶ ধাপে ধাপে ট্যুর (১২ ধাপ)</button>
+  </div>
+</div>
+
+<div class="touch-hint">👆 Drag · ✌️ Pinch to zoom</div>
+
+<script>
+// ============================================================================
+//  SONU AI v2.7.6 (TITON) — Interactive Volumetric 3D Architecture Explorer
+//  7 Architectural 3D Decks · 29 Verified Codebase Nodes · Zero External CDN
+//  Always-On Brain (9 Capabilities) · Vision Engine · Permission Fix ·
+//  Onedir NSIS (BMP Banner) · Scenario Filter · Spread Slider · Camera Momentum ·
+//  Related Highlight · Depth Fog · Touch Gestures · Platform 3D Thickness ·
+//  Token Indicator
+// ============================================================================
+
+const canvas = document.getElementById("canvas3d");
+const ctx = canvas.getContext("2d");
+
+let W = window.innerWidth, H = window.innerHeight;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth; H = window.innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(W * dpr);
+  canvas.height = Math.floor(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+let camYaw = -0.38, camPitch = 0.42, camZoom = 0.84, camPanX = 0, camPanY = 0;
+let targetYaw = -0.38, targetPitch = 0.42, targetZoom = 0.84, targetPanX = 0, targetPanY = 0;
+let camVelYaw = 0, camVelPitch = 0;
+let spreadY = 1.06, autoSpin = false;
+let dragging = false, dragMoved = false, prevX = 0, prevY = 0;
+let dragVelYaw = 0, dragVelPitch = 0;
+let currentScenario = "all", searchQuery = "", selectedNodeId = "vision_engine_c9", hoveredNodeId = null;
+let hitBoxes = [], tourIndex = -1, tourTimer = null;
+
+let lastTouchDist = 0;
+
+const STARS = Array.from({ length: 155 }, (_, i) => ({
+  x: ((Math.sin(i * 78.233) * 43758.5453) % 1) * 1250 - 625,
+  y: ((Math.sin(i * 19.191) * 19283.1123) % 1) * 980 - 490,
+  z: ((Math.sin(i * 41.717) * 65432.9871) % 1) * 980 - 490,
+  r: 0.75 + (i % 3) * 0.55,
+  tw: i * 0.65
+}));
+
+// ── 7 True Architectural 3D Decks ──
+const PLATFORMS = [
+  { id: "deck_brain_vision", cx: 0, yBase: 300, cz: -8, rx: 405, rz: 96, color: "#f472b6",
+    title: "DECK +3 · ALWAYS-ON BRAIN & VISION: C1-C9 Capabilities · Vision Engine (C9) · Camera + Screen Capture" },
+  { id: "deck_mobile_edge", cx: 0, yBase: 185, cz: 0, rx: 405, rz: 98, color: "#10b981",
+    title: "DECK +2 · MOBILE & DUAL-DEVICE VOICE: Low-Latency Voice · Binary Screen · 25-App Hub · Clock/Alarm" },
+  { id: "deck_desktop_body", cx: 0, yBase: 72, cz: 0, rx: 400, rz: 96, color: "#a78bfa",
+    title: "DECK +1 · DESKTOP BRAIN & BODY: Planner/Groq · 46 Action Tools · Studio · Permission Fix · API Key Fix" },
+  { id: "deck_code_team", cx: 0, yBase: -42, cz: 0, rx: 435, rz: 122, color: "#38bdf8",
+    title: "DECK 0 · LOW-TOKEN ENGINEERING: 0-Chief + 6-Agent Code & APK Team · Builder/Reporter = 0 Tok" },
+  { id: "wing_creative", cx: -222, yBase: -175, cz: 16, rx: 212, rz: 124, color: "#fb923c",
+    title: "LEFT STUDIO WING · 12-Action GPU Studio · 3D LUT · Beauty · FFmpeg · Talking Avatar" },
+  { id: "wing_office_social", cx: 238, yBase: -175, cz: 16, rx: 175, rz: 112, color: "#34d399",
+    title: "RIGHT STUDIO WING · Native Office OOXML · DAG Orchestrator · Social Agent · Token Optimizer" },
+  { id: "deck_foundation", cx: 0, yBase: -298, cz: 0, rx: 375, rz: 92, color: "#fbbf24",
+    title: "FOUNDATION · DPAPI Sandbox · Memory Manager · Mobile Bridge · v2.7.6 NSIS Installer (BMP Banner)" }
+];
+
+// ── 29 Verified Codebase Nodes (v2.7.6) ──
+const NODES = [
+  // ===== DECK +3: ALWAYS-ON BRAIN & VISION (C1-C9) =====
+  { id: "vision_engine_c9", badge: "👁️ C9 VISION", isV276: true, shape: "crystal",
+    zone: "DECK +3 · Vision Engine (C9) — Camera + Screen Capture (v2.7.6)",
+    label: "Vision Engine (C9)", sub: "Camera-First · Screen Fallback · Latest Frame",
+    tokenCost: "0 tok (Local Capture)",
+    apiModel: "`VisionEngine` in `core/brain/brain_upgrades.py` + `core/vision/camera_broker.py` + `core/vision/screen_feed.py`",
+    color: "#f472b6", pos: { x: -285, y: 300, z: -12 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision"],
+    inputTxt: "PC camera (cv2.VideoCapture) + screen screenshots (pyautogui)",
+    outputTxt: "Latest vision frame + status (captured / no_capture_yet / error)",
+    pills: ["📷 Camera-First", "🖥️ Screen Fallback", "get_latest_vision()", "Capture Dir: LOCALAPPDATA"],
+    files: ["core/brain/brain_upgrades.py", "core/brain/brain.py", "core/vision/camera_broker.py", "core/vision/screen_feed.py"],
+    summary: "v2.7.6 আপগ্রেড: ব্রেন এর Vision Engine (C9) সম্পূর্ণ কাজ করে। Camera-first capture + screen fallback দিয়ে সবসময় latest vision frame রাখে। Capture ফাইল `%LOCALAPPDATA%\SonuAI\vision\captures\` তে সেভ হয়।",
+    bullets: [
+      "`get_latest_vision()` দিয়ে সবসময় latest frame পাওয়া যায়।",
+      "Camera unavailable হলে screen capture fallback চলে।",
+      "Capture dir → LOCALAPPDATA (PermissionError fix এর অংশ)."
+    ]
+  },
+  { id: "memory_flusher_c1", badge: "💾 C1 FLUSH", isV276: true, shape: "hex",
+    zone: "DECK +3 · Memory Flusher (C1) — Conversation to Memory (v2.7.6)",
+    label: "Memory Flusher (C1)", sub: "Important Conversations → Persistent Memory",
+    tokenCost: "0 tok (Background)",
+    apiModel: "`MemoryFlusher` in `core/brain/brain_upgrades.py` + `memory/memory_manager.py`",
+    color: "#38bdf8", pos: { x: -95, y: 300, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision", "memory"],
+    inputTxt: "User + AI conversation turns with importance score",
+    outputTxt: "Flushed to `.Sonu_AI` vault + per-character `long_term.json`",
+    pills: ["⚡ Importance-Based", "5-min Flush Interval", ".Sonu_AI Vault", "4 Characters"],
+    files: ["core/brain/brain_upgrades.py", "memory/memory_manager.py"],
+    summary: "v2.7.6 আপগ্রেড: C1 MemoryFlusher গুরুত্বপূর্ণ কথোপকথন ৫ মিনিটের মধ্যে persistent memory তে flush করে। Importance scorer দিয়ে সঠিক ডেটা নির্বাচন করে। .Sonu_AI vault এর ৪টি character (bestfriend, daughter, girlfriend, sister) এর জন্য আলাদা memory।",
+    bullets: [
+      "Importance >= 1.5 হলে অবিলম্বে flush হয়।",
+      ".Sonu_AI vault structure অক্ষুণ্ণ রাখা হয়েছে — memory কখনো ডিলিট হয় না।"
+    ]
+  },
+  { id: "memory_compressor_c2", badge: "🗜️ C2 COMPRESS", isV276: true, shape: "box",
+    zone: "DECK +3 · Memory Compressor (C2) — Old Conversation Compression (v2.7.6)",
+    label: "Memory Compressor (C2)", sub: "Old Messages → Compressed Summary",
+    tokenCost: "0 tok (Background)",
+    apiModel: "`MemoryCompressor` in `core/brain/brain_upgrades.py` · compressed → `%LOCALAPPDATA%\SonuAI\memory\compressed\`",
+    color: "#ec4899", pos: { x: 100, y: 300, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision", "memory"],
+    inputTxt: "40+ old conversation messages from context window",
+    outputTxt: "Compressed summary JSON + disk file in LOCALAPPDATA",
+    pills: ["⚡ Auto-Trigger at 80 msgs", "JSON Compression", "LOCALAPPDATA Path"],
+    files: ["core/brain/brain_upgrades.py", "core/brain/brain.py"],
+    summary: "v2.7.6 আপগ্রেড: C2 MemoryCompressor context window 80+ messages হলে auto-trigger হয় এবং পুরোনো ৪০টি message কে compressed summary তে রূপান্তর করে। Compressed file `%LOCALAPPDATA%\SonuAI\memory\compressed\` তে সেভ হয় (PermissionError fix)।",
+    bullets: [
+      "Compressed summary তে শেষ ১০টি message এর summary থাকে।",
+      "Context window 40 messages তে রিসেট হয় — টোকেন বাঁচায়।"
+    ]
+  },
+  { id: "context_window_c3", badge: "🪟 C3 CONTEXT", isV276: true, shape: "crystal",
+    zone: "DECK +3 · Context Window (C3) — Dynamic Context (v2.7.6)",
+    label: "Context Window (C3)", sub: "100-Message Dynamic Buffer",
+    tokenCost: "0 tok (In-Memory)",
+    apiModel: "`ContextWindow` in `core/brain/brain_upgrades.py` · 100-message max buffer",
+    color: "#fbbf24", pos: { x: 288, y: 300, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision", "memory"],
+    inputTxt: "All conversation turns via ingest_conversation()",
+    outputTxt: "Up to 100 recent messages for LLM context",
+    pills: ["⚡ 100-Msg Buffer", "Auto-Trim", "In-Memory"],
+    files: ["core/brain/brain_upgrades.py"],
+    summary: "v2.7.6 আপগ্রেড: C3 ContextWindow সবসময় ১০০টি সর্বশেষ message রাখে। ১০০ এর বেশি হলে সবচেয়ে পুরোনো message বাদ দেয়। In-memory buffer — disk I/O লাগে না。",
+    bullets: [
+      "`get_context(max_msgs=50)` দিয়ে শুধু শেষ ৫০টি পাওয়া যায়।",
+      "MemoryFlusher + MemoryCompressor এর সাথে একসাথে কাজ করে।"
+    ]
+  },
+
+  // ===== DECK +2: MOBILE & DUAL-DEVICE VOICE =====
+  { id: "dual_device_voice", badge: "⚡ DUAL VOICE", isV276: false, shape: "crystal",
+    zone: "DECK +2 · সিমুলটানিয়াস ডুয়াল-ডিভাইস ভয়েস",
+    label: "Dual-Device Voice Duplex", sub: "PC + Mobile Simultaneous · RMS Arbitration",
+    tokenCost: "~25 tok/s · Zero-Chop",
+    apiModel: "Google Gemini Live + `/ws/mobile` PCM · Symmetric RMS (`mob_mid_sentence`, `pc_mid_sentence`)",
+    color: "#10b981", pos: { x: -285, y: 185, z: -8 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "PC ও মোবাইল দুটো ডিভাইসের 16kHz PCM মাইক্রোফোন অডিও",
+    outputTxt: "তাৎক্ষণিক বাধাহীন ভয়েস রিপ্লাই — কোনো ডিভাইস কাটে না",
+    pills: ["⚡ No Deafening Block", "Symmetric RMS", "mob_speech_streak", "pc_speech_streak"],
+    files: ["main.py", "api_keys.py"],
+    summary: "PC mic এবং mobile voice একসাথে কাজ করে — Symmetric RMS speech arbitration দিয়ে দুটি ডিভাইসের মাঝে সঠিক বক্সিং হয়। v2.7.6 তে API key path fix (LOCALAPPDATA) দিয়ে voice ঠিকমত কাজ করে。",
+    bullets: [
+      "`if mob_pkt_live: return` block সম্পূর্ণ বাদ দেওয়া হয়েছে — PC mic একসাথে শুনতে পায়।",
+      "v2.7.6 API key fix: api_keys.py CONFIG_PATH → LOCALAPPDATA (Program Files তে write হতে পারত না)."
+    ]
+  },
+  { id: "mobile_low_latency", badge: "📱 60ms VOICE", isV276: false, shape: "crystal",
+    zone: "DECK +2 · মোবাইল লো-ল্যাটেন্সি ভয়েস",
+    label: "Mobile Low-Latency Voice", sub: "60ms Mic · 80ms Pre-roll · 4800B Chunks",
+    tokenCost: "~25 tok/s · Mobile Channel",
+    apiModel: "60ms @ 16kHz PCM16 + 80ms @ 24kHz speaker pre-roll + max_bytes=4800 · coalesce=False",
+    color: "#06b6d4", pos: { x: -95, y: 185, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "ফোনের 16kHz PCM মাইক অডিও (60ms chunks)",
+    outputTxt: "24kHz speaker pre-roll (80ms) + 4800B WS chunks (no 9600B coalesce)",
+    pills: ["⚡ 60ms Mic Chunks", "80ms Speaker Pre-roll", "max_bytes=4800", "coalesce=False"],
+    files: ["mobile_app/.../SonuBridgeService.java", "core/mobile/mobile_bridge.py"],
+    summary: "মোবাইল ভয়েস latency কমানো হয়েছে — 60ms mic chunks, 80ms speaker pre-roll, এবং 4800B WebSocket speaker chunks। v2.7.6 তে mobile bridge ঠিকমত কাজ করে。",
+    bullets: [
+      "1920 bytes = 60ms @ 16kHz PCM16 mic chunks",
+      "3840 bytes = 80ms @ 24kHz speaker pre-roll",
+      "4800B WS speaker chunks — 9600B coalesce বাদ দেওয়া হয়েছে।"
+    ]
+  },
+  { id: "mobile_hub_25", badge: "📱 25 APPS", isV276: false, shape: "box",
+    zone: "DECK +2 · মোবাইল Hub Cleanup",
+    label: "25-App Flagship Hub", sub: "No Discord · No Spotify · No CapCut",
+    tokenCost: "0 tok (Local Launcher)",
+    apiModel: "`ALL_25_FLAGSHIP_APPS` array + manifest cleanup",
+    color: "#2dd4bf", pos: { x: 100, y: 185, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "মোবাইল অ্যাপ লঞ্চার থেকে app launch request",
+    outputTxt: "২৫টি ফ্ল্যাগশিপ app — Discord/Spotify/CapCut বাদ",
+    pills: ["25 Flagship Apps", "No Discord", "No Spotify", "No CapCut", "Play Protect EFP"],
+    files: ["mobile_app/.../MainActivity.java", "AndroidManifest.xml"],
+    summary: "২৫টি ফ্ল্যাগশিপ app এর array (`ALL_25_FLAGSHIP_APPS`) দিয়ে clean hub। Discord, Spotify, CapCut বাদ। Play Protect EFP-clean — zero AccessibilityService, zero SYSTEM_ALERT_WINDOW。",
+    bullets: [
+      "Manifest, MainActivity, SonuBridgeService — সব থেকে Discord/Spotify/CapCut reference বাদ।",
+      "Play Protect EFP-clean — zero AccessibilityService, zero SYSTEM_ALERT_WINDOW."
+    ]
+  },
+  { id: "clock_alarm", badge: "⏰ CLOCK", isV276: false, shape: "box",
+    zone: "DECK +2 · ক্লাক/অ্যালার্ম ফিক্স",
+    label: "Clock & Alarm Fix", sub: "__clock__ · AlarmClock.ACTION_SHOW_ALARMS",
+    tokenCost: "0 tok (Native Android)",
+    apiModel: "`__clock__` route → `openNativeClockAlarm()` + `AlarmClock.ACTION_SHOW_ALARMS` + `pm.resolveActivity`",
+    color: "#34d399", pos: { x: 288, y: 185, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "Clock বাটন চাপা বা 'clock' কমান্ড",
+    outputTxt: "ফোনের native Clock/Alarm screen খোলা",
+    pills: ["⏰ __clock__", "AlarmClock.ACTION_SHOW_ALARMS", "openNativeClockAlarm", "com.coloros.alarmclock"],
+    files: ["mobile_app/.../MainActivity.java", "mobile_app/.../SonuBridgeService.java", "actions/mobile_control.py"],
+    summary: "Clock বাটন দিয়ে ফোনের native Clock/Alarm screen ঠিকভাবে খোলার সমস্যা ফিক্স করা হয়েছে। `__clock__` route দিয়ে `openNativeClockAlarm()` চলে।",
+    bullets: [
+      "`pm.resolveActivity()` দিয়ে Android 14+ PendingIntent security guard যুক্ত হয়েছে।",
+      "ColorOS এবং সাধারণ Android উভয়েই কাজ করে。"
+    ]
+  },
+
+  // ===== DECK +1: DESKTOP BRAIN & BODY =====
+  { id: "desktop_planner", badge: "🧠 PLANER", isV276: false, shape: "crystal",
+    zone: "DECK +1 · ডেক্সটপ প্ল্যানার, ওয়েক-ওয়ার্ড ও স্মৃতি",
+    label: "Desktop Planner & Memory", sub: "Dual Provider · Lifelong Memory",
+    tokenCost: "~1,350 tok",
+    apiModel: "`providers.py` (Google + Groq) + `memory/memory_manager.py` + `core/session/fsm.py`",
+    color: "#a78bfa", pos: { x: -285, y: 72, z: -12 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all"],
+    inputTxt: "User command + system prompt + persistent memory",
+    outputTxt: "Planned task + provider routing + memory update",
+    pills: ["Google + Groq Router", "Lifelong Memory", "Session FSM", "DEFAULT_CREATOR (TITON)"],
+    files: ["main.py", "providers.py", "memory/memory_manager.py", "core/session/fsm.py"],
+    summary: "ডেক্সটপ এজেন্ট প্ল্যানার। Google (default) + Groq dual-provider router দিয়ে cloud LLM routing করে এবং lifelong memory system দিয়ে প্রতিবার শেখা বস্তু রাখে। v2.7.6 তে API key path fix (LOCALAPPDATA) দিয়ে ঠিকমত কাজ করে。",
+    bullets: [
+      "Session FSM দিয়ে agent state machine পরিচালনা করে।",
+      "v2.7.6 API key fix: 19টি ফাইল BASE_DIR → DATA_DIR (LOCALAPPDATA)."
+    ]
+  },
+  { id: "task_supervisor", badge: "🎯 SUPERVISOR", isV276: false, shape: "hex",
+    zone: "DECK +1 · Target-Aware Task Supervisor",
+    label: "Task Supervisor & 46 Tools", sub: "46 Action Tools · PC/Mobile Separation",
+    tokenCost: "~350 tok",
+    apiModel: "`agent/executor.py` + `agent/loop_guard.py` + 46 `actions/*.py` tools",
+    color: "#c084fc", pos: { x: -95, y: 72, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all"],
+    inputTxt: "Planned task + tool selection",
+    outputTxt: "Executed action + result + loop guard check",
+    pills: ["46 Action Tools", "Loop Guard", "Resilience", "PC/Mobile Separate"],
+    files: ["agent/executor.py", "agent/loop_guard.py", "actions/*.py"],
+    summary: "৪৬টি action tool এবং task supervisor দিয়ে agent exec করে। Loop guard দিয়ে এজেন্ট বারবার একই কাজ করা বন্ধ করে。 v2.7.6 তে PermissionError fix — writable paths সব LOCALAPPDATA তে。",
+    bullets: [
+      "PC automation tools এবং mobile control tools আলাদা রাখা হয়েছে。",
+      "v2.7.6 PermissionError fix: logs, config, memory → %LOCALAPPDATA%\\SonuAI (Program Files তে write হতে পারত না)."
+    ]
+  },
+  { id: "media_studio", badge: "🎨 STUDIO", isV276: true, shape: "octa",
+    zone: "DECK +1 · ১২-action GPU Image/Video Studio (v2.7.6)",
+    label: "12-Action GPU Studio + FFmpeg", sub: "Cloud-First · 14+17 Actions · Bundled FFmpeg",
+    tokenCost: "~480 tok + Cloud Image/Video",
+    apiModel: "Cloud-First (Flux/Gemini/Imagen/OpenRouter) + 22 `core/studio/*.py` modules + bundled FFmpeg",
+    color: "#818cf8", pos: { x: 100, y: 72, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Image/video edit command + creative brief",
+    outputTxt: "14 image actions + 17 video actions + FFmpeg-powered 1080p MP4",
+    pills: ["⚡ 14 Image Actions", "⚡ 17 Video Actions", "Cloud-First AI", "Bundled FFmpeg", "Flux/Gemini/Imagen"],
+    files: ["actions/media_studio_tools.py", "core/studio/media_apk_engine.py", "core/studio/project_api_hub.py"],
+    summary: "v2.7.6 আপগ্রেড: image_editor তে ১৪টি action (create_logo, cloud_reimagine, beauty_retouch, dslr_bokeh ইত্যাদি) এবং video_editor তে ১৭টি action (create_video, trim, merge, speed_ramp, subtitles ইত্যাদি) যুক্ত হয়েছে। Cloud-First AI + bundled FFmpeg দিয়ে ১০০% কাজ করে。 Agent system উন্নতির প্ল্যান আছে — Image/Video agent v2 তৈরির জন্য।",
+    bullets: [
+      "Cloud-first generation — local LLM নয়, cloud API ব্যবহার করে।",
+      "`imageio_ffmpeg` bundled — FFmpeg binary EXE এর সাথে থাকে。",
+      "v2.7.6 পরে Agent Upgrade Plan: Image Agent v2 + Video Agent v2 (inter-agent collaboration)."
+    ]
+  },
+  { id: "vision_pipeline", badge: "👁️ VISION", isV276: false, shape: "hex",
+    zone: "DECK +1 · Vision & ML Pipeline (21 Modules)",
+    label: "Vision & ML Pipeline", sub: "Face · Object · OCR · Multimodal",
+    tokenCost: "0 tok (On-Device ML)",
+    apiModel: "onnxruntime + mediapipe + YOLO + 21 `vision/*.py` + `core/vision/*.py` modules",
+    color: "#60a5fa", pos: { x: 288, y: 72, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision"],
+    inputTxt: "Camera/screen/image frames + vision queries",
+    outputTxt: "Face recognition · Object detection · OCR · Multimodal understanding",
+    pills: ["21 Vision Modules", "Face Recognition", "YOLO Object Det", "OCR Engine", "Multimodal"],
+    files: ["vision/*.py", "core/vision/*.py"],
+    summary: "২১টি vision module দিয়ে face recognition, object detection, OCR, এবং multimodal understanding কাজ করে。 onnxruntime এবং mediapipe দিয়ে local ML inference হয়। v2.7.6 তে Vision Engine (C9) দিয়ে brain এর সাথে wire করা হয়েছে。",
+    bullets: [
+      "Model files (.onnx/.task/.tflite) dist ফল্ডারে bundle করা থাকে।",
+      "Camera broker দিয়ে একাধিক camera access managed হয়。"
+    ]
+  },
+
+  // ===== DECK 0: LOW-TOKEN 6-AGENT CODE & APK TEAM =====
+  { id: "chief_researcher", badge: "🔬 0-CHIEF", isV276: false, shape: "crystal",
+    zone: "DECK 0 · প্রধান রিসার্চার ও ০-টোকেন ডেমো ব্লুপ্রিন্ট",
+    label: "0·Chief Researcher", sub: "1-Call Master Plan · TEAM_CONTRACT",
+    tokenCost: "~1,350 tok",
+    apiModel: "Dual Studio Hub + `agent_protocol.py` + `chief_researcher.py`",
+    color: "#fbbf24", pos: { x: -250, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Project goal + user requirements",
+    outputTxt: "`sonuai_plan.md` + `===TEAM_CONTRACT===` + visual_assets[]",
+    pills: ["Strict p_kind Lock", "TEAM_CONTRACT", "visual_assets[]"],
+    files: ["projects.py", "core/studio/agent_protocol.py", "core/studio/chief_researcher.py"],
+    summary: "স্টুডিওতে 0·Chief Researcher ১টি কলে মাস্টার প্ল্যান করে এবং ৬-এজেন্ট টিমের Builder ও Reporter ০ টোকেনে কোড ও APK যাচাই করে。",
+    bullets: [
+      "Web, desktop, mobile — সব প্রজেক্ট টাইপের জন্য plan lock রাখে。"
+    ]
+  },
+  { id: "asset_bridge", badge: "⚡ BRIDGE", isV276: false, shape: "hex",
+    zone: "DECK 0 · পলিগ্লট স্কাফোল্ডার ও ভেক্টর লোগো ব্রিজ",
+    label: "Polyglot & Brand Logo Bridge", sub: "SVG + PNG + .ico + Framework Base",
+    tokenCost: "0 LLM Token (Local Vector Engine)",
+    apiModel: "`logo_engine.py` + `asset_bridge.py` + `universal_polyglot_engine.py`",
+    color: "#f59e0b", pos: { x: -162, y: -32, z: 44 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Planner-এর `visual_assets[]` ও প্রজেক্টের framework টাইপ",
+    outputTxt: "`assets/logo.svg`, `logo.png`, `favicon.ico`, `app.ico` ও framework scaffold",
+    pills: ["0-Token Vector Logo", "Multi-Size .ICO", "Polyglot Scaffolder"],
+    files: ["core/studio/asset_bridge.py", "core/studio/logo_engine.py", "core/studio/universal_polyglot_engine.py"],
+    summary: "Coder কোড লেখার আগেই ডিস্কে আসল ব্র্যান্ড লোগো, আইকন ও framework ফাইল তৈরি করে রাখে。",
+    bullets: [
+      "HTML/JS, React, Python, PHP/Laravel এবং Android APK structure support করে。"
+    ]
+  },
+  { id: "coder", badge: "2 · CODER", isV276: false, shape: "box",
+    zone: "DECK 0 · এজেন্ট ২ (প্রিন্সিপাল কোডার)",
+    label: "2 · Coder (Skeleton Context)", sub: "পূর্ণাঙ্গ কোড · -88% মাল্টি-পাস টোকেন",
+    tokenCost: "~3,400–4,800 tok",
+    apiModel: "Dual Studio Hub + AST/DOM `Interface Skeleton` (`token_optimizer.py`)",
+    color: "#0ea5e9", pos: { x: -62, y: -42, z: -34 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "`TEAM_CONTRACT` + ডিস্কের আসল অ্যাসেট পাথ + সিম্বল স্কেলেটন",
+    outputTxt: "১০০% রানযোগ্য পূর্ণাঙ্গ কোড ফাইল",
+    pills: ["⚡ -88% Skeleton Context", "Multi-File Batching", "UTF-8 বাংলা Ready"],
+    files: ["projects.py", "core/studio/token_optimizer.py"],
+    summary: "মাল্টি-ফাইল প্রজেক্টে পুরো কাঁচা কোডের বদলে AST সিম্বল স্কেলেটন পাঠিয়ে ৮৮% ইনপুট টোকেন বাঁচায়。",
+    bullets: [
+      "প্রতিটি বাটন, ফর্ম ও ফিচার বাস্তবে কাজ করার মতো পূর্ণাঙ্গ লজিক লেখে。"
+    ]
+  },
+  { id: "builder", badge: "3 · 0-TOK BUILD", isV276: false, shape: "hex",
+    zone: "DECK 0 · এজেন্ট ৩ (০-টোকেন বিল্ডার)",
+    label: "3 · Builder & Runtime Verifier", sub: "0 LLM Token · AST + Link + APK",
+    tokenCost: "0 LLM Token!",
+    apiModel: "Deterministic Sandbox AST + `runtime_verifier.py` + `media_apk_engine.py`",
+    color: "#14b8a6", pos: { x: 50, y: -42, z: 36 }, size: { w: 60, h: 38, d: 48 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "তৈরি হওয়া সব কোড ফাইল ও `assets/` ডিরেক্টরি",
+    outputTxt: "সিনট্যাক্স/রানটাইম অডিট + মিসিং অ্যাসেট হিলিং + সাইনড `.apk`",
+    pills: ["⚡ 0-Token Deterministic", "Runtime Verifier", "Signed APK Builder"],
+    files: ["projects.py", "core/studio/runtime_verifier.py", "core/studio/media_apk_engine.py"],
+    summary: "একটি LLM টোকেনও খরচ না করে লোকাল AST, লিঙ্ক অডিট, রানটাইম ভেরিফায়ার ও APK প্যাকেজার দিয়ে ১০০% নির্ভুল পরীক্ষা ও বিল্ড সম্পন্ন করে।",
+    bullets: [
+      "ভাঙা লিঙ্ক বা মিসিং ইমেজ পেলে স্বয়ংক্রিয়ভাবে হিল করে দেয়。"
+    ]
+  },
+  { id: "reviewer", badge: "4 · REVIEWER", isV276: false, shape: "box",
+    zone: "DECK 0 · এজেন্ট ৪ (কমপ্যাক্ট QA অডিটর)",
+    label: "4 · Reviewer (Compact QA)", sub: "Static Pre-Audit · -72% Context",
+    tokenCost: "~1,450 tok (Lite Tier)",
+    apiModel: "Studio Lite Model + `build_compact_code_bundle`",
+    color: "#60a5fa", pos: { x: 160, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "কমপ্যাক্ট কোড বান্ডেল + Builder-এর স্ট্যাটিক QA রিপোর্ট",
+    outputTxt: "`APPROVED` অথবা সুনির্দিষ্ট ফাইলের বাগ তালিকা",
+    pills: ["⚡ -72% Input Tokens", "Contract & UX Audit"],
+    files: ["projects.py", "core/studio/token_optimizer.py"],
+    summary: "কমপ্যাক্ট কোড বান্ডেল ও স্ট্যাটিক রিপোর্ট দেখে ৭২% কম টোকেনে দ্রুত QA অডিট করে。",
+    bullets: [
+      "`APPROVED` হলে পরের Fixer এজেন্ট ০ টোকেনে স্কিপ হয়。"
+    ]
+  },
+  { id: "fixer", badge: "5 · FIXER", isV276: false, shape: "box",
+    zone: "DECK 0 · এজেন্ট ৫ (ডিফেক্ট-স্কোপড ফিক্সার)",
+    label: "5 · Fixer (Defect-Scoped)", sub: "Approved = 0 Tok · শুধু বাগ ফাইল",
+    tokenCost: "0 tok (Approved) / ~1,900 tok",
+    apiModel: "Dual Studio Hub + `build_targeted_fixer_bundle`",
+    color: "#818cf8", pos: { x: 262, y: -42, z: 36 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "শুধুমাত্র ত্রুটিপূর্ণ ফাইলের সোর্স + সুস্থ ফাইলের স্কেলেটন",
+    outputTxt: "সংশোধিত ফাইল ও পুনরায় ভেরিফায়েড বিল্ড",
+    pills: ["⚡ Skipped When Approved", "-75% Defect-Only Context"],
+    files: ["projects.py", "core/studio/token_optimizer.py"],
+    summary: "কোনো ফাইলে বাগ থাকলে শুধু ওই ফাইলটি পাঠিয়ে ৭৫% কম টোকেনে নিখুঁতভাবে মেরামত করে。",
+    bullets: [
+      "মেরামতের পর পুনরায় সিনট্যাক্স ও অ্যাসেট যাচাই নিশ্চিত করে。"
+    ]
+  },
+  { id: "reporter", badge: "6 · 0-TOK", isV276: false, shape: "box",
+    zone: "DECK 0 · এজেন্ট ৬ (০-টোকেন ডেলিভারি লিড)",
+    label: "6 · Reporter (0-Token)", sub: "README + launch_app.cmd + READY",
+    tokenCost: "0 LLM Token!",
+    apiModel: "100% Deterministic Delivery Guide & One-Click Launcher",
+    color: "#34d399", pos: { x: 365, y: -42, z: -20 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "ডিস্কের যাচাইকৃত ফাইল ইনভেন্টরি ও অ্যাসেট তালিকা",
+    outputTxt: "`sonuai_summary.md`, `README.md` ও `launch_app.cmd`",
+    pills: ["⚡ 0-Token Deterministic", "100% Truthful Manifest"],
+    files: ["projects.py", "core/studio/media_apk_engine.py"],
+    summary: "একটি LLM টোকেনও খরচ না করে ডিস্কের আসল ফাইল থেকে নির্ভুল ডেলিভারি সামারি এবং ১-ক্লিক লঞ্চার তৈরি করে।",
+    bullets: [
+      "ডিস্কের আসল ফাইল দেখে তৈরি হওয়ায় কোনো ফাইলের নাম কখনো ভুল হয় না。"
+    ]
+  },
+
+  // ===== LEFT STUDIO WING =====
+  { id: "image_studio", badge: "GRAPHICS", isV276: false, shape: "box",
+    zone: "LEFT WING · ২-লেয়ার গ্রাফিক্স ও বাংলা যুক্তাক্ষর শেপার",
+    label: "2-Layer Image & বাংলা Shaper", sub: "Cloud Diffusion + HarfBuzz",
+    tokenCost: "~480 tok Brief + Cloud Image",
+    apiModel: "OpenRouter Free Image / Imagen + Win32 Uniscribe / HarfBuzz (`unicode_text_renderer.py`)",
+    color: "#f472b6", pos: { x: -368, y: -175, z: -38 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "studio"],
+    inputTxt: "পোস্টার, ব্যানার, থাম্বনেইল বা ফটো এডিট প্রম্পট",
+    outputTxt: "ফ্রস্টেড গ্লাস কার্ড ও ১০০% নির্ভুল বাংলা যুক্তাক্ষরসহ HD PNG",
+    pills: ["HarfBuzz যুক্তাক্ষর", "Frosted Glass Card", "GrabCut Cutout"],
+    files: ["core/studio/media_apk_engine.py", "core/studio/unicode_text_renderer.py", "actions/media_studio_tools.py"],
+    summary: "লেয়ার-১ এ পরিষ্কার AI দৃশ্য আঁকে এবং লেয়ার-২ তে ফ্রস্টেড গ্লাস ও HarfBuzz শেপিং দিয়ে নির্ভুল বাংলা/ইংরেজি টাইপোগ্রাফি বসায়。 v2.7.6 পরে Agent Upgrade Plan: Image Agent v2 (multi-layer pipeline + advanced editing)।",
+    bullets: [
+      "ব্যাকগ্রাউন্ড রিমুভাল ও ওয়াটারমার্ক ইরেজার বিল্ট-ইন。",
+      "v2.7.6 পরে: Image Agent v2 → object removal, style transfer, 4x super-resolution."
+    ]
+  },
+  { id: "beauty_engine", badge: "✨ BEAUTY", isV276: false, shape: "octa",
+    zone: "LEFT WING · ৪৬৮-পয়েন্ট পোর্ট্রেট বিউটি ইঞ্জিন",
+    label: "MediaPipe 468-pt Face Beauty", sub: "Freq-Separation · Skin Pores Kept",
+    tokenCost: "0 API Token! (On-Device)",
+    apiModel: "Local `HolisticLandmarker` (468-pt) + CIE-LAB Frequency Separation",
+    color: "#ec4899", pos: { x: -225, y: -170, z: -46 }, size: { w: 62, h: 40, d: 50 },
+    scenarios: ["all", "studio"],
+    inputTxt: "একক বা গ্রুপ পোর্ট্রেট ছবি ও ভিডিও রেফারেন্স ফ্রেম",
+    outputTxt: "প্লাস্টিক ব্লার ছাড়া ন্যাচারাল স্কিন গ্লো, দাগ দূর, উজ্জ্বল চোখ",
+    pills: ["✨ 468-pt FaceMesh", "Frequency Separation", "0 API Token"],
+    files: ["core/studio/beauty_engine.py"],
+    summary: "০ টোকেনে MediaPipe 468-পয়েন্ট FaceMesh ব্যবহার করে ত্বকের আসল টেক্সচার অক্ষুণ্ণ রেখে প্রফেশনাল পোর্ট্রেট রিটাচ করে。",
+    bullets: [
+      "গ্রুপ ছবির প্রতিটি মুখ আলাদাভাবে শনাক্ত করে রিটাচ করতে পারে。"
+    ]
+  },
+  { id: "cinema_lut", badge: "🎞️ 3D LUT", isV276: false, shape: "hex",
+    zone: "LEFT WING · সিনেমাটিক 3D LUT ও GPU শেডার",
+    label: "3D LUT, CLAHE & Shaders", sub: "12 Cinema LUTs · Skin-Hue Guard",
+    tokenCost: "0 API Token! (<12ms SIMD)",
+    apiModel: "Trilinear 3D LUT + CIE-LAB `CLAHE` + `gpu_shader_engine.py`",
+    color: "#fb923c", pos: { x: -85, y: -175, z: -38 }, size: { w: 60, h: 38, d: 48 },
+    scenarios: ["all", "studio"],
+    inputTxt: "ইমেজ বা ভিডিও ফ্রেম + মুড/কালার প্রিসেট",
+    outputTxt: "হলিউড কালার গ্রেডিং, ফিল্ম হ্যালেশন ও `.cube` 3D LUT",
+    pills: ["12 Cinema 3D LUTs", "Skin-Hue Protection", "GPU Shader Effects"],
+    files: ["core/studio/cinematic_lut_3d.py", "core/studio/gpu_shader_engine.py"],
+    summary: "Kodak 2383, Teal & Orange সহ ১২টি আসল 3D LUT দিয়ে মানুষের ত্বকের রঙ নষ্ট না করেই সিনেমাটিক গ্রেডিং দেয়。",
+    bullets: [
+      "Premiere / DaVinci-র জন্য `.cube` ফাইলও এক্সপোর্ট করতে পারে。"
+    ]
+  },
+  { id: "avatar_3d", badge: "🧊 3D AVATAR", isV276: false, shape: "octa",
+    zone: "LEFT WING · 3D Depth, Talking Avatar & TTS",
+    label: "3D Depth, Talking Avatar & TTS", sub: "Orbit/Dolly 3D · Lip-Sync · Edge TTS",
+    tokenCost: "0 LLM Token (On-Device + Edge TTS)",
+    apiModel: "Monocular Depth 3D Warp + `talking_avatar.py` + `edge-tts` + `music_composer.py`",
+    color: "#38bdf8", pos: { x: -295, y: -175, z: 64 }, size: { w: 64, h: 40, d: 50 },
+    scenarios: ["all", "studio"],
+    inputTxt: "সিন প্লেট / রেফারেন্স মুখ + বাংলা/ইংরেজি ভয়েসওভার স্ক্রিপ্ট",
+    outputTxt: "3D প্যারালাক্স ক্যামেরা, লিপ-সিঙ্ক অ্যাভাটার ও অটো-ডাকিং মিউজিক",
+    pills: ["🧊 Orbit/Dolly 3D", "🗣️ Lip-Sync Avatar", "🎵 Auto-Ducking Music"],
+    files: ["core/studio/talking_avatar.py", "core/studio/animation_engine.py", "core/studio/music_composer.py"],
+    summary: "ছবির গভীরতা মেপে আসল 3D ক্যামেরা প্যারালাক্স, লিপ-সিঙ্ক অ্যাভাটার, ন্যাচারাল বাংলা ভয়েসওভার এবং মুড মিউজিক তৈরি করে。",
+    bullets: [
+      "কথা বলার সময় ব্যাকগ্রাউন্ড মিউজিক নিজে থেকে কমে যায় (Auto-Ducking)."
+    ]
+  },
+  { id: "gpu_mp4", badge: "GPU MP4", isV276: true, shape: "hex",
+    zone: "LEFT WING · GPU Video Encoder · Bundled FFmpeg (v2.7.6)",
+    label: "GPU Cinema Encoder + FFmpeg", sub: "NVENC/AMF · Bundled FFmpeg 9.0",
+    tokenCost: "0 API Token (Hardware GPU)",
+    apiModel: "FFmpeg (`h264_nvenc` / `h264_amf`) + `gpu_compute.py` + `imageio_ffmpeg` bundled",
+    color: "#eab308", pos: { x: -135, y: -175, z: 64 }, size: { w: 62, h: 38, d: 48 },
+    scenarios: ["all", "studio"],
+    inputTxt: "রেন্ডার হওয়া HD ফ্রেম ও স্টেরিও WAV অডিও",
+    outputTxt: "ভেরিফায়েড 1080p `.mp4` ভিডিও + ইন-অ্যাপ প্লেয়ার",
+    pills: ["⚡ Bundled FFmpeg 9.0", "NVENC / AMF", "Vision Critic Verify"],
+    files: ["core/device/gpu_compute.py", "core/studio/media_apk_engine.py", "actions/sonu_video_player.py"],
+    summary: "v2.7.6 আপগ্রেড: FFmpeg binary EXE এর ভেতর bundle করা হয়েছে। NVIDIA, AMD বা Intel GPU এনকোডার দিয়ে দ্রুত 1080p MP4 ভিডিও রেন্ডার ও ভেরিফাই করে。 v2.7.6 পরে Agent Upgrade Plan: Video Agent v2 (inter-agent frame generation)।",
+    bullets: [
+      "`SonuAI.exe`-এর ভেতরেই FFmpeg bundle থাকায় যেকোনো পিসিতে সাথে সাথে কাজ করে。",
+      "External FFmpeg install এর দরকার নেই。",
+      "v2.7.6 পরে: Video Agent v2 → smart_cut, auto_caption, object_tracking."
+    ]
+  },
+
+  // ===== RIGHT STUDIO WING =====
+  { id: "office_ooxml", badge: "OFFICE OOXML", isV276: false, shape: "hex",
+    zone: "RIGHT WING · পিওর অফিস ডকুমেন্ট ইঞ্জিন",
+    label: "Office OOXML (.docx/.xlsx/.pptx)", sub: "Live =SUM() Formulas · 16:9 Slides",
+    tokenCost: "~650–1,100 tok + 0-Tok OOXML",
+    apiModel: "Studio Outline + Native `python-docx`, `openpyxl`, `python-pptx`",
+    color: "#34d399", pos: { x: 168, y: -175, z: -24 }, size: { w: 64, h: 38, d: 50 },
+    scenarios: ["all", "office"],
+    inputTxt: "রিপোর্ট, বাজেট শিট বা প্রেজেন্টেশন স্লাইড তৈরির নির্দেশ",
+    outputTxt: "আসল Word (`.docx`), লাইভ ফর্মুলাসহ Excel (`.xlsx`) ও PowerPoint (`.pptx`)",
+    pills: ["Native OOXML", "Live Excel =SUM()", "Executive 16:9 Slides"],
+    files: ["actions/office_builder.py", "core/studio/media_apk_engine.py"],
+    summary: "মাইক্রোসফট অফিস ও প্রিভিউতে সরাসরি খোলার মতো আসল `.docx`, `.xlsx` ও `.pptx` ফাইল বাংলা ও ইংরেজিতে তৈরি করে。",
+    bullets: [
+      "এক্সেল শিটে স্ট্যাটিক সংখ্যার বদলে আসল ডায়নামিক `=SUM()` ফর্মুলা বসায়。"
+    ]
+  },
+  { id: "social_dag", badge: "SOCIAL DAG", isV276: false, shape: "box",
+    zone: "RIGHT WING · DAG Orchestrator & Social Agent",
+    label: "DAG & Social Agent", sub: "Safe Draft · Zero Auto-Publish",
+    tokenCost: "~350–550 tok (Lite Tier)",
+    apiModel: "Studio Lite + `dag_orchestrator.py` + `SocialOutboundDeduplicator`",
+    color: "#2dd4bf", pos: { x: 306, y: -175, z: 38 }, size: { w: 64, h: 38, d: 50 },
+    scenarios: ["all", "office"],
+    inputTxt: "পোস্টের বিষয় বা যৌথ ব্যানার+পোস্ট নির্দেশ",
+    outputTxt: "ইমোজিসহ আকর্ষণীয় ড্রাফট (অনুমতি ছাড়া কখনো পাবলিশ করে না!)",
+    pills: ["🔒 Permission Gate", "😊 Context Emoji", "Social Memory Daemon"],
+    files: ["core/studio/dag_orchestrator.py", "core/studio/social_agent.py", "actions/social_post_agent.py"],
+    summary: "DAG orchestrator দিয়ে multi-step social post workflow পরিচালনা করে。 আপনার স্পষ্ট অনুমতি ছাড়া কখনোই একা একা মেসেজ পাঠায় না。",
+    bullets: [
+      "যৌথ নির্দেশ দিলে DAG ব্রিজ ইমেজ টিমের তৈরি ব্যানার সোশ্যাল ড্রাফটে যুক্ত করে。"
+    ]
+  },
+
+  // ===== FOUNDATION DECK =====
+  { id: "token_hub", badge: "⚡ LOW-TOK HUB", isV276: false, shape: "crystal",
+    zone: "FOUNDATION · SHA-256 Token Optimizer & Dual API Hub",
+    label: "SHA-256 Cache & Dual API Hub", sub: "OpenRouter:free ↔ FreeLLMAPI · Isolated",
+    tokenCost: "Saves 65%–74% Tokens",
+    apiModel: "`token_optimizer.py` (SHA-256 Disk Cache) + `project_api_hub.py` (100% Isolated from Voice)",
+    color: "#38bdf8", pos: { x: -150, y: -298, z: 0 }, size: { w: 86, h: 38, d: 56 },
+    scenarios: ["all", "code_team", "studio"],
+    inputTxt: "সব স্টুডিও এজেন্টের প্রম্পট ও টোকেন বাজেট রিকোয়েস্ট",
+    outputTxt: "ক্যাশড ০-টোকেন বা কমপ্যাক্ট ক্লাউড উত্তর + TokenSavingsLedger",
+    pills: ["⚡ SHA-256 Prompt Cache", "Lite vs Deep Tiering", "100% Voice Quota Isolation"],
+    files: ["core/studio/token_optimizer.py", "core/studio/project_api_hub.py"],
+    summary: "একই প্রম্পট দ্বিতীয়বার এলে SHA-256 ক্যাশ থেকে ০ টোকেনে উত্তর দেয় এবং সোনুর মূল ভয়েস কথোপকথনের কোটা ১০০% আলাদা রাখে。",
+    bullets: [
+      "প্রতিটি কাজে কত টোকেন খরচ হলো এবং কত টোকেন বাঁচল তার রিয়েলটাইম হিসাব রাখে。"
+    ]
+  },
+  { id: "security_installer", badge: "🔐 v2.7.6 SETUP", isV276: true, shape: "hex",
+    zone: "FOUNDATION · Security, Memory & v2.7.6 NSIS Installer",
+    label: "DPAPI, Memory & NSIS Setup v2.7.6", sub: "DPAPI · BMP Banner · Permission Fix",
+    tokenCost: "0 API Token (OS, Security & Packaging)",
+    apiModel: "Windows DPAPI (`keyring.py`) + `safety.py` Risk levels + `SonuAI-Setup-v2.7.6.exe` (NSIS MUI2, BMP banner)",
+    color: "#fbbf24", pos: { x: 155, y: -298, z: 0 }, size: { w: 86, h: 38, d: 56 },
+    scenarios: ["all", "installer", "dual_voice", "code_team", "studio"],
+    inputTxt: "API Keys, safety risk levels, mobile bridge, `SonuAI-Setup-v2.7.6.exe`",
+    outputTxt: "DPAPI-encrypted keys, Risk LOW/MEDIUM/HIGH, NSIS installer (Welcome/License/Dir/Install/Finish)",
+    pills: ["🔐 Windows DPAPI", "🛡️ Prompt Injection Guard", "📦 NSIS v2.7.6 BMP", "🔧 Permission Fix", "API Key Fix"],
+    files: ["core/security/keyring.py", "core/security/sandbox.py", "core/security/prompt_guard.py", "safety.py", "core/mobile/mobile_bridge.py", "sonu_installer.nsi"],
+    summary: "v2.7.6 আপগ্রেড: NSIS installer (SonuAI-Setup-v2.7.6.exe) তে Welcome → License → Directory → Install → Finish 5-page wizard। BMP banner (PNG এর বদলে), API key path fix (LOCALAPPDATA), brain_state fix (LOCALAPPDATA), PermissionError fix — সব ঠিক করা হয়েছে。 onedir structure (2644 files), 216 MB compressed。",
+    bullets: [
+      "NSIS installer: Welcome(banner left) → License → Directory → Install → Finish + Uninstaller",
+      "BMP banner (NSIS MUI2 requires BMP, not PNG) — wizard error fix",
+      "API Key Fix: 19 files BASE_DIR → DATA_DIR (LOCALAPPDATA) — agent connect fix",
+      "Brain State Fix: brain_state → LOCALAPPDATA — PermissionError fix",
+      "Permission Fix: logs/config/memory → LOCALAPPDATA — no admin needed",
+      "onedir structure: all 2644 files in extract folder — no files dropped"
+    ]
+  }
+];
+
+// ── 36 Directed 3D Energy Conduits ──
+const EDGES = [
+  // Brain & Vision (Deck +3)
+  { from: "memory_flusher_c1", to: "vision_engine_c9", color: "#38bdf8" },
+  { from: "vision_engine_c9", to: "context_window_c3", color: "#f472b6" },
+  { from: "memory_compressor_c2", to: "context_window_c3", color: "#ec4899" },
+  { from: "context_window_c3", to: "vision_engine_c9", color: "#fbbf24" },
+
+  // Mobile & Dual Voice (Deck +2)
+  { from: "dual_device_voice", to: "mobile_low_latency", color: "#10b981" },
+  { from: "mobile_low_latency", to: "mobile_hub_25", color: "#06b6d4" },
+  { from: "clock_alarm", to: "mobile_hub_25", color: "#2dd4bf" },
+  { from: "clock_alarm", to: "mobile_low_latency", color: "#34d399" },
+
+  // Desktop Brain & Body (Deck +1)
+  { from: "vision_engine_c9", to: "desktop_planner", color: "#a78bfa" },
+  { from: "vision_engine_c9", to: "task_supervisor", color: "#c084fc" },
+  { from: "vision_engine_c9", to: "vision_pipeline", color: "#818cf8" },
+  { from: "desktop_planner", to: "task_supervisor", color: "#a78bfa" },
+  { from: "task_supervisor", to: "media_studio", color: "#22d3ee" },
+  { from: "desktop_planner", to: "media_studio", color: "#a78bfa" },
+  { from: "vision_pipeline", to: "media_studio", color: "#818cf8" },
+
+  // Router -> Studio Domains
+  { from: "vision_pipeline", to: "chief_researcher", color: "#fbbf24" },
+  { from: "vision_pipeline", to: "image_studio", color: "#f472b6" },
+  { from: "vision_pipeline", to: "avatar_3d", color: "#38bdf8" },
+  { from: "vision_pipeline", to: "office_ooxml", color: "#34d399" },
+  { from: "vision_pipeline", to: "social_dag", color: "#2dd4bf" },
+
+  // Deck 0 Low-Token 6-Agent Pipeline
+  { from: "chief_researcher", to: "asset_bridge", color: "#fbbf24" },
+  { from: "asset_bridge", to: "coder", color: "#f59e0b" },
+  { from: "chief_researcher", to: "coder", color: "#38bdf8" },
+  { from: "coder", to: "builder", color: "#14b8a6" },
+  { from: "builder", to: "reviewer", color: "#60a5fa" },
+  { from: "reviewer", to: "fixer", color: "#818cf8" },
+  { from: "reviewer", to: "reporter", color: "#34d399" },
+  { from: "fixer", to: "reporter", color: "#34d399" },
+
+  // Creative Studio Wing & Foundation
+  { from: "image_studio", to: "beauty_engine", color: "#ec4899" },
+  { from: "beauty_engine", to: "cinema_lut", color: "#fb923c" },
+  { from: "cinema_lut", to: "gpu_mp4", color: "#eab308" },
+  { from: "avatar_3d", to: "gpu_mp4", color: "#38bdf8" },
+  { from: "gpu_mp4", to: "social_dag", color: "#2dd4bf" },
+  { from: "token_hub", to: "chief_researcher", color: "#38bdf8" },
+  { from: "token_hub", to: "coder", color: "#38bdf8" },
+  { from: "token_hub", to: "image_studio", color: "#38bdf8" },
+  { from: "security_installer", to: "vision_engine_c9", color: "#fbbf24" },
+  { from: "security_installer", to: "gpu_mp4", color: "#fbbf24" },
+  { from: "security_installer", to: "media_studio", color: "#fbbf24" }
+];
+
+const TOUR_STEPS = [
+  { id: "vision_engine_c9", msg: "ধাপ ১/১২: SONU AI v2.7.6 এ Vision Engine (C9) সম্পূর্ণ কাজ করে — camera-first capture + screen fallback দিয়ে সবসময় latest vision frame রাখে! Capture ফাইল LOCALAPPDATA তে সেভ হয় (PermissionError fix)!" },
+  { id: "memory_flusher_c1", msg: "ধাপ ২/১২: C1 MemoryFlusher গুরুত্বপূর্ণ কথোপকথন ৫ মিনিটের মধ্যে persistent memory তে flush করে। .Sonu_AI vault এর ৪টি character (bestfriend, daughter, girlfriend, sister) এর জন্য আলাদা memory!" },
+  { id: "memory_compressor_c2", msg: "ধাপ ৩/১২: C2 MemoryCompressor context window 80+ messages হলে auto-trigger হয় — পুরোনো ৪০টি message compressed summary তে রূপান্তর করে! Compressed file LOCALAPPDATA তে সেভ হয়!" },
+  { id: "context_window_c3", msg: "ধাপ ৪/১২: C3 ContextWindow সবসময় ১০০টি সর্বশেষ message রাখে — ১০০ এর বেশি হলে সবচেয়ে পুরোনো message বাদ দেয়! In-memory buffer — টোকেন বাঁচায়!" },
+  { id: "dual_device_voice", msg: "ধাপ ৫/১২: PC mic এবং mobile voice একসাথে কাজ করে — Symmetric RMS arbitration দিয়ে কোন ডিভাইসের কথা প্রাধান্য পায় সঠিক হয়! v2.7.6 API key fix দিয়ে voice ঠিকমত কাজ করে!" },
+  { id: "mobile_low_latency", msg: "ধাপ ৬/১২: মোবাইল ভয়েস latency কমানো হয়েছে — 60ms mic chunks, 80ms speaker pre-roll, 4800B WS chunks! v2.7.6 তে mobile bridge ঠিকমত কাজ করে!" },
+  { id: "mobile_hub_25", msg: "ধাপ ৭/১২: ২৫টি ফ্ল্যাগশিপ app — Discord/Spotify/CapCut বাদ। Play Protect EFP-clean — zero AccessibilityService, zero SYSTEM_ALERT_WINDOW!" },
+  { id: "media_studio", msg: "ধাপ ৮/১২: ১২-action GPU studio — ১৪টি image action + ১৭টি video action + bundled FFmpeg! Cloud-First AI (Flux/Gemini/Imagen/OpenRouter)! v2.7.6 পরে Image/Video Agent v2 উন্নতির প্ল্যান আছে!" },
+  { id: "vision_pipeline", msg: "ধাপ ৯/১২: ২১টি vision module — face recognition, YOLO object detection, OCR, multimodal understanding — onnxruntime + mediapipe! Vision Engine (C9) দিয়ে brain এর সাথে wire করা হয়েছে!" },
+  { id: "chief_researcher", msg: "ধাপ ১০/১২: 0·Chief Researcher ১টি কলে master plan করে — Builder ও Reporter ০ টোকেনে code ও APK verify করে! 6-agent code team pipeline!" },
+  { id: "gpu_mp4", msg: "ধাপ ১১/১২: FFmpeg binary EXE এর ভেতর bundle করা হয়েছে — NVENC/AMF GPU encoding দিয়ে 1080p MP4 রেন্ডার! v2.7.6 পরে Video Agent v2 (inter-agent frame generation)!" },
+  { id: "security_installer", msg: "ধাপ ১২/১২: NSIS installer v2.7.6 — Welcome(BMP banner) → License → Directory → Install → Finish 5-page wizard! API Key Fix (19 files → LOCALAPPDATA), Brain State Fix, PermissionError Fix, onedir 2644 files! 216 MB compressed, zero files dropped!" }
+];
+
+const nodeMap = {};
+NODES.forEach((n) => { nodeMap[n.id] = n; });
+
+function matchesSearch(n) {
+  if (!searchQuery) return true;
+  const q = searchQuery.toLowerCase();
+  const hay = (n.label + " " + n.sub + " " + n.badge + " " + n.zone + " " + n.summary + " " + n.files.join(" ") + " " + n.pills.join(" ")).toLowerCase();
+  return hay.indexOf(q) !== -1;
+}
+
+function isNodeActive(n) {
+  const scenOk = currentScenario === "all" || n.scenarios.indexOf(currentScenario) !== -1;
+  return scenOk && matchesSearch(n);
+}
+
+function hexToRgba(hex, alpha) {
+  const c = hex.replace("#", "");
+  const r = parseInt(c.substring(0, 2), 16);
+  const g = parseInt(c.substring(2, 4), 16);
+  const b = parseInt(c.substring(4, 6), 16);
+  return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+}
+
+function getDepthFog(depth) {
+  const fogStart = -200, fogEnd = 300;
+  const t = Math.max(0, Math.min(1, (depth - fogStart) / (fogEnd - fogStart)));
+  return 1.0 - t * 0.55;
+}
+
+function project3D(x, y, z) {
+  const sy = y * spreadY;
+  const cy = Math.cos(camYaw), sYaw = Math.sin(camYaw);
+  const cp = Math.cos(camPitch), sPitch = Math.sin(camPitch);
+  const rx = x * cy - z * sYaw;
+  const rz1 = x * sYaw + z * cy;
+  const ry = sy * cp - rz1 * sPitch;
+  const rz = sy * sPitch + rz1 * cp;
+  const fov = 980;
+  const dist = fov + rz + 490;
+  const scale = (fov / Math.max(150, dist)) * camZoom;
+  const usableW = W > 980 ? W - 374 : W;
+  const cxScreen = usableW * 0.51 + camPanX;
+  const cyScreen = H * 0.53 + camPanY;
+  return { sx: cxScreen + rx * scale, sy: cyScreen - ry * scale, scale: scale, depth: rz };
+}
+
+function drawStars(tSec) {
+  ctx.save();
+  for (let i = 0; i < STARS.length; i++) {
+    const s = STARS[i];
+    const p = project3D(s.x, s.y / spreadY, s.z);
+    if (p.sx < -20 || p.sx > W + 20 || p.sy < -20 || p.sy > H + 20) continue;
+    const fog = getDepthFog(p.depth);
+    const alpha = (0.18 + 0.35 * (0.5 + 0.5 * Math.sin(tSec * 1.6 + s.tw))) * fog;
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, s.r * Math.max(0.5, p.scale), 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(226, 232, 240, " + alpha.toFixed(3) + ")";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCentralSpine(tSec) {
+  const topP = project3D(0, 325, 0);
+  const botP = project3D(0, -320, 0);
+  ctx.save();
+  const grad = ctx.createLinearGradient(topP.sx, topP.sy, botP.sx, botP.sy);
+  grad.addColorStop(0, "rgba(244, 114, 182, 0.42)");
+  grad.addColorStop(0.35, "rgba(16, 185, 129, 0.38)");
+  grad.addColorStop(0.7, "rgba(56, 189, 248, 0.36)");
+  grad.addColorStop(1, "rgba(251, 191, 36, 0.42)");
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([6, 6]);
+  ctx.lineDashOffset = -tSec * 24;
+  ctx.beginPath();
+  ctx.moveTo(topP.sx, topP.sy);
+  ctx.lineTo(botP.sx, botP.sy);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPlatform(plat, tSec) {
+  const steps = 44;
+  ctx.save();
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const p = project3D(px, plat.yBase + 8, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexToRgba(plat.color, 0.08);
+  ctx.fill();
+  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.25);
+  ctx.stroke();
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const p = project3D(px, plat.yBase - 19, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexToRgba(plat.color, 0.052);
+  ctx.fill();
+  ctx.lineWidth = 1.25;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.34);
+  ctx.stroke();
+
+  const vertSteps = 8;
+  for (let i = 0; i < vertSteps; i++) {
+    const ang = (i / vertSteps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const pTop = project3D(px, plat.yBase + 8, pz);
+    const pBot = project3D(px, plat.yBase - 19, pz);
+    ctx.beginPath();
+    ctx.moveTo(pTop.sx, pTop.sy);
+    ctx.lineTo(pBot.sx, pBot.sy);
+    ctx.strokeStyle = hexToRgba(plat.color, 0.12);
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  for (let i = 0; i <= 36; i++) {
+    const ang = (i / 36) * Math.PI * 2 + tSec * 0.07;
+    const px = plat.cx + Math.cos(ang) * plat.rx * 0.64;
+    const pz = plat.cz + Math.sin(ang) * plat.rz * 0.64;
+    const p = project3D(px, plat.yBase - 19, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.setLineDash([4, 6]);
+  ctx.lineWidth = 0.95;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.17);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const labelPos = project3D(plat.cx, plat.yBase - 19, plat.cz - plat.rz - 11);
+  ctx.font = "700 " + Math.max(9.2, 10.6 * labelPos.scale) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  ctx.fillStyle = hexToRgba(plat.color, 0.88);
+  ctx.textAlign = "center";
+  ctx.fillText(plat.title, labelPos.sx, labelPos.sy);
+  ctx.restore();
+}
+
+function drawEdge(edge, tSec, idx) {
+  const nA = nodeMap[edge.from];
+  const nB = nodeMap[edge.to];
+  if (!nA || !nB) return;
+  const active = isNodeActive(nA) && isNodeActive(nB);
+  const isRelated = (nA.id === selectedNodeId || nB.id === selectedNodeId);
+  const fog = getDepthFog((nA.pos.y + nB.pos.y) * 0.5);
+
+  const pA = project3D(nA.pos.x, nA.pos.y, nA.pos.z);
+  const pB = project3D(nB.pos.x, nB.pos.y, nB.pos.z);
+  const midP = project3D((nA.pos.x + nB.pos.x) * 0.5, (nA.pos.y + nB.pos.y) * 0.5 + 18, (nA.pos.z + nB.pos.z) * 0.5);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pA.sx, pA.sy);
+  ctx.quadraticCurveTo(midP.sx, midP.sy, pB.sx, pB.sy);
+
+  if (isRelated) {
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = hexToRgba(edge.color, 0.85);
+    ctx.shadowColor = edge.color;
+    ctx.shadowBlur = 18;
+  } else {
+    ctx.lineWidth = active ? 1.85 : 0.75;
+    ctx.strokeStyle = hexToRgba(edge.color, (active ? 0.52 : 0.08) * fog);
+  }
+  ctx.stroke();
+
+  if (active) {
+    const packetCount = currentScenario === "all" ? 1 : 2;
+    for (let k = 0; k < packetCount; k++) {
+      const u = (tSec * 0.54 + idx * 0.13 + k * 0.5) % 1.0;
+      const inv = 1 - u;
+      const px = inv * inv * pA.sx + 2 * inv * u * midP.sx + u * u * pB.sx;
+      const py = inv * inv * pA.sy + 2 * inv * u * midP.sy + u * u * pB.sy;
+      ctx.beginPath();
+      ctx.arc(px, py, currentScenario === "all" ? 3.0 : 3.9, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = edge.color;
+      ctx.shadowBlur = 11;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawVolumetric3DNode(node, tSec) {
+  const active = isNodeActive(node);
+  const isSel = node.id === selectedNodeId;
+  const isHov = node.id === hoveredNodeId;
+  const bob = active ? Math.sin(tSec * 2.15 + node.pos.x * 0.02 + node.pos.z * 0.02) * 2.8 : 0;
+  const cx = node.pos.x, cy = node.pos.y + bob, cz = node.pos.z;
+  const hw = node.size.w * 0.48, hh = node.size.h * 0.46, hd = node.size.d * 0.48;
+  const alphaMul = active ? 1.0 : 0.16;
+  const fog = getDepthFog(node.pos.y);
+
+  if (active && (node.isV276 || isSel || isHov)) {
+    const baseRing = project3D(cx, cy - hh * 1.15, cz);
+    const pulse = 1.0 + 0.12 * Math.sin(tSec * 3.4 + cx * 0.03);
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(baseRing.sx, baseRing.sy, hw * 0.85 * baseRing.scale * pulse, hd * 0.42 * baseRing.scale * pulse, 0, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(node.color, (isSel ? 0.28 : 0.12) * fog);
+    ctx.fill();
+    ctx.lineWidth = isSel ? 1.8 : 1.0;
+    ctx.strokeStyle = hexToRgba(node.color, (isSel ? 0.85 : 0.45) * fog);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  let faces = [], allProj = [];
+
+  if (node.shape === "crystal" || node.shape === "octa") {
+    const stretch = node.shape === "crystal" ? 1.28 : 1.14;
+    const top = project3D(cx, cy + hh * stretch, cz);
+    const bot = project3D(cx, cy - hh * stretch, cz);
+    const ring = [project3D(cx - hw, cy, cz), project3D(cx, cy, cz + hd), project3D(cx + hw, cy, cz), project3D(cx, cy, cz - hd)];
+    allProj = [top, bot].concat(ring);
+    for (let i = 0; i < 4; i++) {
+      const n = (i + 1) % 4;
+      faces.push({ pts: [top, ring[i], ring[n]], shade: 0.42 - i * 0.05 });
+      faces.push({ pts: [bot, ring[n], ring[i]], shade: 0.22 - i * 0.025 });
+    }
+  } else if (node.shape === "hex") {
+    const topHex = [], botHex = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      topHex.push(project3D(cx + Math.cos(a) * hw, cy + hh, cz + Math.sin(a) * hd));
+      botHex.push(project3D(cx + Math.cos(a) * hw, cy - hh, cz + Math.sin(a) * hd));
+    }
+    allProj = topHex.concat(botHex);
+    for (let i = 0; i < 6; i++) {
+      const n = (i + 1) % 6;
+      faces.push({ pts: [botHex[i], botHex[n], topHex[n], topHex[i]], shade: 0.22 + (i % 2) * 0.07 });
+    }
+    faces.push({ pts: topHex, shade: 0.44 });
+  } else {
+    const v = [
+      project3D(cx - hw, cy - hh, cz - hd), project3D(cx + hw, cy - hh, cz - hd),
+      project3D(cx + hw, cy + hh, cz - hd), project3D(cx - hw, cy + hh, cz - hd),
+      project3D(cx - hw, cy - hh, cz + hd), project3D(cx + hw, cy - hh, cz + hd),
+      project3D(cx + hw, cy + hh, cz + hd), project3D(cx - hw, cy + hh, cz + hd)
+    ];
+    allProj = v;
+    faces = [
+      { pts: [v[0], v[1], v[2], v[3]], shade: 0.18 },
+      { pts: [v[4], v[5], v[6], v[7]], shade: 0.28 },
+      { pts: [v[0], v[4], v[7], v[3]], shade: 0.22 },
+      { pts: [v[1], v[5], v[6], v[2]], shade: 0.25 },
+      { pts: [v[3], v[2], v[6], v[7]], shade: 0.45 }
+    ];
+  }
+
+  faces.sort((a, b) => {
+    const da = a.pts.reduce((s, p) => s + p.depth, 0) / a.pts.length;
+    const db = b.pts.reduce((s, p) => s + p.depth, 0) / b.pts.length;
+    return db - da;
+  });
+
+  ctx.save();
+  if (active && (isSel || isHov)) {
+    ctx.shadowColor = node.color;
+    ctx.shadowBlur = isSel ? 24 : 15;
+  }
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    ctx.beginPath();
+    for (let j = 0; j < f.pts.length; j++) {
+      if (j === 0) ctx.moveTo(f.pts[j].sx, f.pts[j].sy);
+      else ctx.lineTo(f.pts[j].sx, f.pts[j].sy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = hexToRgba(node.color, f.shade * alphaMul * fog);
+    ctx.fill();
+    ctx.lineWidth = isSel ? 1.9 : (isHov ? 1.5 : 1.05);
+    ctx.strokeStyle = isSel ? "rgba(255,255,255," + (0.95 * alphaMul * fog) + ")" : hexToRgba(node.color, (isHov ? 0.92 : 0.70) * alphaMul * fog);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const centerP = project3D(cx, cy, cz);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < allProj.length; i++) {
+    const p = allProj[i];
+    if (p.sx < minX) minX = p.sx;
+    if (p.sx > maxX) maxX = p.sx;
+    if (p.sy < minY) minY = p.sy;
+    if (p.sy > maxY) maxY = p.sy;
+  }
+
+  const sc = Math.max(0.68, Math.min(1.18, centerP.scale));
+  ctx.save();
+  ctx.globalAlpha = (active ? 1.0 : 0.22) * fog;
+
+  ctx.font = "800 " + (10.6 * sc).toFixed(1) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  const wTitle = ctx.measureText(node.label).width;
+  ctx.font = "600 " + (8.9 * sc).toFixed(1) + "px Consolas, 'Segoe UI', sans-serif";
+  const wSub = ctx.measureText(node.sub).width;
+
+  const cardW = Math.max(wTitle, wSub) + 20 * sc;
+  const cardH = 30 * sc;
+  const cardX = centerP.sx - cardW * 0.5;
+  const cardY = minY - cardH - 5 * sc;
+
+  ctx.fillStyle = isSel ? "rgba(26, 14, 46, 0.96)" : "rgba(9, 7, 20, 0.88)";
+  ctx.strokeStyle = isSel ? "#ffffff" : hexToRgba(node.color, 0.84);
+  ctx.lineWidth = isSel ? 1.7 : 1.05;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 7 * sc);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "900 " + (8.2 * sc).toFixed(1) + "px 'Segoe UI', sans-serif";
+  const bTxt = node.badge;
+  const bW = ctx.measureText(bTxt).width + 10 * sc;
+  const bH = 12.5 * sc;
+  const bX = centerP.sx - bW * 0.5;
+  const bY = cardY - bH * 0.68;
+  ctx.fillStyle = hexToRgba(node.color, 0.95);
+  ctx.beginPath();
+  ctx.roundRect(bX, bY, bW, bH, 4 * sc);
+  ctx.fill();
+  ctx.fillStyle = "#040712";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(bTxt, centerP.sx, bY + bH * 0.52);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 " + (10.5 * sc).toFixed(1) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  ctx.fillText(node.label, centerP.sx, cardY + 11.5 * sc);
+
+  ctx.fillStyle = active ? "#cbd5e1" : "#94a3b8";
+  ctx.font = "600 " + (8.7 * sc).toFixed(1) + "px Consolas, 'Segoe UI', sans-serif";
+  ctx.fillText(node.sub, centerP.sx, cardY + 22.8 * sc);
+  ctx.restore();
+
+  if (active) {
+    const tokenText = node.tokenCost.split(" ")[0].replace(/[^0-9~.]/g, "");
+    if (tokenText) {
+      const isZeroTok = node.tokenCost.indexOf("0") !== -1;
+      const tokenColor = isZeroTok ? "#34d399" : "#fbbf24";
+      ctx.save();
+      ctx.globalAlpha = fog;
+      ctx.font = "700 " + (7.5 * sc).toFixed(1) + "px Consolas, monospace";
+      const tokenW = ctx.measureText("⚙ " + tokenText).width;
+      const tokenX = centerP.sx - tokenW * 0.5;
+      const tokenY = cardY + cardH + 8 * sc;
+      ctx.fillStyle = hexToRgba(tokenColor, 0.15);
+      ctx.beginPath();
+      ctx.roundRect(tokenX - 4, tokenY - 2, tokenW + 8, 11 * sc, 4 * sc);
+      ctx.fill();
+      ctx.fillStyle = tokenColor;
+      ctx.textAlign = "center";
+      ctx.fillText("⚙ " + tokenText, centerP.sx, tokenY + 5 * sc);
+      ctx.restore();
+    }
+  }
+
+  if (active) {
+    hitBoxes.push({ id: node.id, x0: Math.min(minX, cardX) - 4, y0: bY - 4, x1: Math.max(maxX, cardX + cardW) + 4, y1: maxY + 4, depth: centerP.depth });
+  }
+}
+
+function focusNodeCamera(n) {
+  targetPanX = Math.max(-95, Math.min(95, -n.pos.x * 0.14));
+  targetPanY = Math.max(-75, Math.min(75, n.pos.y * 0.10));
+}
+
+function updateInspector(nodeId, flyTo) {
+  const n = nodeMap[nodeId];
+  if (!n) return;
+  selectedNodeId = nodeId;
+  if (flyTo) focusNodeCamera(n);
+
+  document.getElementById("inspZone").textContent = n.zone;
+  document.getElementById("inspZone").style.borderLeftColor = n.color;
+  document.getElementById("inspZone").style.background = hexToRgba(n.color, 0.16);
+
+  const vBanner = document.getElementById("inspV276");
+  vBanner.style.display = n.isV276 ? "block" : "none";
+
+  document.getElementById("inspName").textContent = n.label;
+  document.getElementById("inspSub").textContent = n.sub;
+  document.getElementById("inspBadge").textContent = n.badge;
+  document.getElementById("inspBadge").style.background = hexToRgba(n.color, 0.9);
+  document.getElementById("inspApi").innerHTML = "<strong>Engine / Protocol:</strong> " + n.apiModel;
+
+  const sumEl = document.getElementById("inspSummary");
+  sumEl.textContent = n.summary;
+  sumEl.style.borderLeftColor = n.color;
+
+  document.getElementById("inspInput").textContent = n.inputTxt;
+  document.getElementById("inspOutput").textContent = n.outputTxt;
+
+  const pillsEl = document.getElementById("inspPills");
+  pillsEl.innerHTML = "";
+  n.pills.forEach((p) => {
+    const sp = document.createElement("span");
+    sp.className = "pill-tag";
+    sp.textContent = p;
+    pillsEl.appendChild(sp);
+  });
+
+  const bulEl = document.getElementById("inspBullets");
+  bulEl.innerHTML = "";
+  n.bullets.forEach((b) => {
+    const li = document.createElement("li");
+    li.textContent = b;
+    bulEl.appendChild(li);
+  });
+
+  const filesEl = document.getElementById("inspFiles");
+  filesEl.innerHTML = "";
+  n.files.forEach((f) => {
+    const sp = document.createElement("span");
+    sp.className = "file-tag";
+    sp.textContent = f;
+    filesEl.appendChild(sp);
+  });
+}
+
+function renderLoop(ts) {
+  const tSec = (ts || 0) * 0.001;
+
+  if (!dragging) {
+    if (Math.abs(camVelYaw) > 0.0001 || Math.abs(camVelPitch) > 0.0001) {
+      targetYaw += camVelYaw;
+      targetPitch = Math.max(-0.26, Math.min(1.18, targetPitch + camVelPitch));
+      camVelYaw *= 0.92;
+      camVelPitch *= 0.92;
+    }
+  }
+
+  if (autoSpin && !dragging) targetYaw += 0.0034;
+  camYaw += (targetYaw - camYaw) * 0.11;
+  camPitch += (targetPitch - camPitch) * 0.11;
+  camZoom += (targetZoom - camZoom) * 0.11;
+  camPanX += (targetPanX - camPanX) * 0.10;
+  camPanY += (targetPanY - camPanY) * 0.10;
+
+  ctx.clearRect(0, 0, W, H);
+  hitBoxes = [];
+
+  drawStars(tSec);
+  drawCentralSpine(tSec);
+
+  const sortedPlats = PLATFORMS.slice().sort((a, b) => project3D(b.cx, b.yBase, b.cz).depth - project3D(a.cx, a.yBase, a.cz).depth);
+  for (let i = 0; i < sortedPlats.length; i++) drawPlatform(sortedPlats[i], tSec);
+
+  for (let i = 0; i < EDGES.length; i++) drawEdge(EDGES[i], tSec, i);
+
+  const sortedNodes = NODES.slice().sort((a, b) => project3D(b.pos.x, b.pos.y, b.pos.z).depth - project3D(a.pos.x, a.pos.y, a.pos.z).depth);
+  for (let i = 0; i < sortedNodes.length; i++) drawVolumetric3DNode(sortedNodes[i], tSec);
+
+  requestAnimationFrame(renderLoop);
+}
+
+function pickNode(mx, my) {
+  for (let i = hitBoxes.length - 1; i >= 0; i--) {
+    const hb = hitBoxes[i];
+    if (mx >= hb.x0 && mx <= hb.x1 && my >= hb.y0 && my <= hb.y1) return hb.id;
+  }
+  return null;
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  dragging = true;
+  dragMoved = false;
+  prevX = e.clientX;
+  prevY = e.clientY;
+  camVelYaw = 0;
+  camVelPitch = 0;
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (dragging) {
+    const dx = e.clientX - prevX, dy = e.clientY - prevY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved = true;
+    const dYaw = dx * 0.0055;
+    const dPitch = dy * 0.0045;
+    targetYaw += dYaw;
+    targetPitch = Math.max(-0.26, Math.min(1.18, targetPitch + dPitch));
+    camVelYaw = dYaw * 0.6;
+    camVelPitch = dPitch * 0.6;
+    prevX = e.clientX;
+    prevY = e.clientY;
+  } else {
+    hoveredNodeId = pickNode(e.clientX, e.clientY);
+    canvas.style.cursor = hoveredNodeId ? "pointer" : "grab";
+  }
+});
+
+window.addEventListener("pointerup", (e) => {
+  if (dragging && !dragMoved) {
+    const hit = pickNode(e.clientX, e.clientY);
+    if (hit) updateInspector(hit, true);
+  }
+  dragging = false;
+});
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  targetZoom = Math.max(0.52, Math.min(1.62, targetZoom - e.deltaY * 0.00085));
+}, { passive: false });
+
+canvas.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 2) {
+    lastTouchDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    e.preventDefault();
+  }
+}, { passive: false });
+
+canvas.addEventListener("touchmove", (e) => {
+  if (e.touches.length === 2) {
+    const dist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    if (lastTouchDist > 0) {
+      const ratio = dist / lastTouchDist;
+      targetZoom = Math.max(0.52, Math.min(1.62, targetZoom * ratio));
+    }
+    lastTouchDist = dist;
+    e.preventDefault();
+  }
+}, { passive: false });
+
+canvas.addEventListener("touchend", () => {
+  lastTouchDist = 0;
+});
+
+window.addEventListener("keydown", (e) => {
+  if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") showTourStep(tourIndex + 1);
+  else if (e.key === "ArrowLeft") showTourStep(tourIndex <= 0 ? TOUR_STEPS.length - 1 : tourIndex - 1);
+});
+
+document.getElementById("btnIso").addEventListener("click", () => {
+  targetYaw = -0.38; targetPitch = 0.42; targetZoom = 0.84; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnFront").addEventListener("click", () => {
+  targetYaw = 0.0; targetPitch = 0.12; targetZoom = 0.88; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnTop").addEventListener("click", () => {
+  targetYaw = 0.0; targetPitch = 1.08; targetZoom = 0.78; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnSpin").addEventListener("click", (e) => {
+  autoSpin = !autoSpin;
+  e.currentTarget.classList.toggle("active", autoSpin);
+});
+
+document.querySelectorAll(".scen-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".scen-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentScenario = btn.getAttribute("data-scen") || "all";
+    const firstMatch = NODES.find(isNodeActive);
+    if (firstMatch) updateInspector(firstMatch.id, true);
+  });
+});
+
+document.getElementById("rngSpread").addEventListener("input", (e) => {
+  spreadY = parseFloat(e.target.value) / 100.0;
+  document.getElementById("spreadVal").textContent = e.target.value + "%";
+});
+
+document.getElementById("nodeSearch").addEventListener("input", (e) => {
+  searchQuery = (e.target.value || "").trim();
+  const m = NODES.find(isNodeActive);
+  if (m) updateInspector(m.id, true);
+});
+
+function showTourStep(idx) {
+  tourIndex = (idx + TOUR_STEPS.length) % TOUR_STEPS.length;
+  const st = TOUR_STEPS[tourIndex];
+  currentScenario = "all";
+  searchQuery = "";
+  document.getElementById("nodeSearch").value = "";
+  document.querySelectorAll(".scen-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-scen") === "all");
+  });
+  document.getElementById("tourCounter").textContent = "ধাপ " + (tourIndex + 1) + "/" + TOUR_STEPS.length;
+  document.getElementById("tourMsg").textContent = st.msg;
+  updateInspector(st.id, true);
+}
+
+document.getElementById("btnNext").addEventListener("click", () => showTourStep(tourIndex + 1));
+document.getElementById("btnPrev").addEventListener("click", () => showTourStep(tourIndex <= 0 ? TOUR_STEPS.length - 1 : tourIndex - 1));
+document.getElementById("btnPlayTour").addEventListener("click", (e) => {
+  if (tourTimer) {
+    clearInterval(tourTimer); tourTimer = null;
+    e.currentTarget.textContent = "▶ ধাপে ধাপে ট্যুর (১২ ধাপ)";
+  } else {
+    showTourStep(tourIndex + 1);
+    e.currentTarget.textContent = "⏸ ট্যুর থামান";
+    tourTimer = setInterval(() => showTourStep(tourIndex + 1), 4600);
+  }
+});
+
+updateInspector("vision_engine_c9", false);
+requestAnimationFrame(renderLoop);
+</script>
+</body>
+</html>
