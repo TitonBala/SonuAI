@@ -39,14 +39,18 @@ jobs:
 
       - name: Verify debug APK structure
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
           from pathlib import Path
           import zipfile
 
-          apk = Path("mobile_app/build/outputs/apk/debug/app-debug.apk")
-          if not apk.is_file():
-              outputs = sorted(str(path) for path in Path("mobile_app/build/outputs").rglob("*.apk"))
-              raise SystemExit(f"Debug APK missing at {apk}; discovered APK outputs: {outputs}")
+          output_dir = Path("mobile_app/build/outputs/apk/debug")
+          outputs = sorted(path for path in output_dir.glob("*.apk") if path.is_file())
+          if not outputs:
+              discovered = sorted(str(path) for path in Path("mobile_app/build/outputs").rglob("*.apk"))
+              raise SystemExit(f"Debug APK missing under {output_dir}; discovered APK outputs: {discovered}")
+          if len(outputs) != 1:
+              raise SystemExit(f"Expected one debug APK under {output_dir}; found: {outputs}")
+          apk = outputs[0]
           size = apk.stat().st_size
           print(f"Inspecting {apk} ({size} bytes)")
           if size < 250_000:
@@ -67,6 +71,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SonuMobile-Companion-v2.7.6-Debug-Validation
-          path: mobile_app/build/outputs/apk/debug/app-debug.apk
+          path: mobile_app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
