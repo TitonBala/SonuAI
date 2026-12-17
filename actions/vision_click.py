@@ -129,6 +129,7 @@ def _find_coordinates(image_bytes: bytes, target: str) -> tuple[int, int] | None
                 prompt,
             ],
             fallback_model="gemini-3.6-flash",
+            source="screen",
         )
     except Exception as e:
         raise RuntimeError(f"Vision call failed: {e}")

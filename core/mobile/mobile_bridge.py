@@ -1309,8 +1309,15 @@ class SonuMobileBridge:
             self._pc_screen_cache_ts = 0.0
             self._pc_screen_cache_bytes = b""
             with self._lock:
+                summaries_cleared = False
                 for device in self._devices.values():
                     device["screen_sharing"] = False
+                    if device.get("ui_summary"):
+                        device["ui_summary"] = ""
+                        summaries_cleared = True
+                if summaries_cleared:
+                    self._cfg["paired_devices"] = list(self._devices.values())
+                    self._save_config()
         # Device-side capture should stop too; server-side ingress checks remain
         # authoritative if the device is offline or has not processed the command.
         for enabled, action, params in (
@@ -1400,7 +1407,10 @@ class SonuMobileBridge:
                 "network_type": str(payload.get("network_type") or existing.get("network_type") or "wifi")[:24],
                 "route_tier": str(payload.get("route_tier") or existing.get("route_tier") or "LAN")[:24],
                 "data_saver": bool(payload.get("data_saver", existing.get("data_saver", False))),
-                "ui_summary": str(payload.get("ui_summary") or existing.get("ui_summary") or "")[:4000],
+                "ui_summary": (
+                    str(payload.get("ui_summary") or existing.get("ui_summary") or "")[:4000]
+                    if _privacy_enabled("screen") else ""
+                ),
                 "paired_at": existing.get("paired_at") or time.strftime("%Y-%m-%d %H:%M:%S"),
                 "last_seen_ts": now,
                 "last_seen": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1412,6 +1422,10 @@ class SonuMobileBridge:
                 for ph in list(self._devices.keys()):
                     if ph in self._PLACEHOLDER_DEVICE_IDS:
                         self._devices.pop(ph, None)
+            # Recheck at the bridge-config persistence boundary; older cached
+            # summaries are erased too when screen consent has been revoked.
+            if not _privacy_enabled("screen"):
+                rec["ui_summary"] = ""
             self._devices[dev_id] = rec
             self._cfg["paired_devices"] = list(self._devices.values())
             self._save_config()
@@ -1425,11 +1439,11 @@ class SonuMobileBridge:
                 )
         if isinstance(payload.get("installed_apps"), list) and payload["installed_apps"]:
             self.sync_installed_apps_from_phone(payload["installed_apps"], rec["device_name"])
-        if payload.get("ui_summary"):
+        if rec.get("ui_summary"):
             try:
                 from core.mobile.mobile_memory_ingestor import ingest_mobile_screen_or_vision_memory
                 ingest_mobile_screen_or_vision_memory(
-                    str(payload["ui_summary"]),
+                    rec["ui_summary"],
                     app_name=rec.get("foreground_app", ""),
                     kind="screen",
                 )
@@ -1447,11 +1461,15 @@ class SonuMobileBridge:
     def get_active_devices(self, max_idle_sec: float = 20.0) -> list[dict[str, Any]]:
         now = time.time()
         with self._lock:
-            return [
+            devices = [
                 dict(d)
                 for d in self._devices.values()
                 if (now - float(d.get("last_seen_ts") or 0.0)) <= max_idle_sec
             ]
+        if not _privacy_enabled("screen"):
+            for device in devices:
+                device["ui_summary"] = ""
+        return devices
 
     def is_connected(self, max_idle_sec: float = 20.0) -> bool:
         return len(self.get_active_devices(max_idle_sec=max_idle_sec)) > 0
@@ -1460,7 +1478,7 @@ class SonuMobileBridge:
         active = self.get_active_devices()
         primary = active[0] if active else None
         with self._lock:
-            all_devs = list(self._devices.values())
+            all_devs = [dict(d) for d in self._devices.values()]
             port = self._bound_port
             running = bool(self._server is not None and self._server_thread and self._server_thread.is_alive())
             frame_age = (
@@ -1468,6 +1486,9 @@ class SonuMobileBridge:
                 if self._latest_frame_meta.get("ts")
                 else None
             )
+        if not _privacy_enabled("screen"):
+            for device in all_devs:
+                device["ui_summary"] = ""
         edge_snap = self._edge.get_snapshot(port)
         sup_badge, sup_tasks = self._get_supervisor_summary()
         return {
@@ -1546,6 +1567,8 @@ class SonuMobileBridge:
 
         dev_id = str(payload.get("device_id") or "default")
         self._touch_device(dev_id)
+        if not _frame_consent_enabled(source):
+            return False
         with self._lock:
             self._latest_frame_jpeg = raw_jpg
             self._latest_frame_meta = {
@@ -1565,6 +1588,9 @@ class SonuMobileBridge:
                     self._devices[dev_id]["screen_sharing"] = True
                 elif source_control == "camera":
                     self._devices[dev_id]["camera_facing"] = "front" if "front" in source else "back"
+        if not _frame_consent_enabled(source):
+            self.clear_disallowed_frame_cache()
+            return False
         try:
             self._rolling_frame_path.write_bytes(raw_jpg)
         except Exception:
@@ -2090,7 +2116,7 @@ class SonuMobileBridge:
         if raw_img_b64 and _frame_consent_enabled(source_label):
             try:
                 img_bytes = base64.b64decode(raw_img_b64)
-                if len(img_bytes) > 128:
+                if len(img_bytes) > 128 and _frame_consent_enabled(source_label):
                     cap_file = self._captures_dir / f"sonu_mob_{kind_tag}_{int(time.time() * 1000)}.jpg"
                     cap_file.write_bytes(img_bytes)
                     saved_img_path = str(cap_file)
@@ -2111,29 +2137,42 @@ class SonuMobileBridge:
         # A command result can carry accessibility text even when no image is
         # attached. Treat it as screen-derived data and avoid persisting it
         # unless screen capture is explicitly enabled.
+        summary_kind = "camera" if photo_b64 else "screen"
+        summary_source_label = "mobile_camera" if photo_b64 else "mobile_screen"
         ui_sum = str(payload.get("ui_summary") or "")[:4000]
-        if ui_sum and not _privacy_enabled("screen"):
+        if ui_sum and not _frame_consent_enabled(summary_source_label):
             ui_sum = ""
         fg_app = str(payload.get("foreground_app") or "")[:96]
-        if dev_id and ui_sum:
+        if dev_id:
             with self._lock:
-                if dev_id in self._devices:
+                if not _frame_consent_enabled(summary_source_label):
+                    ui_sum = ""
+                    device = self._devices.get(dev_id)
+                    if device and device.get("ui_summary"):
+                        device["ui_summary"] = ""
+                        self._cfg["paired_devices"] = list(self._devices.values())
+                        self._save_config()
+                elif ui_sum and dev_id in self._devices:
                     self._devices[dev_id]["ui_summary"] = ui_sum
                     if fg_app:
                         self._devices[dev_id]["foreground_app"] = fg_app
+        if ui_sum and not _frame_consent_enabled(summary_source_label):
+            ui_sum = ""
         if ui_sum:
             try:
                 from core.mobile.mobile_memory_ingestor import ingest_mobile_screen_or_vision_memory
                 ingest_mobile_screen_or_vision_memory(
                     ui_sum,
                     app_name=fg_app,
-                    kind="screen",
+                    kind=summary_kind,
                     image_path=saved_img_path,
                 )
             except Exception:
                 pass
         if not cmd_id:
             return
+        if ui_sum and not _frame_consent_enabled(summary_source_label):
+            ui_sum = ""
         with self._lock:
             self._cmd_results[cmd_id] = {
                 "ok": bool(payload.get("ok", True)),

@@ -229,6 +229,7 @@ def _default_profile() -> dict:
         "privacy_screen_visible": False,
         "privacy_camera_enabled": False,
         "privacy_cloud_vision_enabled": False,
+        "privacy_cloud_memory_enabled": False,
         "privacy_memory_capture_enabled": False,
         "privacy_pc_inventory_enabled": False,
         "privacy_notifications_enabled": False,

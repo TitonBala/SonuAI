@@ -5,8 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 
+def _camera_cloud_vision_enabled() -> bool:
+    """Require both camera-capture and cloud-vision consent at the send boundary."""
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("camera_vision")
+    except Exception:
+        return False
+
+
 class MultimodalVision:
-    """Use the configured Gemini API only when explicitly available."""
+    """Use the configured Gemini API only when camera and cloud consent allow it."""
 
     def __init__(self, model: str = "gemini-3.8-flash"):
         self.model = model
@@ -26,7 +35,17 @@ class MultimodalVision:
             return False
 
     def ask(self, frame: Any, question: str = "Describe this image in detail.") -> str:
-        if frame is None or not self._load():
+        if frame is None:
+            return "No camera frame was provided."
+        # Recheck capture consent immediately before any frame encoding/provider
+        # setup. Camera permission may have been revoked after the frame was read.
+        if not _camera_cloud_vision_enabled():
+            self.error = (
+                "Camera capture and cloud vision consent are required; "
+                "no frame was sent."
+            )
+            return self.error
+        if not self._load():
             return self.error or "Multimodal provider unavailable."
         try:
             import cv2
@@ -48,6 +67,7 @@ class MultimodalVision:
                 [types.Part.from_bytes(data=encoded.tobytes(),
                                        mime_type="image/jpeg"), rich_q],
                 fallback_model="gemini-3.5-flash-lite",
+                source="camera",
             )
             return (response.text or "No visual answer returned.").strip()
         except Exception as exc:

@@ -405,6 +405,7 @@ _memory_queue: deque[tuple[str, str]] = deque(maxlen=8)
 
 
 def _automatic_memory_enabled() -> bool:
+    """Whether automatic local memory collection is explicitly enabled."""
     try:
         from core.privacy import is_enabled
         return is_enabled("memory")
@@ -412,9 +413,18 @@ def _automatic_memory_enabled() -> bool:
         return False
 
 
+def _cloud_memory_enabled() -> bool:
+    """Whether memory excerpts/facts may be sent to the configured AI provider."""
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("cloud_memory")
+    except Exception:
+        return False
+
+
 def _memory_work_allowed(epoch: int) -> bool:
-    """Reject stale automatic-memory work after any opt-out, including off/on races."""
-    if not _automatic_memory_enabled():
+    """Reject stale or unconsented provider extraction, including off/on races."""
+    if not _automatic_memory_enabled() or not _cloud_memory_enabled():
         return False
     with _memory_lock:
         return int(epoch) == _memory_consent_epoch
@@ -429,11 +439,15 @@ def _revoke_automatic_memory_work() -> None:
 
 
 def _persist_automatic_memory(data: dict, context_snippet: str, epoch: int) -> bool:
-    """Persist automatic facts only while the consent generation still matches."""
+    """Persist extracted facts only while both memory and provider consent remain valid."""
     if not data:
         return False
     with _memory_lock:
-        if int(epoch) != _memory_consent_epoch or not _automatic_memory_enabled():
+        if (
+            int(epoch) != _memory_consent_epoch
+            or not _automatic_memory_enabled()
+            or not _cloud_memory_enabled()
+        ):
             return False
         update_memory(data, context_snippet=context_snippet)
         return True
@@ -442,7 +456,7 @@ def _persist_automatic_memory(data: dict, context_snippet: str, epoch: int) -> b
 def _drain_memory_queue() -> None:
     global _memory_running
     while True:
-        if not _automatic_memory_enabled():
+        if not _automatic_memory_enabled() or not _cloud_memory_enabled():
             _revoke_automatic_memory_work()
             with _memory_lock:
                 _memory_running = False
@@ -479,7 +493,7 @@ def _update_memory_async(user_text: str, assistant_text: str) -> None:
 
     user_text      = (user_text or "").strip()
     assistant_text = (assistant_text or "").strip()
-    if not _automatic_memory_enabled():
+    if not _automatic_memory_enabled() or not _cloud_memory_enabled():
         _revoke_automatic_memory_work()
         return
 
@@ -488,7 +502,7 @@ def _update_memory_async(user_text: str, assistant_text: str) -> None:
 
     _last_memory_input = user_text
     with _memory_lock:
-        if not _automatic_memory_enabled():
+        if not _automatic_memory_enabled() or not _cloud_memory_enabled():
             _memory_consent_epoch += 1
             _memory_queue.clear()
             return
@@ -2118,7 +2132,7 @@ class SonuAILive:
         except Exception:
             prefs = {
                 "microphone": False, "screen": False, "camera": False,
-                "cloud_vision": False, "memory": False,
+                "cloud_vision": False, "cloud_memory": False, "memory": False,
                 "pc_inventory": False, "notifications": False, "proactive": False,
             }
 
@@ -2213,7 +2227,7 @@ class SonuAILive:
         except Exception:
             pass
 
-        if not prefs.get("memory", False):
+        if not prefs.get("memory", False) or not prefs.get("cloud_memory", False):
             try:
                 _revoke_automatic_memory_work()
             except Exception:
@@ -3418,7 +3432,10 @@ class SonuAILive:
             from memory.memory_manager import search_memory
             q = str(args.get("query", "") or "")
             cat = str(args.get("category", "") or "")
-            mem_res = search_memory(q, cat)
+            cloud_memory_allowed = _cloud_memory_enabled()
+            # Tool results are returned to the cloud model too, so never place
+            # saved personal facts in that response without explicit opt-in.
+            mem_res = search_memory(q, cat) if cloud_memory_allowed else ""
             # LOG-FIX #5: Also search Studio `projects.json` when recalling projects!
             ql = q.lower()
             if cat.lower() == "projects" or any(
@@ -3439,6 +3456,11 @@ class SonuAILive:
                         return f"{mem_res}\n\n{proj_block}"
                 except Exception:
                     pass
+            if not cloud_memory_allowed:
+                return (
+                    "Saved personal memory is kept local. Enable Cloud memory in "
+                    "Settings → Privacy to include saved facts in cloud-assisted recall."
+                )
             return mem_res
 
         def _forget(args):
@@ -3826,7 +3848,7 @@ class SonuAILive:
         from datetime import datetime
 
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory)
+        mem_str    = format_memory_for_prompt(memory, for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         sys_prompt = _load_system_prompt()
@@ -3914,11 +3936,13 @@ class SonuAILive:
             pass
         try:
             from core.mobile.mobile_memory_ingestor import format_mobile_memory_for_prompt
-            mob_mem_ctx = format_mobile_memory_for_prompt(limit=5)
+            mob_mem_ctx = format_mobile_memory_for_prompt(limit=5, for_provider=True)
             if mob_mem_ctx:
                 parts.append(mob_mem_ctx)
-        except Exception:
-            pass
+        except Exception as _mob_mem_exc:
+            # Keep prompt assembly resilient, but do not silently hide a broken
+            # memory integration; avoid logging the content or filesystem paths.
+            print(f"[SONUAI] ⚠️ mobile memory prompt unavailable ({type(_mob_mem_exc).__name__})")
         parts.append(
             "[INSTANT VOICE & GROUND-TRUTH EXECUTION RULES (`v2.5.3`)]\n"
             "1. INSTANT CONVERSATIONAL REPLIES: For greetings ('hi', 'how are you', 'কেমন আছো'), normal conversation, or general questions, reply IMMEDIATELY with your voice — NEVER call `screen_process` or `camera_vision` unless the user explicitly asks to inspect/see the screen or camera, or you must locate an unknown UI element before clicking.\n"
@@ -4445,7 +4469,7 @@ class SonuAILive:
     def _telegram_context(self) -> str:
         from datetime import datetime
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory)
+        mem_str    = format_memory_for_prompt(memory, for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         prof       = up.load_profile()

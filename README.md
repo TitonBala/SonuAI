@@ -11,6 +11,8 @@ SonuAI is a Windows desktop voice assistant with a Python source tree, optional 
 3. Start the application with `python main.py` and enter provider credentials through the first-run wizard or Settings.
 4. See [`BUILD.md`](BUILD.md) for the onedir executable, NSIS installer/uninstaller, and Android companion instructions.
 
+The Rose-branded conversation header’s **Aa** control customizes transcript font, spacing, message treatment, timestamps, and speaker badges. Accent colors remain derived from the Rose palette; `Input box…` opens the separate composer controls.
+
 The desktop app’s writable configuration, state, logs, cache, and app data default to `%LOCALAPPDATA%\SonuAI`. `SONUAI_DATA_DIR` explicitly overrides that location; `SONUAI_PORTABLE=1` opts into an app-adjacent `user_data` folder. Do not put secrets, user data, signing keys, or generated installers in Git.
 
 ## Version and builds
@@ -32,7 +34,7 @@ For the broader suite, install the project’s development/test dependencies and
 
 ## Privacy and data handling
 
-Windows secret fields use user-scoped DPAPI through the keyring. On POSIX development systems, application data directories are restricted to the current user; secret values are not encrypted there by DPAPI. Legacy data migration copies and verifies files without deleting the source. Camera, screen, microphone, wake-word, notification, and cloud-caption defaults—as well as the lifelong-memory vault, retention, and uninstall deletion policy—still need explicit approval. No new always-on capture behavior is claimed as complete.
+Windows secret fields use user-scoped DPAPI through the keyring. On POSIX development systems, application data directories are restricted to the current user; secret values are not encrypted there by DPAPI. Legacy data migration copies and verifies files without deleting the source. Camera, screen, microphone, wake-word, notification, cloud-caption, and cloud-memory defaults are opt-in. Memory capture and provider processing are separate controls: memory facts/search stay local unless the dedicated cloud-memory setting is enabled. Explicit forget/clear invalidates pre-delete rolling snapshots before changing SQLite so an older recovery copy cannot restore the deleted fact; creation of a new post-delete snapshot is best-effort. The lifelong-memory vault location, scheduled retention, at-rest encryption, physical secure erasure, and uninstall deletion policy still need explicit decisions. No new always-on capture behavior is claimed as complete.
 
 ## License
 

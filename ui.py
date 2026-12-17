@@ -8,6 +8,12 @@ from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageOps
 import sys
 from pathlib import Path
 from vision.arcade import VisionArcade
+from core.ui.chat_style import (
+    CHAT_STYLE_DEFAULTS,
+    chat_density_metrics,
+    normalize_chat_style,
+    resolve_chat_palette,
+)
 
 
 def get_base_dir():
@@ -3068,11 +3074,51 @@ class SonuAIUI:
         except Exception:
             return "Voice configuration not yet received."
 
+    def _load_chat_style_cfg(self) -> dict:
+        """Load allow-listed chat preferences without allowing user colors to override Rose."""
+        raw = {}
+        try:
+            import user_profile as _up
+            raw = _up._read_json(_up.PROFILE_PATH).get("chat_style", {})
+        except Exception:
+            pass
+        return normalize_chat_style(raw)
+
+    def _save_chat_style_cfg(self) -> None:
+        """Persist only the supported conversation-style controls in the user profile."""
+        self._chat_style_cfg = normalize_chat_style(
+            getattr(self, "_chat_style_cfg", CHAT_STYLE_DEFAULTS)
+        )
+        try:
+            import user_profile as _up
+            _up.save_profile({"chat_style": dict(self._chat_style_cfg)})
+        except Exception:
+            pass
+
+    def _chat_palette(self) -> dict:
+        """Resolve all chat surfaces from the fixed Rose theme palette."""
+        return resolve_chat_palette(
+            self.col, getattr(self, "_chat_style_cfg", CHAT_STYLE_DEFAULTS)
+        )
+
+    def _chat_timestamp(self) -> str:
+        """Return the optional per-message timestamp suffix."""
+        if not getattr(self, "_chat_style_cfg", {}).get("show_timestamps", True):
+            return ""
+        return f"  ·  {time.strftime('%I:%M %p').lstrip('0')}"
+
+    def _chat_icon(self, name: str):
+        """Return a speaker badge only when the user has left badges enabled."""
+        if not getattr(self, "_chat_style_cfg", {}).get("show_icons", True):
+            return None
+        return getattr(self, "_chat_ui_icons", {}).get(name)
+
     def _build_chat_column(self):
-        """Rose right column: Conversation header, smooth vector chips, organized transcript."""
+        """Rose right column: customizable conversation header and transcript."""
+        self._chat_style_cfg = self._load_chat_style_cfg()
         col = self.col
-        chat_panel = "#120d1d"
-        chat_border = "#5a3478"
+        chat_panel = col["panel"]
+        chat_border = col["mid"]
         self.log_frame = tk.Frame(self.root, bg=chat_panel,
                                   highlightbackground=chat_border,
                                   highlightthickness=1)
@@ -3091,6 +3137,14 @@ class SonuAIUI:
             font=("Segoe UI", 8, "bold"), anchor="e",
         )
         self._chat_status_label.pack(side="right", padx=(8, 0))
+        self._chat_style_button = tk.Button(
+            title_row, text="Aa", command=self._open_chat_customizer,
+            bg=col["input"], fg=col["pri"], relief="flat", borderwidth=0,
+            activebackground=col["pri"], activeforeground=col["bg"],
+            highlightthickness=1, highlightbackground=col["mid"],
+            cursor="hand2", font=("Segoe UI", 8, "bold"), padx=6, pady=2,
+        )
+        self._chat_style_button.pack(side="right", padx=(8, 0))
         # Keep connection state compact on the title row and put readiness detail
         # on its own line. This avoids a long status string colliding with the title.
         self._chat_subtitle = tk.Label(
@@ -3103,12 +3157,12 @@ class SonuAIUI:
 
         self._chat_ui_icons = {}
         try:
-            self._chat_ui_icons["plus"] = _icons.glyph_photo("plus", 15, col["text"], "#21162d", master=self.root)
-            self._chat_ui_icons["status"] = _icons.glyph_photo("\u2699", 13, "#c9a3ff", "#21162d", master=self.root)
-            self._chat_ui_icons["dot_on"] = _icons.glyph_photo("dot_on", 13, col["green"], "#21162d", master=self.root)
-            self._chat_ui_icons["dot_off"] = _icons.glyph_photo("dot_off", 13, col["mutcol"], "#21162d", master=self.root)
-            self._chat_ui_icons["ai_badge"] = _icons.glyph_photo("ai_badge", 15, "#ff7ab6", chat_panel, master=self.root)
-            self._chat_ui_icons["user_badge"] = _icons.glyph_photo("user_badge", 15, "#7dd3ff", chat_panel, master=self.root)
+            self._chat_ui_icons["plus"] = _icons.glyph_photo("plus", 15, col["text"], col["input"], master=self.root)
+            self._chat_ui_icons["status"] = _icons.glyph_photo("\u2699", 13, col["pri"], col["input"], master=self.root)
+            self._chat_ui_icons["dot_on"] = _icons.glyph_photo("dot_on", 13, col["green"], col["input"], master=self.root)
+            self._chat_ui_icons["dot_off"] = _icons.glyph_photo("dot_off", 13, col["mutcol"], col["input"], master=self.root)
+            self._chat_ui_icons["ai_badge"] = _icons.glyph_photo("ai_badge", 15, col["pri"], chat_panel, master=self.root)
+            self._chat_ui_icons["user_badge"] = _icons.glyph_photo("user_badge", 15, col["acc"], chat_panel, master=self.root)
             self._chat_ui_icons["sys_badge"] = _icons.glyph_photo("sys_badge", 13, col["acc2"], chat_panel, master=self.root)
         except Exception:
             self._chat_ui_icons = {}
@@ -3119,27 +3173,27 @@ class SonuAIUI:
         self._status_chip = tk.Button(
             chips, text=" System Status", image=self._chat_ui_icons.get("status"), compound="left",
             command=self._open_settings,
-            bg="#21162d", fg="#c9a3ff", relief="flat", borderwidth=0,
+            bg=col["input"], fg=col["pri"], relief="flat", borderwidth=0,
             cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
-            activebackground="#38244c", activeforeground=col["text"],
+            activebackground=col["mid"], activeforeground=col["text"],
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._status_chip.pack(side="left", padx=(0, 6))
         self._agent_chip = tk.Button(
             chips, text=" PC AGENT ON", image=self._chat_ui_icons.get("dot_on"), compound="left",
             command=self._toggle_agent_chip,
-            bg="#21162d", fg=col["green"], relief="flat", borderwidth=0,
+            bg=col["input"], fg=col["green"], relief="flat", borderwidth=0,
             cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
-            activebackground="#38244c", activeforeground=col["text"],
+            activebackground=col["mid"], activeforeground=col["text"],
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._agent_chip.pack(side="left", padx=(0, 6))
         self._new_chat_button = tk.Button(
             chips, text=" New Chat", image=self._chat_ui_icons.get("plus"), compound="left",
             command=self._on_new_chat,
-            bg="#21162d", fg=col["text"], relief="flat", borderwidth=0,
+            bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
             cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
-            activebackground="#38244c", activeforeground=col["text"],
+            activebackground=col["mid"], activeforeground=col["text"],
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._new_chat_button.pack(side="right")
@@ -3149,15 +3203,15 @@ class SonuAIUI:
                                 wrap="word", font=("Segoe UI", 10), padx=10, pady=6)
         self.log_text.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.log_text.configure(state="disabled")
-        self.log_text.tag_config("you_hdr", foreground="#7dd3fc",
+        self.log_text.tag_config("you_hdr", foreground=col["pri"],
                                  font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
-        self.log_text.tag_config("you", foreground="#f4eff2",
+        self.log_text.tag_config("you", foreground=col["text"],
                                  font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
-        self.log_text.tag_config("ai_hdr", foreground=col["pri"],
+        self.log_text.tag_config("ai_hdr", foreground=col["acc"],
                                  font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
-        self.log_text.tag_config("ai", foreground="#f5dce4",
+        self.log_text.tag_config("ai", foreground=col["text"],
                                  font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
-        self.log_text.tag_config("sys", foreground=col["acc2"],
+        self.log_text.tag_config("sys", foreground=col["acc"],
                                  font=("Segoe UI", 8), lmargin1=8, lmargin2=20, spacing1=5, spacing3=5)
         self.log_text.tag_config("err", foreground=col["red"],
                                  font=("Segoe UI", 9), lmargin1=6, lmargin2=20, spacing1=4, spacing3=4)
@@ -3174,16 +3228,22 @@ class SonuAIUI:
         self._seed_conversation()
 
     def _apply_chat_appearance(self):
-        """Apply the compact purple conversation card and speaker-bubble transcript style."""
-        panel = "#120d1d"
-        border = "#5a3478"
-        user_bg = "#152544"
-        user_edge = "#20669a"
-        ai_bg = "#211329"
-        ai_edge = "#8d285e"
-        chip_bg = "#21162d"
+        """Apply saved transcript styling while retaining the fixed Rose brand palette."""
+        self._chat_style_cfg = normalize_chat_style(
+            getattr(self, "_chat_style_cfg", CHAT_STYLE_DEFAULTS)
+        )
+        palette = self._chat_palette()
+        cfg = self._chat_style_cfg
+        metrics = chat_density_metrics(cfg)
+        family = cfg["font_family"]
+        size = cfg["font_size"]
+        body_font = (family, size)
+        header_font = (family, max(7, size - 2), "bold")
+        panel = palette["panel"]
         try:
-            self.log_frame.configure(bg=panel, highlightbackground=border, highlightthickness=1)
+            self.log_frame.configure(
+                bg=panel, highlightbackground=palette["border"], highlightthickness=1
+            )
             for widget in (
                 getattr(self, "_chat_head", None),
                 getattr(self, "_chat_title_row", None),
@@ -3201,66 +3261,238 @@ class SonuAIUI:
             if getattr(self, "_chat_subtitle", None) is not None:
                 self._chat_subtitle.configure(fg=self.col["dim"])
             if getattr(self, "_chat_header_sep", None) is not None:
-                self._chat_header_sep.configure(bg=border)
+                self._chat_header_sep.configure(bg=palette["border"])
             for widget in (
                 getattr(self, "_status_chip", None),
                 getattr(self, "_agent_chip", None),
                 getattr(self, "_new_chat_button", None),
+                getattr(self, "_chat_style_button", None),
             ):
                 if widget is not None:
-                    widget.configure(bg=chip_bg, highlightbackground=border)
+                    widget.configure(
+                        bg=palette["chip_bg"],
+                        activebackground=palette["border"],
+                        highlightbackground=palette["border"],
+                    )
+            style_button = getattr(self, "_chat_style_button", None)
+            if style_button is not None:
+                style_button.configure(fg=self.col["pri"], activeforeground=self.col["text"])
             self.log_text.configure(
-                bg=panel, fg=self.col["text"], insertbackground=self.col["text"],
-                selectbackground="#49345e", selectforeground="#ffffff",
+                bg=panel, fg=self.col["text"], insertbackground=self.col["pri"],
+                selectbackground=self.col["mid"], selectforeground=self.col["text"],
+                font=body_font,
+            )
+            margin = metrics["margin"]
+            width = palette["borderwidth"]
+            relief = palette["relief"]
+            self.log_text.tag_config(
+                "you_hdr", foreground=self.col["pri"], background=palette["user_bg"],
+                font=header_font, lmargin1=margin, lmargin2=margin, rmargin=10,
+                spacing1=metrics["spacing1"], spacing3=2,
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
-                "you_hdr", foreground="#79d6ff", background=user_bg,
-                font=("Segoe UI", 8, "bold"), lmargin1=24, lmargin2=24, rmargin=10,
-                spacing1=8, spacing3=2, borderwidth=1, relief="solid",
+                "you", foreground=self.col["text"], background=palette["user_bg"],
+                font=body_font, lmargin1=margin, lmargin2=margin, rmargin=10,
+                spacing1=0, spacing3=metrics["spacing3"],
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
-                "you", foreground="#edf7ff", background=user_bg,
-                font=("Segoe UI", 10), lmargin1=24, lmargin2=24, rmargin=10,
-                spacing1=0, spacing3=9, borderwidth=1, relief="solid",
+                "ai_hdr", foreground=self.col["acc"], background=palette["ai_bg"],
+                font=header_font, lmargin1=12, lmargin2=12, rmargin=10,
+                spacing1=metrics["spacing1"], spacing3=2,
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
-                "ai_hdr", foreground="#ff83bb", background=ai_bg,
-                font=("Segoe UI", 8, "bold"), lmargin1=12, lmargin2=12, rmargin=10,
-                spacing1=8, spacing3=2, borderwidth=1, relief="solid",
+                "ai", foreground=self.col["text"], background=palette["ai_bg"],
+                font=body_font, lmargin1=12, lmargin2=12, rmargin=10,
+                spacing1=0, spacing3=metrics["spacing3"],
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
-                "ai", foreground="#f7e6f2", background=ai_bg,
-                font=("Segoe UI", 10), lmargin1=12, lmargin2=12, rmargin=10,
-                spacing1=0, spacing3=9, borderwidth=1, relief="solid",
+                "sys", foreground=self.col["acc"], background=palette["system_bg"],
+                font=(family, max(8, size - 1)), lmargin1=margin, lmargin2=margin, rmargin=12,
+                spacing1=metrics["spacing1"], spacing3=metrics["spacing3"],
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
-                "sys", foreground="#87e5c2", background="#142821",
-                font=("Segoe UI", 8), lmargin1=22, lmargin2=22, rmargin=12,
-                spacing1=4, spacing3=7, borderwidth=1, relief="solid",
-            )
-            self.log_text.tag_config(
-                "err", foreground="#ff9ba7", background="#2b171f",
-                font=("Segoe UI", 9), lmargin1=12, lmargin2=20, rmargin=12,
-                spacing1=5, spacing3=8, borderwidth=1, relief="solid",
+                "err", foreground=self.col["red"], background=palette["error_bg"],
+                font=(family, max(8, size - 1)), lmargin1=12, lmargin2=20, rmargin=12,
+                spacing1=metrics["spacing1"], spacing3=metrics["spacing3"],
+                borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
                 "day", justify="center", foreground=self.col["dim"],
-                font=("Consolas", 7), spacing1=2, spacing3=6,
+                font=(family, max(7, size - 3)), spacing1=2, spacing3=6,
             )
             self.log_text.tag_config(
-                "meta", foreground="#d7b1ff", background=panel,
-                font=("Segoe UI", 9, "bold"), spacing1=4, spacing3=2,
+                "meta", foreground=self.col["pri"], background=panel,
+                font=(family, max(9, size), "bold"), spacing1=4, spacing3=2,
             )
             self.log_text.tag_config(
                 "msg", foreground=self.col["text"], background=panel,
-                font=("Segoe UI", 9), lmargin1=22, lmargin2=22, spacing3=6,
+                font=(family, max(8, size - 1)), lmargin1=margin, lmargin2=margin,
+                spacing3=metrics["spacing3"],
             )
             self.log_text.tag_config(
-                "sugg", foreground="#d7b1ff", background=panel,
-                font=("Segoe UI", 8), lmargin1=22, spacing1=2, spacing3=3,
+                "sugg", foreground=self.col["pri"], background=panel,
+                font=(family, max(8, size - 2)), lmargin1=margin, spacing1=2, spacing3=3,
             )
         except Exception:
             pass
+
+    def _open_chat_customizer(self):
+        """Open persistent transcript controls; all surfaces stay derived from Rose."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_chat_customizer)
+            return
+        old = getattr(self, "_chat_style_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_force()
+                    return
+            except Exception:
+                pass
+
+        col = self.col
+        win = tk.Toplevel(self.root)
+        self._chat_style_win = win
+        win.title("Customize Conversation · Sonu AI")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=col["bg"])
+        win.resizable(False, False)
+        cw, ch = 500, 500
+        try:
+            self.root.update_idletasks()
+            rx = self.root.winfo_rootx() + max(0, (self.W - cw) // 2)
+            ry = self.root.winfo_rooty() + max(0, (self.H - ch) // 2)
+        except Exception:
+            rx, ry = 60, 60
+        win.geometry(f"{cw}x{ch}+{max(20, rx)}+{max(20, ry)}")
+
+        wrap = tk.Frame(
+            win, bg=col["panel"], highlightbackground=col["pri"],
+            highlightthickness=1, padx=16, pady=14,
+        )
+        wrap.pack(fill="both", expand=True, padx=10, pady=10)
+        tk.Label(
+            wrap, text="✧ CONVERSATION CUSTOMIZATION", bg=col["panel"],
+            fg=col["pri"], font=("Consolas", 10, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            wrap,
+            text="Tune readability and message details. SonuAI's Rose brand colors stay unchanged.",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+            wraplength=440, justify="left",
+        ).pack(anchor="w", pady=(3, 12))
+
+        refreshers = []
+
+        def _seg_row(parent, label, key, options):
+            row = tk.Frame(parent, bg=col["panel"])
+            row.pack(fill="x", pady=4)
+            tk.Label(
+                row, text=label, width=14, anchor="w", bg=col["panel"],
+                fg=col["text"], font=("Segoe UI", 9, "bold"),
+            ).pack(side="left")
+            buttons = {}
+
+            def _refresh():
+                selected = self._chat_style_cfg.get(key)
+                for value, button in buttons.items():
+                    active = value == selected
+                    button.configure(
+                        bg=col["pri"] if active else col["input"],
+                        fg=col["bg"] if active else col["text"],
+                    )
+
+            def _choose(value):
+                updated = dict(self._chat_style_cfg)
+                updated[key] = value
+                self._chat_style_cfg = normalize_chat_style(updated)
+                self._save_chat_style_cfg()
+                self._apply_chat_appearance()
+                for refresh in refreshers:
+                    refresh()
+
+            for value, title in options:
+                button = tk.Button(
+                    row, text=title, command=lambda picked=value: _choose(picked),
+                    bg=col["input"], fg=col["text"],
+                    activebackground=col["pri"], activeforeground=col["bg"],
+                    relief="flat", borderwidth=0, cursor="hand2",
+                    font=("Segoe UI", 8, "bold"), padx=8, pady=3,
+                )
+                button.pack(side="left", padx=2)
+                buttons[value] = button
+            refreshers.append(_refresh)
+            _refresh()
+
+        _seg_row(
+            wrap, "Text size", "font_size",
+            [(9, "S · 9"), (10, "M · 10"), (12, "L · 12"), (14, "XL · 14")],
+        )
+        _seg_row(
+            wrap, "Typeface", "font_family",
+            [("Segoe UI", "Segoe UI"), ("Arial", "Arial"), ("Consolas", "Mono")],
+        )
+        _seg_row(
+            wrap, "Message spacing", "density",
+            [("compact", "Compact"), ("comfortable", "Comfort"), ("spacious", "Spacious")],
+        )
+        _seg_row(
+            wrap, "Bubble style", "bubble_style",
+            [("soft", "Soft"), ("outline", "Outline"), ("minimal", "Minimal")],
+        )
+        _seg_row(
+            wrap, "Timestamps", "show_timestamps",
+            [(True, "Show"), (False, "Hide")],
+        )
+        _seg_row(
+            wrap, "Speaker badges", "show_icons",
+            [(True, "Show"), (False, "Hide")],
+        )
+
+        tk.Label(
+            wrap, text="Style changes apply immediately; timestamp and badge choices affect new messages.",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+            wraplength=440, justify="left",
+        ).pack(anchor="w", pady=(10, 2))
+        foot = tk.Frame(wrap, bg=col["panel"])
+        foot.pack(fill="x", pady=(10, 0))
+
+        def _reset_defaults():
+            self._chat_style_cfg = dict(CHAT_STYLE_DEFAULTS)
+            self._save_chat_style_cfg()
+            self._apply_chat_appearance()
+            for refresh in refreshers:
+                refresh()
+
+        def _open_input_settings():
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._open_composer_customizer()
+
+        tk.Button(
+            foot, text="Reset", command=_reset_defaults,
+            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), padx=10, pady=5, cursor="hand2",
+        ).pack(side="left")
+        tk.Button(
+            foot, text="Input box…", command=_open_input_settings,
+            bg=col["input"], fg=col["pri"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), padx=10, pady=5, cursor="hand2",
+        ).pack(side="left", padx=(8, 0))
+        tk.Button(
+            foot, text="Done", command=win.destroy,
+            bg=col["pri"], fg=col["bg"], activebackground=col["acc"],
+            activeforeground=col["bg"], relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), padx=14, pady=5, cursor="hand2",
+        ).pack(side="right")
 
     def _refresh_chat_status(self):
         """Show concise connection state separately from mic/mobile readiness details."""
@@ -4322,7 +4554,7 @@ class SonuAIUI:
 
         collection = _section(left, "Local memory and local data collection")
         _toggle(collection, "memory",
-                "Automatic conversation/mobile-screen fact extraction. Explicit save/forget requests remain available.")
+                "Local mobile-screen observations and automatic memory capture. Conversation fact extraction also requires the separate Cloud memory opt-in; explicit save/forget requests remain available.")
         _toggle(collection, "pc_inventory",
                 "Scans installed app names and selected file/workspace metadata locally (never file contents); a compact index may be included in routine AI prompts.")
         _toggle(collection, "notifications",
@@ -4331,6 +4563,8 @@ class SonuAIUI:
         transmission = _section(right, "Cloud processing and proactive behavior")
         _toggle(transmission, "cloud_vision",
                 "Allows screen/camera images to be sent to the configured AI provider for visual analysis.")
+        _toggle(transmission, "cloud_memory",
+                "Allows saved facts, mobile observations, and selected conversation text to enter provider prompts or be sent for automatic extraction/semantic embeddings. OFF keeps persistent memory local and blocks cloud-assisted recall; separate from image consent.")
         _toggle(transmission, "proactive",
                 "Allows Sonu to surface collected notifications during an active, recent conversation. Requires notification collection.")
         tk.Label(
@@ -4383,7 +4617,7 @@ class SonuAIUI:
             onoff = lambda key: "ON" if prefs.get(key, False) else "OFF"
             text = (
                 f"Agent {agent} · session {session} · mobile bridge {mobile}\\n"
-                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')}\\n"
+                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')} · cloud memory {onoff('cloud_memory')}\\n"
                 f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}"
             )
             label.configure(text=text)
@@ -7941,12 +8175,13 @@ class SonuAIUI:
         if not text_str:
             return
         segs = _icons.split_tk_safe_segments(str(text_str))
+        palette = self._chat_palette()
         bg_hex = {
-            "you": "#152544", "you_hdr": "#152544",
-            "ai": "#211329", "ai_hdr": "#211329",
-            "sys": "#142821", "err": "#2b171f",
-        }.get(tag, "#120d1d")
-        emj_sz = 14 if tag in ("sys", "err") else 16
+            "you": palette["user_bg"], "you_hdr": palette["user_bg"],
+            "ai": palette["ai_bg"], "ai_hdr": palette["ai_bg"],
+            "sys": palette["system_bg"], "err": palette["error_bg"],
+        }.get(tag, palette["panel"])
+        emj_sz = max(12, min(22, self._chat_style_cfg["font_size"] + 6))
         for kind, val in segs:
             if kind == "emoji":
                 ph = _icons.inline_emoji_photo(val, size=emj_sz, bg=bg_hex, master=self.root)
@@ -7991,8 +8226,7 @@ class SonuAIUI:
         if not s:
             return
         tl = s.lower()
-        ic_map = getattr(self, "_chat_ui_icons", {})
-        ts_str = time.strftime("%I:%M %p").lstrip("0")
+        ts_suffix = self._chat_timestamp()
 
         if tl.startswith("you:"):
             body = s[4:].strip()
@@ -8002,20 +8236,20 @@ class SonuAIUI:
                 try:
                     anchor = self.log_text.index("active_ai_turn_start")
                     if anchor:
-                        u_ic = ic_map.get("user_badge")
+                        u_ic = self._chat_icon("user_badge")
                         if u_ic is not None:
                             self.log_text.image_create(anchor, image=u_ic, padx=3)
-                        self.log_text.insert(anchor, f" YOU  \u00b7  {ts_str}\n", "you_hdr")
+                        self.log_text.insert(anchor, f" YOU{ts_suffix}\n", "you_hdr")
                         self._insert_rich_segments_at(anchor, body, "you")
                         self.log_text.insert(anchor, "\n\n", "you")
                         return
                 except Exception:
                     pass
             self._ensure_clean_turn_break()
-            u_ic = ic_map.get("user_badge")
+            u_ic = self._chat_icon("user_badge")
             if u_ic is not None:
                 self.log_text.image_create(tk.END, image=u_ic, padx=3)
-            self.log_text.insert(tk.END, f" YOU  \u00b7  {ts_str}\n", "you_hdr")
+            self.log_text.insert(tk.END, f" YOU{ts_suffix}\n", "you_hdr")
             self._insert_rich_segments(body, "you")
             self.log_text.insert(tk.END, "\n\n", "you")
             return
@@ -8024,10 +8258,10 @@ class SonuAIUI:
             if tl.startswith(ai_pref):
                 self._ensure_clean_turn_break()
                 body = s[len(ai_pref):].strip()
-                a_ic = ic_map.get("ai_badge")
+                a_ic = self._chat_icon("ai_badge")
                 if a_ic is not None:
                     self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                self.log_text.insert(tk.END, f" SONU AI  \u00b7  {ts_str}\n", "ai_hdr")
+                self.log_text.insert(tk.END, f" SONU AI{ts_suffix}\n", "ai_hdr")
                 self._insert_rich_segments(body, "ai")
                 self.log_text.insert(tk.END, "\n\n", "ai")
                 return
@@ -8039,7 +8273,7 @@ class SonuAIUI:
             return
 
         clean_sys = s[4:].strip() if tl.startswith("sys:") else s
-        s_ic = ic_map.get("sys_badge")
+        s_ic = self._chat_icon("sys_badge")
         if s_ic is not None:
             self.log_text.image_create(tk.END, image=s_ic, padx=2)
         self._insert_rich_segments(" " + clean_sys + "\n\n", "sys")
@@ -8111,11 +8345,10 @@ class SonuAIUI:
                 self._ensure_clean_turn_break()
                 self.log_text.mark_set("active_ai_turn_start", "end-1c")
                 self.log_text.mark_gravity("active_ai_turn_start", tk.LEFT)
-                ic_map = getattr(self, "_chat_ui_icons", {})
-                a_ic = ic_map.get("ai_badge")
+                a_ic = self._chat_icon("ai_badge")
                 if a_ic is not None:
                     self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                self.log_text.insert(tk.END, f" SONU AI  \u00b7  {time.strftime('%I:%M %p').lstrip('0')}\n", "ai_hdr")
+                self.log_text.insert(tk.END, f" SONU AI{self._chat_timestamp()}\n", "ai_hdr")
                 self._stream_active = True
             self._insert_rich_segments(str(chunk), "ai")
             self.log_text.see(tk.END)

@@ -51,6 +51,11 @@ CHAPTER_DISTILL_AFTER_DAYS = 90
 EMBED_DIM = 256  # Compact 256-float32 Matryoshka slice = 1,024 bytes per memory!
 BACKUP_MIN_INTERVAL_SEC = 600.0  # Auto-backup throttle (10 min) during normal chat
 
+
+class MemoryDeletionPersistenceError(RuntimeError):
+    """Explicit memory deletion could not safely invalidate old recovery snapshots."""
+
+
 _DB_LOCK = threading.RLock()
 _LAST_BACKUP_MONO: dict[str, float] = {}
 _LAST_BACKUP_ERROR: dict[str, str] = {}
@@ -435,6 +440,77 @@ def prune_old_backups(backup_dir: Path | None, max_backups: int = MAX_ROLLING_BA
     return removed
 
 
+def _has_lifelong_database_or_backup_artifacts(db_path: Path, backup_dir: Path | None) -> bool:
+    """Avoid an empty DB while still treating recovery artifacts as a live data copy."""
+    if Path(db_path).exists():
+        return True
+    if backup_dir is None:
+        return False
+    folder = Path(backup_dir)
+    if not folder.exists():
+        return False
+    patterns = (
+        "lifelong_backup_*.db.gz",
+        ".snap_*.tmp",
+        ".snap_*.db.gz.tmp",
+        "*.db",
+    )
+    return any(next(folder.glob(pattern), None) is not None for pattern in patterns)
+
+
+def _invalidate_rolling_snapshots_before_delete(backup_dir: Path | None, db_path: Path) -> None:
+    """Remove pre-delete recovery copies before mutating a user's saved memory.
+
+    Old snapshots and interrupted snapshot temporaries are private data too: if
+    kept, they could restore or expose forgotten facts. Failure is raised before
+    the requested DB delete.
+    """
+    if backup_dir is None:
+        return
+    folder = Path(backup_dir)
+    if not folder.exists():
+        return
+    try:
+        patterns = (
+            "lifelong_backup_*.db.gz",
+            ".snap_*.tmp",
+            ".snap_*.db.gz.tmp",
+            "*.db",
+        )
+        active_db = Path(db_path).resolve(strict=False)
+        for pattern in patterns:
+            for snapshot in list(folder.glob(pattern)):
+                if snapshot.resolve(strict=False) == active_db:
+                    continue
+                snapshot.unlink(missing_ok=True)
+        if any(
+            candidate.resolve(strict=False) != active_db
+            for pattern in patterns
+            for candidate in folder.glob(pattern)
+        ):
+            raise OSError("pre-delete snapshots remain")
+    except Exception as exc:
+        _LOG.warning(
+            "Could not invalidate old lifelong-memory snapshots before deletion (%s)",
+            type(exc).__name__,
+        )
+        raise MemoryDeletionPersistenceError(
+            "Could not safely invalidate old memory backups; the database deletion was not started."
+        ) from exc
+    _LAST_BACKUP_MONO.pop(str(Path(db_path)), None)
+
+
+def _snapshot_after_explicit_delete(db_path: Path, backup_dir: Path | None) -> None:
+    """Optionally preserve a fresh post-delete snapshot; never reintroduce stale data."""
+    if backup_dir is None:
+        return
+    snapshot = create_rolling_backup(db_path, backup_dir, force=True)
+    if snapshot is None:
+        # All pre-delete snapshots have already been purged, so a failed new
+        # snapshot affects recovery availability, not deletion correctness.
+        _LOG.warning("Could not create a post-delete lifelong-memory snapshot")
+
+
 def create_rolling_backup(
     db_path: Path,
     backup_dir: Path | None,
@@ -567,6 +643,38 @@ def _sync_fts_row(
         pass
 
 
+def _delete_fts_rows(
+    conn: sqlite3.Connection,
+    *,
+    scope: str,
+    category: str | None = None,
+    fact_key: str | None = None,
+) -> None:
+    """Remove indexed copies, including orphaned FTS entries left by older writes."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts';"
+    ).fetchone()
+    if not exists:
+        return
+    clauses = ["scope = ?"]
+    params: list[str] = [scope]
+    if category is not None:
+        clauses.append("lower(category) = ?")
+        params.append(category.strip().lower())
+    if fact_key is not None:
+        key = str(fact_key or "").strip()
+        key_forms = tuple(dict.fromkeys((key.casefold(), key.replace("_", " ").casefold())))
+        if not key_forms:
+            return
+        placeholders = ", ".join("?" for _ in key_forms)
+        clauses.append(f"lower(fact_key) IN ({placeholders})")
+        params.extend(key_forms)
+    conn.execute(
+        f"DELETE FROM memories_fts WHERE {' AND '.join(clauses)};",
+        tuple(params),
+    )
+
+
 def _pack_embedding(vec: list[float]) -> bytes:
     sliced = list(vec[:EMBED_DIM])
     norm = math.sqrt(sum(x * x for x in sliced)) or 1.0
@@ -641,9 +749,25 @@ def compute_local_semantic_embedding_256(text: str) -> bytes:
     return _pack_embedding(vec)
 
 
+def _cloud_memory_enabled() -> bool:
+    """Fail closed unless the dedicated memory-to-provider control is enabled."""
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("cloud_memory")
+    except Exception:
+        return False
+
+
 def _fetch_cloud_embedding(text: str, timeout_s: float = 3.5) -> bytes | None:
-    """Zero-local-weight cloud embedding via Google Gemini `gemini-embedding-001` (allowlisted `googleapis.com`).
-    Returns 1 KB normalized float32 bytes, or None cleanly if no API key / offline."""
+    """Fetch an optional Gemini embedding only after explicit cloud-memory opt-in.
+
+    The text is sent only when `privacy_cloud_memory_enabled` is ON. The API key
+    travels in the supported request header, never in the URL/query string.
+    Returns 1 KB normalized float32 bytes, or None cleanly if consent/key/network
+    is unavailable.
+    """
+    if not _cloud_memory_enabled():
+        return None
     clean = (text or "").strip()[:1000]
     if not clean:
         return None
@@ -656,10 +780,10 @@ def _fetch_cloud_embedding(text: str, timeout_s: float = 3.5) -> bytes | None:
         key = (next_key() or "").strip()
     except Exception:
         key = ""
-    if not key or key.startswith("AIzaSyINVALID"):
+    if not key or key.startswith("AIzaSyINVALID") or not _cloud_memory_enabled():
         return None
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key={key}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent"
     body = json.dumps({
         "model": "models/gemini-embedding-001",
         "content": {"parts": [{"text": clean}]},
@@ -668,12 +792,21 @@ def _fetch_cloud_embedding(text: str, timeout_s: float = 3.5) -> bytes | None:
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+        },
         method="POST",
     )
     try:
+        # Close the consent/key lookup race as far as the synchronous HTTP
+        # boundary allows. An already-started request cannot be recalled.
+        if not _cloud_memory_enabled():
+            return None
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not _cloud_memory_enabled():
+            return None
         vals = ((payload.get("embedding") or {}).get("values")) or []
         if len(vals) >= 32:
             packed = _pack_embedding([float(v) for v in vals])
@@ -872,7 +1005,12 @@ def upsert_facts_batch(
                         )
                         mid = int(cur.lastrowid)
                         _sync_fts_row(conn, mid, sc, cat, fk, val_s, context_snippet or "")
-                        if imp >= 5 and backup_dir is not None and enable_async_embed:
+                        if (
+                            imp >= 5
+                            and backup_dir is not None
+                            and enable_async_embed
+                            and _cloud_memory_enabled()
+                        ):
                             to_embed.append((mid, f"{cat}/{fk.replace('_', ' ')}: {val_s}"))
                         changed += 1
         finally:
@@ -886,56 +1024,119 @@ def upsert_facts_batch(
     return changed
 
 
-def delete_fact_from_db(db_path: Path, scope: str, category: str, fact_key: str, backup_dir: Path | None = None) -> int:
+def has_category_in_db(
+    db_path: Path,
+    scope: str,
+    category: str,
+    backup_dir: Path | None = None,
+) -> bool:
+    """Return whether any active or archived row exists for one scope/category."""
     sc = (scope or "global").strip() or "global"
+    cat = (category or "").strip().lower()
+    if not cat:
+        return False
     with _DB_LOCK:
-        if not db_path.exists():
+        if not _has_lifelong_database_or_backup_artifacts(Path(db_path), backup_dir):
+            return False
+        conn = _open_conn(Path(db_path), backup_dir)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM memories WHERE scope = ? AND lower(category) = ? LIMIT 1;",
+                (sc, cat),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+
+def delete_fact_from_db(db_path: Path, scope: str, category: str, fact_key: str, backup_dir: Path | None = None) -> int:
+    """Delete a fact and any unclassified monthly chapter that could contain it.
+
+    Old recovery snapshots are invalidated before the transaction; a fresh
+    snapshot, when available, is made only after the deletion commits.
+    """
+    sc = (scope or "global").strip() or "global"
+    key_forms = {str(fact_key or "").strip().casefold()}
+    key_forms.add(str(fact_key or "").strip().replace("_", " ").casefold())
+    key_forms.discard("")
+    with _DB_LOCK:
+        if not _has_lifelong_database_or_backup_artifacts(db_path, backup_dir):
             return 0
         conn = _open_conn(db_path, backup_dir)
         try:
             rows = conn.execute(
-                "SELECT id FROM memories WHERE scope = ? AND category = ? AND fact_key = ?;",
-                (sc, category, fact_key),
+                "SELECT id FROM memories WHERE scope = ? AND lower(category) = ? AND fact_key = ?;",
+                (sc, str(category or "").strip().lower(), fact_key),
             ).fetchall()
-            if not rows:
-                return 0
+            chapters = conn.execute(
+                "SELECT id, summary FROM monthly_chapters WHERE scope = ?;", (sc,)
+            ).fetchall()
+            chapter_ids = [
+                int(row["id"])
+                for row in chapters
+                if any(form in str(row["summary"] or "").casefold() for form in key_forms)
+            ]
+            _invalidate_rolling_snapshots_before_delete(backup_dir, db_path)
             with conn:
                 for r in rows:
                     rid = int(r["id"])
                     conn.execute("DELETE FROM memories WHERE id = ?;", (rid,))
-                    try:
-                        conn.execute("DELETE FROM memories_fts WHERE mem_id = ?;", (rid,))
-                    except Exception:
-                        pass
-            return len(rows)
+                _delete_fts_rows(
+                    conn, scope=sc, category=category, fact_key=fact_key
+                )
+                for chapter_id in chapter_ids:
+                    conn.execute("DELETE FROM monthly_chapters WHERE id = ?;", (chapter_id,))
+            removed = len(rows) + len(chapter_ids)
         finally:
             conn.close()
+        _snapshot_after_explicit_delete(db_path, backup_dir)
+        return removed
 
 
 def clear_scope_in_db(db_path: Path, scope: str, category: str = "", backup_dir: Path | None = None) -> int:
+    """Clear facts and stale recovery data for one scope/category.
+
+    Monthly chapters have no category field, so a category clear removes that
+    scope's chapter summaries rather than risk retaining the cleared category.
+    """
     sc = (scope or "global").strip() or "global"
     cat = (category or "").strip().lower()
     with _DB_LOCK:
-        if not db_path.exists():
+        if not _has_lifelong_database_or_backup_artifacts(db_path, backup_dir):
             return 0
         conn = _open_conn(db_path, backup_dir)
         try:
+            if cat:
+                rows = conn.execute(
+                    "SELECT id FROM memories WHERE scope = ? AND lower(category) = ?;", (sc, cat)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id FROM memories WHERE scope = ?;", (sc,)
+                ).fetchall()
+            chapters = conn.execute(
+                "SELECT COUNT(*) FROM monthly_chapters WHERE scope = ?;", (sc,)
+            ).fetchone()
+            chapter_count = int(chapters[0] or 0) if chapters else 0
+            changed = len(rows) + chapter_count
+
+            _invalidate_rolling_snapshots_before_delete(backup_dir, db_path)
             with conn:
                 if cat:
-                    rows = conn.execute("SELECT id FROM memories WHERE scope = ? AND category = ?;", (sc, cat)).fetchall()
-                    conn.execute("DELETE FROM memories WHERE scope = ? AND category = ?;", (sc, cat))
+                    conn.execute(
+                        "DELETE FROM memories WHERE scope = ? AND lower(category) = ?;", (sc, cat)
+                    )
+                    _delete_fts_rows(conn, scope=sc, category=cat)
                 else:
-                    rows = conn.execute("SELECT id FROM memories WHERE scope = ?;", (sc,)).fetchall()
                     conn.execute("DELETE FROM memories WHERE scope = ?;", (sc,))
-                    conn.execute("DELETE FROM monthly_chapters WHERE scope = ?;", (sc,))
-                for r in rows:
-                    try:
-                        conn.execute("DELETE FROM memories_fts WHERE mem_id = ?;", (int(r["id"]),))
-                    except Exception:
-                        pass
-            return len(rows)
+                    _delete_fts_rows(conn, scope=sc)
+                # Monthly summaries contain mixed-category text and cannot be
+                # safely filtered by category or fact after compaction.
+                conn.execute("DELETE FROM monthly_chapters WHERE scope = ?;", (sc,))
         finally:
             conn.close()
+        _snapshot_after_explicit_delete(db_path, backup_dir)
+        return changed
 
 
 def load_active_dict_from_db(db_path: Path, scope: str, backup_dir: Path | None = None) -> dict[str, dict[str, dict[str, str]]]:

@@ -10,8 +10,8 @@ over Wi-Fi, Hotspot, or 4G/5G Mobile Data without blocking Music, Video, or Phon
 - Tap by coordinates or visible button text (`tap` / `click_text`), long-press, swipe, & scroll
 - Type Unicode Bangla (`বাংলা`), Hindi (`हिन्दी`), or English text & send messages/chats
 - Capture high-res photos (`take_photo`) & record MP4 video (`start_video_record` / `stop_video_record`)
-- Read screen UI & silent Android 11+ screenshots, automatically saving observations into
-  SONU AI's PC Lifelong Memory (`mobile_memory_ingestor`) for future conversations!
+- Read screen UI & silent Android 11+ screenshots; save observations only after separate
+  screen-capture and local-memory opt-ins. Cloud-assisted recall needs cloud-memory opt-in.
 - Control Phone Music (`play`, `pause`, `next`, `previous`), set Clock alarms/timers,
   navigate Google Maps, compose Gmail, add Calendar events, & adjust volume/flashlight.
 """
@@ -303,8 +303,13 @@ def mobile_control(
             from core.privacy import is_enabled
             if not is_enabled("screen"):
                 return "Mobile screen capture is disabled in Settings → Privacy."
+            if not is_enabled("cloud_vision"):
+                return (
+                    "Mobile screen content stays local. Enable Cloud vision in "
+                    "Settings → Privacy before sending screen text to the assistant provider."
+                )
         except Exception:
-            return "Screen permission could not be verified; no mobile screen was read."
+            return "Screen/cloud-vision permission could not be verified; no mobile screen was read."
     bridge = get_mobile_bridge()
     bridge.start()
 
@@ -335,6 +340,11 @@ def mobile_control(
             from core.privacy import is_enabled
             if not is_enabled("memory"):
                 return "Mobile memory lookup is disabled in Settings → Privacy."
+            if not is_enabled("cloud_memory"):
+                return (
+                    "Saved mobile observations remain local. Enable Cloud memory in "
+                    "Settings → Privacy before requesting cloud-assisted recall."
+                )
         except Exception:
             return "Mobile memory permission could not be verified; no saved mobile data was read."
         q_mem = str(params.get("query") or params.get("text") or params.get("value") or "").strip()

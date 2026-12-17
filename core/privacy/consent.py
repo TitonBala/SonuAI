@@ -33,6 +33,10 @@ PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
         "privacy_cloud_vision_enabled",
         "Allow visual data to be sent to the configured AI provider",
     ),
+    "cloud_memory": (
+        "privacy_cloud_memory_enabled",
+        "Allow selected conversation and saved-memory text in provider prompts, automatic extraction, and semantic embeddings",
+    ),
     "memory": (
         "privacy_memory_capture_enabled",
         "Automatically save conversation and mobile-screen facts to memory",
@@ -64,6 +68,8 @@ CAPABILITY_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "notification_collector": ("notifications",),
     "proactive_briefing": ("notifications", "proactive"),
     "automatic_memory": ("memory",),
+    "automatic_memory_cloud_extraction": ("memory", "cloud_memory"),
+    "cloud_memory_embeddings": ("cloud_memory",),
     "pc_inventory": ("pc_inventory",),
 }
 

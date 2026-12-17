@@ -253,6 +253,25 @@ def _require_cloud_vision_consent() -> None:
         ) from exc
 
 
+def _require_visual_source_consent(source: str | None = None) -> None:
+    """Also recheck explicit screen/camera capture consent at each provider call."""
+    _require_cloud_vision_consent()
+    if source is None:
+        return
+    try:
+        from core.privacy import is_frame_source_enabled
+        if not is_frame_source_enabled(source):
+            raise PermissionError(
+                "Source capture consent is disabled or unavailable; no image was sent."
+            )
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError(
+            "Source capture consent could not be verified; no image was sent."
+        ) from exc
+
+
 _UNAVAILABLE_TO_NEW_VISION_ACCOUNTS = frozenset({
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
@@ -286,9 +305,9 @@ def _expand_vision_model_chain(model, fallback_model=None) -> list[str]:
     return seq
 
 
-def vision_generate(model, contents, fallback_model=None):
-    """Vision-specific cloud inference, requiring the explicit cloud-vision opt-in."""
-    _require_cloud_vision_consent()
+def vision_generate(model, contents, fallback_model=None, *, source=None):
+    """Cloud vision inference; optionally recheck screen/camera consent per request."""
+    _require_visual_source_consent(source)
 
     # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
     # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
@@ -304,16 +323,17 @@ def vision_generate(model, contents, fallback_model=None):
     for m in seq:
         if (time.monotonic() - t_start) > 15.5:
             break
-        _require_cloud_vision_consent()
+        _require_visual_source_consent(source)
         for idx, k in enumerate(keys):
             if _is_model_cooling(k, m):
                 continue
-            _require_cloud_vision_consent()
+            _require_visual_source_consent(source)
             try:
                 client = genai.Client(
                     api_key=k,
                     http_options={"api_version": "v1beta", "timeout": 7500},
                 )
+                _require_visual_source_consent(source)
                 resp = client.models.generate_content(
                     model=m, contents=contents)
                 return resp
@@ -338,14 +358,15 @@ def vision_generate(model, contents, fallback_model=None):
     if last_err is None:
         # Second pass ignoring transient cooldowns (fixes "vision_generate: no response"!)
         for m in seq[:2]:
-            _require_cloud_vision_consent()
+            _require_visual_source_consent(source)
             for k in keys[:2]:
-                _require_cloud_vision_consent()
+                _require_visual_source_consent(source)
                 try:
                     client = genai.Client(
                         api_key=k,
                         http_options={"api_version": "v1beta", "timeout": 7500},
                     )
+                    _require_visual_source_consent(source)
                     return client.models.generate_content(
                         model=m, contents=contents)
                 except Exception as e:
@@ -353,7 +374,7 @@ def vision_generate(model, contents, fallback_model=None):
                     if _is_invalid_key_error(e):
                         mark_exhausted(k)
     # Cloud fallback to Groq Llama-4 Vision when Gemini daily free-tier quota is exhausted
-    _require_cloud_vision_consent()
+    _require_visual_source_consent(source)
     try:
         import base64
         import urllib.request
@@ -372,7 +393,7 @@ def vision_generate(model, contents, fallback_model=None):
                         img_b64 = base64.b64encode(raw_d).decode("ascii")
             if img_b64 and q_txt:
                 for g_vis_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-90b-vision-preview"):
-                    _require_cloud_vision_consent()
+                    _require_visual_source_consent(source)
                     try:
                         body = json.dumps({
                             "model": g_vis_model,
@@ -395,6 +416,7 @@ def vision_generate(model, contents, fallback_model=None):
                             },
                             method="POST",
                         )
+                        _require_visual_source_consent(source)
                         with urllib.request.urlopen(req, timeout=25) as r:
                             j = json.loads(r.read().decode("utf-8", errors="replace"))
                         ans = (((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
@@ -407,7 +429,7 @@ def vision_generate(model, contents, fallback_model=None):
                         continue
     except Exception:
         pass
-    _require_cloud_vision_consent()
+    _require_visual_source_consent(source)
     if last_err is not None:
         raise last_err
     raise RuntimeError("Vision models are temporarily cooling down; please retry in a few seconds.")

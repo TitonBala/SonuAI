@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -22,18 +23,36 @@ import memory.memory_manager as mm
 class MemoryTest(unittest.TestCase):
 
     def setUp(self):
-        fd, self.tmp = tempfile.mkstemp(suffix=".json")
-        os.close(fd)
-        with open(self.tmp, "w", encoding="utf-8") as f:
-            import json
-            json.dump({}, f)
-        mm.MEMORY_PATH = mm.Path(self.tmp)
+        self.temp_root = tempfile.TemporaryDirectory(prefix="sonu-memory-test-")
+        self.root = Path(self.temp_root.name)
+        self.memory_dir = self.root / "memory"
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        self.original_paths = (mm.MEMORY_PATH, mm.BASE_DIR, mm.DEFAULT_BASE_DIR)
+        self.original_scope = mm.get_character_scope()
+        from core.mobile import mobile_memory_ingestor as mobile_memory
+        self.mobile_memory = mobile_memory
+        self.original_mobile_calibration_paths = mobile_memory._calibration_paths
+        self.original_mobile_snapshot = mobile_memory._MEM_SNAPSHOT
+        self.original_recent_hashes = dict(mobile_memory._RECENT_HASHES)
+        mobile_memory._calibration_paths = lambda _base=None: (
+            self.memory_dir / "mobile_calibration.json",
+            self.memory_dir / "vault" / "mobile_calibration.json",
+        )
+        mobile_memory._MEM_SNAPSHOT = None
+        mobile_memory._RECENT_HASHES.clear()
+        mm.BASE_DIR = self.root
+        mm.DEFAULT_BASE_DIR = self.root
+        mm._SCOPE = None
+        mm.MEMORY_PATH = self.memory_dir / "long_term.json"
 
     def tearDown(self):
-        try:
-            mm.Path(self.tmp).unlink()
-        except Exception:
-            pass
+        mm.MEMORY_PATH, mm.BASE_DIR, mm.DEFAULT_BASE_DIR = self.original_paths
+        mm._SCOPE = self.original_scope
+        self.mobile_memory._calibration_paths = self.original_mobile_calibration_paths
+        self.mobile_memory._MEM_SNAPSHOT = self.original_mobile_snapshot
+        self.mobile_memory._RECENT_HASHES.clear()
+        self.mobile_memory._RECENT_HASHES.update(self.original_recent_hashes)
+        self.temp_root.cleanup()
 
     def test_remember_and_search(self):
         mm.remember("favorite_food", "pizza", "preferences")

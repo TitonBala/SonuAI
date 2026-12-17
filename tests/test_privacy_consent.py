@@ -22,6 +22,7 @@ def test_privacy_choices_and_frame_sources_fail_closed():
         "screen": False,
         "camera": False,
         "cloud_vision": False,
+        "cloud_memory": False,
         "memory": False,
         "pc_inventory": False,
         "notifications": False,
@@ -31,6 +32,17 @@ def test_privacy_choices_and_frame_sources_fail_closed():
     assert is_enabled("screen", {"privacy_screen_visible": True})
     assert missing_consents("screen_process", {})
     assert not is_capability_enabled("screen_process", {})
+    camera_profile = {
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": False,
+    }
+    assert missing_consents("camera_vision", camera_profile)
+    assert not is_capability_enabled("camera_vision", camera_profile)
+    assert is_capability_enabled("vision_gesture", camera_profile)
+    assert missing_consents("automatic_memory_cloud_extraction", {
+        "privacy_memory_capture_enabled": True,
+    })
+    assert not is_capability_enabled("cloud_memory_embeddings", {})
     assert missing_consents("pc_inventory", {})
     assert not is_capability_enabled("pc_inventory", {})
     assert missing_consents("voice_identity", {})
@@ -55,6 +67,7 @@ def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
             "privacy_screen_visible",
             "privacy_camera_enabled",
             "privacy_cloud_vision_enabled",
+            "privacy_cloud_memory_enabled",
             "privacy_memory_capture_enabled",
             "privacy_pc_inventory_enabled",
             "privacy_notifications_enabled",
@@ -75,6 +88,7 @@ def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
     assert saved["privacy_screen_visible"] is False
     assert saved["privacy_memory_capture_enabled"] is True
     assert saved["privacy_camera_enabled"] is False
+    assert saved["privacy_cloud_memory_enabled"] is False
 
 
 def test_live_visual_feed_requires_source_and_cloud_opt_in():
@@ -128,6 +142,22 @@ def test_mobile_frame_ingress_rejects_missing_unknown_and_wrongly_labeled_source
     assert not _frame_matches_source("mobile_camera", "screen")
 
 
+def test_mobile_screen_read_requires_cloud_vision_before_returning_provider_context(monkeypatch):
+    from actions import mobile_control as action
+    from core import privacy
+
+    monkeypatch.setattr(privacy, "is_enabled", lambda control: control == "screen")
+    monkeypatch.setattr(
+        action,
+        "get_mobile_bridge",
+        lambda: (_ for _ in ()).throw(AssertionError("screen must not be read without cloud-vision opt-in")),
+    )
+
+    result = action.mobile_control({"action": "read_screen"})
+    assert "stays local" in result.lower()
+    assert "cloud vision" in result.lower()
+
+
 def test_mobile_memory_reads_and_writes_are_blocked_when_opted_out(tmp_path, monkeypatch):
     from core.mobile import mobile_memory_ingestor as ingestor
 
@@ -178,6 +208,7 @@ def test_memory_revocation_between_extraction_stages_invalidates_stale_work(monk
     tree = ast.parse(source)
     names = {
         "_automatic_memory_enabled",
+        "_cloud_memory_enabled",
         "_memory_work_allowed",
         "_revoke_automatic_memory_work",
         "_persist_automatic_memory",
@@ -203,6 +234,7 @@ def test_memory_revocation_between_extraction_stages_invalidates_stale_work(monk
     persisted = []
     extraction_started = []
     monkeypatch.setitem(namespace, "_automatic_memory_enabled", lambda: enabled["value"])
+    monkeypatch.setitem(namespace, "_cloud_memory_enabled", lambda: True)
     monkeypatch.setitem(namespace, "_get_api_key", lambda: "test-key")
 
     def revoke_then_reenable(_user_text, _assistant_text, _api_key):
@@ -227,6 +259,58 @@ def test_memory_revocation_between_extraction_stages_invalidates_stale_work(monk
     namespace["_drain_memory_queue"]()
     assert extraction_started == []
     assert persisted == []
+
+
+def test_automatic_memory_provider_extraction_requires_cloud_memory_opt_in(monkeypatch):
+    import ast
+    import threading
+    from collections import deque
+    from pathlib import Path
+
+    source_path = Path(__file__).resolve().parents[1] / "main.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    names = {
+        "_automatic_memory_enabled",
+        "_cloud_memory_enabled",
+        "_memory_work_allowed",
+        "_revoke_automatic_memory_work",
+        "_persist_automatic_memory",
+        "_drain_memory_queue",
+        "_update_memory_async",
+    }
+    functions = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    ]
+    namespace = {
+        "_memory_lock": threading.Lock(),
+        "_memory_running": False,
+        "_memory_consent_epoch": 0,
+        "_memory_queue": deque(maxlen=8),
+        "_last_memory_input": "",
+        "_get_api_key": lambda: "test-key",
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(source_path), "exec"), namespace)
+
+    consent = {"memory": True, "cloud": False}
+    provider_calls = []
+    stored = []
+    monkeypatch.setitem(namespace, "_automatic_memory_enabled", lambda: consent["memory"])
+    monkeypatch.setitem(namespace, "_cloud_memory_enabled", lambda: consent["cloud"])
+    monkeypatch.setitem(namespace, "should_extract_memory", lambda *_: provider_calls.append("classify") or True)
+    monkeypatch.setitem(namespace, "extract_memory", lambda *_: provider_calls.append("extract") or {"notes": {"fact": "value"}})
+    monkeypatch.setitem(namespace, "update_memory", lambda *a, **k: stored.append((a, k)))
+
+    namespace["_update_memory_async"]("I am building a personal project", "Got it")
+    assert provider_calls == []
+    assert stored == []
+    assert not namespace["_memory_queue"]
+
+    # Turning on the dedicated provider control restores the intended extraction path.
+    consent["cloud"] = True
+    namespace["_update_memory_async"]("My hometown is Satkhira", "I will remember that")
+    assert provider_calls == ["classify", "extract"]
+    assert len(stored) == 1
 
 
 def test_studio_source_image_routes_stop_when_cloud_vision_is_off(monkeypatch):
@@ -393,6 +477,68 @@ def test_visual_capture_helpers_reject_screen_camera_and_qr_when_disabled(monkey
     assert vision_gesture._service._capture_frames(1) == []
 
 
+def test_camera_multimodal_rechecks_camera_and_cloud_consent_before_provider_setup(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "vision" / "multimodal.py"
+    spec = importlib.util.spec_from_file_location("sonu_multimodal_under_test", source)
+    assert spec is not None and spec.loader is not None
+    multimodal = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(multimodal)
+    analyzer = multimodal.MultimodalVision()
+    monkeypatch.setattr(multimodal, "_camera_cloud_vision_enabled", lambda: False)
+    monkeypatch.setattr(
+        analyzer,
+        "_load",
+        lambda: (_ for _ in ()).throw(AssertionError("provider setup must not run without both consents")),
+    )
+
+    result = analyzer.ask(object(), "Describe this camera frame")
+    assert "camera capture and cloud vision consent" in result.lower()
+    assert "no frame was sent" in result.lower()
+
+
+def test_visual_provider_rechecks_camera_source_consent_before_network_call(monkeypatch):
+    import sys
+    import types
+
+    import api_keys
+    from core import privacy
+
+    source_checks = []
+    provider_calls = []
+
+    def _source_allowed(source):
+        source_checks.append(source)
+        # The fourth check occurs after client setup, immediately before sending.
+        return len(source_checks) < 4
+
+    class _Models:
+        def generate_content(self, **kwargs):
+            provider_calls.append(kwargs)
+            return types.SimpleNamespace(text="should not be reached")
+
+    class _Client:
+        def __init__(self, **_kwargs):
+            self.models = _Models()
+
+    google_module = types.ModuleType("google")
+    google_module.genai = types.SimpleNamespace(Client=_Client)
+    monkeypatch.setitem(sys.modules, "google", google_module)
+    monkeypatch.setattr(api_keys, "_require_cloud_vision_consent", lambda: None)
+    monkeypatch.setattr(privacy, "is_frame_source_enabled", _source_allowed)
+    monkeypatch.setattr(api_keys, "_expand_vision_model_chain", lambda *_a, **_k: ["test-vision-model"])
+    monkeypatch.setattr(api_keys, "get_all_keys", lambda: ["test-key"])
+    monkeypatch.setattr(api_keys, "_is_model_cooling", lambda *_a: False)
+
+    with pytest.raises(PermissionError, match="Source capture consent"):
+        api_keys.vision_generate("test-vision-model", ["camera frame"], source="camera")
+
+    assert source_checks == ["camera"] * 4
+    assert provider_calls == []
+
+
 def test_mobile_pc_screen_capture_clears_cache_when_screen_opt_in_is_off(
     tmp_path, monkeypatch
 ):
@@ -407,6 +553,58 @@ def test_mobile_pc_screen_capture_clears_cache_when_screen_opt_in_is_off(
     assert bridge.capture_pc_screen_jpeg() == b""
     assert bridge._pc_screen_cache_ts == 0.0
     assert bridge._pc_screen_cache_bytes == b""
+
+
+def test_mobile_ui_summaries_are_screen_gated_on_save_and_status_read(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SONUAI_DATA_DIR", str(tmp_path / "sonu-data"))
+    from core.mobile import mobile_bridge
+
+    consent = {"screen": False}
+    monkeypatch.setattr(
+        mobile_bridge,
+        "_privacy_enabled",
+        lambda control: consent["screen"] if control == "screen" else True,
+    )
+    monkeypatch.setattr(
+        mobile_bridge,
+        "_frame_consent_enabled",
+        lambda source: consent["screen"] if source == "mobile_screen" else True,
+    )
+    bridge = mobile_bridge.SonuMobileBridge(config_path=tmp_path / "bridge.json")
+    rec = bridge.register_or_update_device({
+        "device_id": "test-device",
+        "ui_summary": "Private screen contents",
+        "foreground_app": "Example App",
+    })
+    assert rec["ui_summary"] == ""
+    assert bridge._devices["test-device"]["ui_summary"] == ""
+
+    consent["screen"] = True
+    rec = bridge.register_or_update_device({
+        "device_id": "test-device",
+        "ui_summary": "Private screen contents",
+        "foreground_app": "Example App",
+    })
+    assert rec["ui_summary"] == "Private screen contents"
+
+    # Status must hide already-cached text as soon as consent is revoked.
+    consent["screen"] = False
+    snapshot = bridge.get_status_snapshot()
+    assert snapshot["primary_device"]["ui_summary"] == ""
+    assert snapshot["all_devices"][0]["ui_summary"] == ""
+
+    monkeypatch.setattr(bridge, "send_command", lambda *_a, **_k: {})
+    bridge.apply_privacy_settings({"screen": False, "camera": True, "microphone": True})
+    assert bridge._devices["test-device"]["ui_summary"] == ""
+
+    bridge.record_command_result({
+        "cmd_id": "result-1",
+        "device_id": "test-device",
+        "ui_summary": "Another private screen summary",
+    })
+    assert bridge._cmd_results["result-1"]["ui_summary"] == ""
 
 
 def test_pc_inventory_requires_opt_in_and_revocation_prevents_persistence(

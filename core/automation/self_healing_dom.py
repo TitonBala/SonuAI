@@ -239,7 +239,8 @@ def heal_via_cloud_vision(cdp: Any, intent: str) -> dict[str, Any] | None:
         )
         from google.genai import types as gtypes
         part_img = gtypes.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg")
-        v_resp = api_keys.vision_generate("gemini-3.8-flash", [part_img, prompt])
+        v_resp = api_keys.vision_generate(
+            "gemini-3.8-flash", [part_img, prompt], source="screen")
         raw = str(getattr(v_resp, "text", "") or v_resp or "").strip()
         m = re.search(r"\{[\s\S]*?\}", raw)
         if not m:

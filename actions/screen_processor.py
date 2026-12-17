@@ -429,7 +429,11 @@ def _analyze_image_text(
     contents.append(prompt)
     try:
         resp = vision_generate(
-            model, contents, fallback_model="gemini-3.6-flash")
+            model,
+            contents,
+            fallback_model="gemini-3.6-flash",
+            source="camera" if angle == "camera" else "screen",
+        )
         text = (resp.text or "").strip()
         if not text:
             return "I looked at the image but couldn't make out an answer, sir."
