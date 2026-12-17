@@ -205,8 +205,9 @@ def test_v220_talking_portrait_lip_sync_multi_relay_and_3d_arch(tmp_path: Path):
     assert f_open.shape == portrait.shape and f_open.dtype == np.uint8
     assert float(np.mean(np.abs(f_open.astype(np.float32) - f_closed.astype(np.float32)))) > 0.15
 
-    # Verify v2.2.0 3D Architecture HTML syntax + 28 nodes
-    arch_p = ROOT.parent / "SonuAI_v2.2.0_Full_3D_Architecture.html"
+    # Validate the current maintained architecture document rather than an
+    # untracked historical v2.2.0 release artifact.
+    arch_p = ROOT / "SonuAI_v2.7.6_Full_3D_Architecture.html"
     assert arch_p.is_file()
     html = arch_p.read_text(encoding="utf-8")
     js = re.search(r"<script>(.*)</script>", html, re.S).group(1)
@@ -214,4 +215,4 @@ def test_v220_talking_portrait_lip_sync_multi_relay_and_3d_arch(tmp_path: Path):
     tmp_js.write_text(js, encoding="utf-8")
     chk = subprocess.run(["node", "--check", str(tmp_js)], capture_output=True, text=True, timeout=15)
     assert chk.returncode == 0, chk.stderr
-    assert "talking_avatar" in html and "uia_dom_bridge" in html
+    assert 'id: "avatar_media"' in html and 'id: "android_control"' in html

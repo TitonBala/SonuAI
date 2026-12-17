@@ -32,6 +32,7 @@ import struct
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -243,7 +244,8 @@ def test_v258_threadsafe_asyncio_mobile_mic_wakeup_and_ring_buffer():
         assert len(live._mic_ring) == 1
         assert live._mic_ring[0] == pcm_sample
 
-    asyncio.run(_exercise())
+    with patch("core.privacy.is_enabled", side_effect=lambda control: control == "microphone"):
+        asyncio.run(_exercise())
 
 
 def test_v258_cloud_tunnel_http2_priority_and_mobile_java_dual_route():

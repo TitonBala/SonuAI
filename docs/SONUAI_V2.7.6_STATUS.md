@@ -2,8 +2,9 @@
 
 **সর্বশেষ পর্যালোচনা:** 2026-12-16 (UTC)
 **Branch:** `arena/b9dad407-sonuai` — active
-**Base HEAD:** `0845e5e3312fc8bef02fe6da7f0d4d7bf4801987` (`fix: enforce privacy controls and memory deletion`)
-**Verdict: এখনো final/release-ready নয়।** Mobile audio opt-out persistence ও Live PC Screen quality-তে source/test পরিবর্তন হয়েছে, কিন্তু full suite non-green, বর্তমান source-এর Windows installer build/verification বাকি এবং Android runtime validation হয়নি। নতুন EXE এখনো তৈরি/যাচাই করা হয়নি। এই নথি আগের test/status snapshot-গুলোকে supersede করে।
+**Last committed source/build commit:** `6e08ef0c0c49cbbf3016bbebb49cd85180e57598` (`fix: persist mobile audio opt-outs and improve screen quality`)
+**Working-tree note:** This branch has uncommitted headless hardening, including optional Tk/PIL and PortAudio import guards, tests, and status updates. These changes are not covered by the Windows artifact built from commit `6e08ef0`.
+**Verdict: headless automated Python suite on the current working tree is green; release still is not final.** Latest full pytest: **761 passed, 8 skipped** (no failures or collection errors). Seven Tk/display tests were skipped because this environment lacks Tcl/Tk/display support, and the APK binary test was skipped because no built APK is bundled. Windows installer CI smoke passed for committed source `6e08ef0` only; rebuild/retest after the current working-tree changes before treating it as the final installer. Android debug workflow failed during Android SDK setup; Android artifact/device acceptance, Windows interactive/user-machine acceptance, and release/tag remain open. The Windows installer artifact could not be downloaded into this workspace.
 
 ## এই continuation-এ করা পরিবর্তন
 
@@ -25,27 +26,27 @@
 | পরীক্ষা | ফল | সীমা |
 |---|---:|---|
 | Audio opt-in + Live PC Screen transport/profile + UI regression: `tests/test_mobile_audio_opt_in.py`, `tests/test_v255_fixes.py`, `tests/test_v256_weak_net_voice_screen_toggle_and_ui.py` | **14 passed** | Automated source/bridge tests; physical Android device নয়। |
-| Mobile/data/privacy/security selection: `tests/test_v258_mobile_data_voice_pc_calibration_and_ui.py`, `tests/test_privacy_consent.py`, `tests/test_release_security_gates.py` | **43 passed, 1 failed** | এক failure `main.py` import-এর সময় sandbox-এ `tkinter` অনুপস্থিত; target audio/privacy tests pass। |
-| Full pytest (isolated provider keys), log `/tmp/sonuai-v276-full-pytest-final3.log` | **490 passed, 47 failed, 3 skipped, 19 collection errors** (110.99s) | Green নয়। 19 collection error Tkinter-missing; failure-গুলোর মধ্যে Tk-dependent import, missing bundled APK/legacy artifacts, Linux native-audio/dependency/test-fixture issues ও unresolved historical assertions আছে। প্রতিটি failure triage ও supported Windows rerun বাকি। |
+| Mobile/data/privacy/security selection: `tests/test_v258_mobile_data_voice_pc_calibration_and_ui.py`, `tests/test_privacy_consent.py`, `tests/test_release_security_gates.py` | **43 passed, 1 failed** | ঐতিহাসিক targeted run-এ এক failure `main.py` import-এর সময় sandbox-এ `tkinter` অনুপস্থিত ছিল; এখন full-suite headless guards/skip-সহ green, তবে live Tk UI আলাদা করে যাচাই হয়নি। |
+| Latest full pytest (isolated provider keys, temporary test dependencies), log `/tmp/sonuai-v276-full-pytest-final-headless.log` | **761 passed, 8 skipped, 0 failed, 0 collection errors** (227.85s) | Headless Linux run. 7 Tk/display UI tests skipped (Tcl/Tk or display unavailable); 1 optional APK binary check skipped because no built APK is bundled. No APK signing/bytecode/device validation is implied. |
 | Python compile + Android Java parse | Python `compileall` pass; `javalang` দিয়ে **10 Java source** parse pass | Java parser syntax check মাত্র; Gradle/APK/device/runtime build নয়। |
 | Browser companion JavaScript | Rendered portal script-এ `node --check` pass | Browser/device permission/lifecycle runtime নয়। |
 | `git diff --check` | clean (latest check) | Source-acceptance নয়। |
 
-Earlier full-suite result `486/48/3/19`-এর তুলনায় latest run `490/47/3/19`; **suite এখনো fail/error-সহ**। Tkinter blocker, absent `assets/mobile/SonuMobile-Companion.apk`, absent historical architecture HTML, Linux PortAudio/native dependency ও test failures-কে pass হিসেবে গণ্য করা যাবে না।
+Earlier full-suite runs had collection errors and failures. The latest run is green in this headless environment, but does not validate skipped Tk/display behavior or an actual Android APK: `assets/mobile/SonuMobile-Companion.apk` is absent, so signing, compiled bytecode, install, and device behavior remain unverified. The centralized APK test is intentionally skipped until a release artifact is supplied.
 
-## Windows EXE / Android artifact — যা এখনও নেই
+## Windows EXE / Android artifact — current build result
 
-- **V2.7.6 Final EXE এখনো build বা verify করা হয়নি।** বর্তমান sandbox Linux; local Windows installer build করা হয়নি।
-- PR #2-এর আগের Windows Actions artifact (`SonuAI-V2.7.6-Windows-Installer`, artifact ID `17131205649`, SHA-256 `fc55013b776a8a3114911330fd383c6230cc43e146d74a3429c84ec8fc974fcf`, 267,502,894 bytes, expiry **2026-12-31 15:03:07 UTC**) হলো **শুধু পুরোনো HEAD `0845e5e…`-এর artifact**। এটি এই audio/HD পরিবর্তন অন্তর্ভুক্ত করে না এবং final EXE হিসেবে বিতরণ করা যাবে না।
-- Working-tree পরিবর্তনের পর current branch-এর Windows installer workflow চালাতে হবে। Artifact-এ PE/size/SHA-256 যাচাই, CI install/uninstall smoke ও installed payload hash-check সফল না হওয়া পর্যন্ত EXE নেই বলে গণ্য করতে হবে। CI smoke interactive first-launch, standard-user upgrade, AV/SmartScreen বা user machine acceptance নয়।
-- Checkout-এ `assets/mobile/SonuMobile-Companion.apk` নেই। Android code পরিবর্তনের জন্য `.github/workflows/android-companion.yml` debug validation run বা Gradle build লাগবে; debug APK release-signed APK নয়। কোনো APK বা device verification-এর দাবি করা হচ্ছে না।
-- PR #2-এ পুরোনো commit-এর passing Windows checks current uncommitted source-এর check নয়। Release/tag/publication করা হয়নি।
+- **Windows installer built successfully:** PR check run [50104706491](https://github.com/TitonBala/SonuAI/actions/runs/50104706491), source commit `6e08ef0c0c49cbbf3016bbebb49cd85180e57598`. All workflow steps passed: onedir build, NSIS installer/uninstaller build, silent install/uninstall smoke, PE/size verification, installed payload byte-for-byte hash check, artifact upload.
+- Artifact: `SonuAI-V2.7.6-Windows-Installer`, GitHub artifact ID `17140663650`, archive size **267,489,136 bytes**, GitHub archive digest `sha256:9f8347a125eda21a3817d95b6765ab4f7a2358cd19654b4b7b49ec7de4769597`, expires **2026-12-31 16:57:21 UTC**. It contains the installer `SonuAI-Setup-2.7.6.exe`; download it from the Actions run above. The archive digest is not the inner EXE's SHA-256; the workflow did not publish a separate inner-file checksum.
+- **The installer was built and CI-verified, but no local copy is attached in this workspace.** `gh run download` was attempted and failed because the artifact redirect targets an external blob-storage host blocked by this sandbox's network policy. The Actions artifact page remains the available delivery path. CI verifies a PE file and smoke-installs/uninstalls; it does not establish Authenticode signing, interactive first-launch, standard-user upgrade, AV/SmartScreen behavior, or user-machine acceptance.
+- Android debug workflow [50104706219](https://github.com/TitonBala/SonuAI/actions/runs/50104706219) failed twice at **Set up Android SDK**; Gradle and compile steps were skipped. The exact setup error log could not be retrieved in this sandbox. `javalang` syntax parsing of 10 Java sources passed, but Android Gradle/APK build and device acceptance remain unverified. `assets/mobile/SonuMobile-Companion.apk` remains absent; no signed or updated Android APK is being delivered.
+- PR #2 remains open; no release/tag/publication has occurred. Old artifact ID `17131205649` remains historical only and is not the current build.
 
 ## Remaining acceptance gates
 
-1. Current branch source commit/push-এর পর Windows installer workflow পুনরায় চালিয়ে exact run/SHA/artifact record করুন; installer byte-for-byte install check, smoke, file type ও checksum verify করে build artifact-টি ব্যবহারকারীকে দিন।
-2. সম্ভব হলে Android companion debug workflow চালিয়ে changed Java/Gradle source compile করুন; Android signing/device test আলাদা করে সম্পন্ন না হলে তার সীমা স্পষ্ট করুন।
-3. 47 failed + 19 collection errors item-by-item triage করুন; Tkinter, native audio, missing APK/HTML এবং true code/test regressions পৃথক করুন। Supported Windows+Tk environment-এ full suite rerun ও skip reason (`-ra`) report করুন।
+1. Actions run `50104706491` থেকে `SonuAI-Setup-2.7.6.exe` নামিয়ে inner EXE-এর SHA-256 আলাদাভাবে যাচাই/রেকর্ড করুন; CI archive digest-কে EXE checksum বলবেন না। Interactive Windows first-launch/upgrade এবং user-machine acceptance এখনও আলাদা gate।
+2. Android debug workflow `50104706219` Android SDK setup-এ দুবার ব্যর্থ হয়েছে; log access পুনরুদ্ধার করে SDK setup issue triage করুন, তারপর Gradle compile/debug artifact চালান। Debug build হলেও release signing/device test পৃথকভাবে দরকার।
+3. Latest headless full suite **761 passed, 8 skipped, 0 failed, 0 collection errors**। 7টি skipped Tk/display UI test-কে Tk-enabled system-এ চালান; 1টি optional APK binary test release APK উপস্থিত হলে চালান। Android artifact অনুপস্থিত থাকায় APK/signing/device behavior এখনো প্রমাণিত নয়।
 4. Audio OFF persistence-এর device acceptance: mic/speaker আলাদাভাবে OFF, delayed telemetry, Wi-Fi/cellular switch, socket/service reconnect, app process restart, video recording, pagehide/reload; OFF অবস্থায় hardware capture/output যেন পুনরায় না শুরু হয়।
 5. PC Screen acceptance: Wi-Fi-তে text/pinch-zoom clarity, constrained cellular bitrate/data usage, voice concurrency, external high-DPI/4K display downscale এবং Android display fit/zoom পরীক্ষা করুন।
 6. Release notes ও final hash-এ কেবল বাস্তবে built/verified artifacts লিখুন। PR #2 open থাকলে merge/release হয়েছে—এমন দাবি নয়।

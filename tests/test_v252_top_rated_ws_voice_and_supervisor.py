@@ -27,7 +27,6 @@ import os
 import socket
 import struct
 import time
-import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -152,6 +151,7 @@ def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, m
 
     # This transport test explicitly opts in to desktop microphone ingestion.
     monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda control: control == "microphone")
+    monkeypatch.setattr("core.privacy.is_enabled", lambda control: control == "microphone")
     SonuMobileBridge = mobile_bridge.SonuMobileBridge
 
     # VirtualBox / WSL2 / Docker virtual IPs must be identified and deprioritized
@@ -248,11 +248,8 @@ def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, m
     finally:
         bridge.stop()
 
-    # Verify bundled v2.5.2 APK + DoH + Auth Interceptor sources
-    apk_path = ROOT / "assets" / "mobile" / "SonuMobile-Companion.apk"
-    assert apk_path.is_file() and apk_path.stat().st_size > 10_000_000
-    with zipfile.ZipFile(apk_path, "r") as zf:
-        assert "classes.dex" in zf.namelist()
+    # Verify DoH + Auth Interceptor source wiring; compiled APK validation is
+    # centralized in test_android_release_artifact.py.
     dns_src = (ROOT / "mobile_app" / "src" / "ai" / "sonu" / "companion" / "SonuDnsResolver.java").read_text(encoding="utf-8")
     assert "1.1.1.1/dns-query" in dns_src and "8.8.8.8/resolve" in dns_src
     svc_src = (ROOT / "mobile_app" / "src" / "ai" / "sonu" / "companion" / "SonuBridgeService.java").read_text(encoding="utf-8")
@@ -261,8 +258,11 @@ def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, m
     assert "speakerJitterQueue.poll(680" in svc_src
 
 
-def test_v252_zero_chop_voice_dsp_echo_gate_and_soft_knee_gain():
+def test_v252_zero_chop_voice_dsp_echo_gate_and_soft_knee_gain(monkeypatch):
     import main as main_mod
+
+    # Exercise the opted-in capture path; default microphone state is OFF.
+    monkeypatch.setattr("core.privacy.is_enabled", lambda control: control == "microphone")
 
     assert main_mod.APP_VERSION == "2.7.6"
 

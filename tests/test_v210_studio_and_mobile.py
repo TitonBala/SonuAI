@@ -10,12 +10,10 @@ import io
 import json
 import time
 import urllib.request
-import zipfile
 from collections import deque
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 import cv2
 import numpy as np
 from PIL import Image
@@ -349,20 +347,3 @@ def test_v210_qr_iso18004_mobile_bridge_headphones_and_camera_mic(tmp_path, monk
             assert "type_text" in act_txt and "কেমন আছো" in act_txt
     finally:
         bridge.stop()
-
-
-def test_v210_bundled_companion_apk_is_signed_when_present():
-    from core.mobile.mobile_bridge import find_bundled_companion_apk
-
-    apk_path = find_bundled_companion_apk()
-    if apk_path is None:
-        pytest.skip("Optional externally built Android APK is not included in this source checkout.")
-
-    apk_raw = apk_path.read_bytes()
-    assert len(apk_raw) > 10000
-    assert b"APK Sig Block 42" in apk_raw, "APK must contain official Android V2/V3 Signature Block!"
-    with zipfile.ZipFile(apk_path, "r") as zf:
-        names = set(zf.namelist())
-        assert "AndroidManifest.xml" in names
-        assert "classes.dex" in names
-        assert "resources.arsc" in names

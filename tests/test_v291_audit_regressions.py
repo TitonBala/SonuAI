@@ -21,6 +21,15 @@ def _import_ui_without_display_dependencies(monkeypatch):
     return ui
 
 
+def test_ui_import_remains_headless_safe_and_fails_clearly_on_construction(monkeypatch):
+    import ui
+
+    monkeypatch.setattr(ui, "tk", None)
+    monkeypatch.setattr(ui, "ImageTk", None)
+    with pytest.raises(RuntimeError, match="requires Python with Tcl/Tk support"):
+        ui.SonuAIUI("unused-face.png")
+
+
 def test_vision_model_chain_avoids_models_unavailable_to_new_accounts(monkeypatch):
     import api_keys
 

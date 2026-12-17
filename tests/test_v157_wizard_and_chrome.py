@@ -2,10 +2,25 @@
 Settings 900x600 DPI fit, frozen-EXE path guards, and true lazy tool loading.
 """
 import sys
-import tkinter as tk
 import unittest
 from pathlib import Path
 from unittest import mock
+
+try:
+    import tkinter as tk
+except ImportError:  # Tk is optional on headless Linux Python distributions.
+    tk = None
+
+
+def _require_tk_display(test_case):
+    if tk is None:
+        test_case.skipTest("Python Tcl/Tk bindings are not installed")
+    try:
+        probe = tk.Tk()
+        probe.withdraw()
+        probe.destroy()
+    except Exception as exc:
+        test_case.skipTest(f"Tk display is unavailable: {exc}")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -39,6 +54,7 @@ class WindowChromeAndIconBundleTest(unittest.TestCase):
         self.assertIn('"<Map>"', src)
 
     def test_apply_window_chrome_attaches_icons_on_live_tk(self):
+        _require_tk_display(self)
         from core.ui.window_chrome import apply_window_chrome
         win = tk.Tk()
         win.withdraw()
@@ -81,6 +97,7 @@ class WizardStep3ButtonVisibilityTest(_TempConfigMixin, unittest.TestCase):
                         "so body can never push Save/Next off-screen")
 
     def test_all_5_wizard_steps_keep_buttons_visible_across_dpi(self):
+        _require_tk_display(self)
         import wizard
         orig_ml = tk.Tk.mainloop
 
@@ -121,6 +138,7 @@ class SettingsDpiNoClipTest(_TempConfigMixin, unittest.TestCase):
     """Settings 900x600 must keep all controls unclipped up to 150% DPI."""
 
     def test_settings_zero_clipped_controls_up_to_150_dpi(self):
+        _require_tk_display(self)
         from ui import SonuAIUI
         ui = SonuAIUI("face.png")
         try:

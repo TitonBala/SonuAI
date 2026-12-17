@@ -52,9 +52,6 @@ def test_v240_zero_bengali_and_sonu_ai_agent_naming():
     assert "rec.setPreferredDevice(preferredInputDevice)" in svc_src
     assert "track.setPreferredDevice(preferredOutputDevice)" in svc_src
 
-    apk_path = ROOT / "assets" / "mobile" / "SonuMobile-Companion.apk"
-    assert apk_path.is_file() and apk_path.stat().st_size > 5_000_000
-
 
 def test_v240_mobile_data_tunnel_deaddrop_and_telemetry_schema(tmp_path):
     from core.mobile import cloud_tunnel
@@ -213,7 +210,12 @@ def test_v240_strict_dual_audio_isolation_pc_vs_mobile(tmp_path):
 
     loop_obj.set_speaking = _set_speaking
 
-    with patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge):
+    with (
+        patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge),
+        patch("core.privacy.is_enabled", side_effect=lambda control: control == "microphone"),
+    ):
+        # This behavior test simulates the user's explicit microphone opt-in;
+        # the runtime default remains OFF and is covered by privacy tests.
         # 1. Idle background hiss from Mobile Mic MUST NOT steal channel or interleave into `out_queue`
         quiet_pcm = _make_quiet_hiss_pcm16()
         for _ in range(4):

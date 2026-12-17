@@ -21,9 +21,13 @@ config/providers.json:
 from __future__ import annotations
 from core.storage.paths import get_config_path
 
+import copy
 import json
+import threading
 import urllib.error
 import urllib.request
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -210,27 +214,127 @@ class _GrokError(RuntimeError):
     pass
 
 
-# ── live API metrics (footer: API CALLS / TOKENS) ─────────────────────
-STATS = {"calls": 0, "tokens": 0}
+# ── provider usage metrics (content-free; used by footer/diagnostics) ──
+_USAGE_KIND: ContextVar[str] = ContextVar("sonuai_provider_usage_kind", default="other")
+_STATS_LOCK = threading.Lock()
+
+
+def _utc_day() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _empty_stats() -> dict:
+    return {
+        "calls": 0,
+        "tokens": 0,
+        "estimated_tokens": 0,
+        "by_provider": {},
+        "by_kind": {},
+        "by_model": {},
+        "daily": {"day": _utc_day(), "calls": 0, "tokens": 0, "estimated_tokens": 0},
+    }
+
+
+STATS = _empty_stats()
+
+
+def current_usage_kind() -> str:
+    """Internal context label propagated into provider SDK retry/fallback calls."""
+    return _USAGE_KIND.get()
 
 
 def get_stats() -> dict:
-    return dict(STATS)
+    """Return a content-free snapshot; prompt text and credentials are never recorded."""
+    with _STATS_LOCK:
+        return copy.deepcopy(STATS)
 
 
-def _record_stats(resp: dict = None, chars: int = 0):
-    """One text-API call: prefer provider-reported usage, else estimate."""
-    STATS["calls"] += 1
-    tokens = None
+def reset_stats() -> None:
+    """Reset in-memory counters (tests/support diagnostics only)."""
+    with _STATS_LOCK:
+        STATS.clear()
+        STATS.update(_empty_stats())
+
+
+def _usage_tokens(response) -> int | None:
+    """Read common Google/Groq usage shapes without retaining response content."""
+    usage = None
+    if isinstance(response, dict):
+        usage = response.get("usage") or response.get("usageMetadata") or response.get("usage_metadata")
+        if not isinstance(usage, dict):
+            usage = None
+    else:
+        usage = getattr(response, "usage_metadata", None) or getattr(response, "usage", None)
+    if isinstance(usage, dict):
+        for key in ("total_tokens", "totalTokenCount", "total_token_count"):
+            try:
+                value = int(usage.get(key) or 0)
+                if value > 0:
+                    return value
+            except (TypeError, ValueError):
+                pass
+    else:
+        for key in ("total_token_count", "total_tokens", "totalTokenCount"):
+            try:
+                value = int(getattr(usage, key, 0) or 0)
+                if value > 0:
+                    return value
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def _record_stats(resp=None, chars: int = 0, *, provider: str = "google",
+                  kind: str | None = None, model: str | None = None) -> None:
+    """Record provider/task counters, separating reported usage from estimates.
+
+    Only aggregate metadata is retained: prompt, response content, keys, URLs,
+    and image/frame data are never copied into the stats store.
+    """
+    reported = _usage_tokens(resp)
+    estimated = reported is None
     try:
-        tokens = int(resp["usage"]["total_tokens"])
-    except Exception:
-        tokens = max(1, int(chars) // 4)
-    STATS["tokens"] += max(1, tokens)
+        output_chars = max(0, int(chars))
+    except (TypeError, ValueError, OverflowError):
+        output_chars = 0
+    tokens = max(1, output_chars // 4) if estimated else reported
+    provider_name = str(provider or "unknown").strip().lower()[:32] or "unknown"
+    kind_name = str(kind or current_usage_kind() or "other").strip().lower()[:48] or "other"
+    model_name = str(model or "unknown").strip().lower()[:96] or "unknown"
+    day = _utc_day()
+    with _STATS_LOCK:
+        # Preserve compatibility with integrations that may have replaced the
+        # old two-key STATS mapping during runtime or in a test fixture.
+        for key, value in _empty_stats().items():
+            STATS.setdefault(key, value)
+        STATS["calls"] += 1
+        STATS["tokens"] += tokens
+        if estimated:
+            STATS["estimated_tokens"] += tokens
+        daily = STATS["daily"]
+        if daily.get("day") != day:
+            daily = {"day": day, "calls": 0, "tokens": 0, "estimated_tokens": 0}
+            STATS["daily"] = daily
+        daily["calls"] += 1
+        daily["tokens"] += tokens
+        if estimated:
+            daily["estimated_tokens"] += tokens
+        for group_name, bucket_name in (
+            ("by_provider", provider_name),
+            ("by_kind", kind_name),
+            ("by_model", model_name),
+        ):
+            group = STATS[group_name]
+            bucket = group.setdefault(bucket_name, {"calls": 0, "tokens": 0, "estimated_tokens": 0})
+            bucket["calls"] += 1
+            bucket["tokens"] += tokens
+            if estimated:
+                bucket["estimated_tokens"] += tokens
 
 
 def grok_chat(contents, system_instruction: Optional[str] = None,
-              model: Optional[str] = None, timeout: float = 60.0) -> _TextResp:
+              model: Optional[str] = None, timeout: float = 60.0,
+              workload_kind: str | None = None) -> _TextResp:
     """Single-turn text generation via Groq chat-completions API.
 
     Groq is OpenAI-compatible: POST {base}/chat/completions with
@@ -295,7 +399,8 @@ def grok_chat(contents, system_instruction: Optional[str] = None,
         text = data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
         raise _GrokError(f"Unexpected Groq response shape: {e}") from e
-    _record_stats(data, chars=len(text))
+    _record_stats(data, chars=len(text), provider="groq",
+                  kind=workload_kind or current_usage_kind(), model=mdl)
     return _TextResp(text, raw=data)
 
 
@@ -309,21 +414,21 @@ def brain_generate(kind: str, model: str, contents,
                           agent never stalls (zero-harm fallback).
     Returns an object with `.text`.
     """
-    if route(kind) == "groq":
-        try:
-            return grok_chat(contents, system_instruction=system_instruction)
-        except Exception as e:
-            print(f"[Providers] ⚠️ Groq {kind} failed → Google fallback: {e}")
-    from api_keys import generate_text
-    out = generate_text(model, contents, system_instruction=system_instruction)
+    token = _USAGE_KIND.set(str(kind or "other"))
     try:
-        _txt = getattr(out, "text", "") or ""
-        _raw = getattr(out, "raw", None)
-        _record_stats(_raw if isinstance(_raw, dict) else None,
-                      chars=len(_txt))
-    except Exception:
-        pass
-    return out
+        if route(kind) == "groq":
+            try:
+                return grok_chat(
+                    contents,
+                    system_instruction=system_instruction,
+                    workload_kind=kind,
+                )
+            except Exception as e:
+                print(f"[Providers] ⚠️ Groq {kind} failed → Google fallback: {e}")
+        from api_keys import generate_text
+        return generate_text(model, contents, system_instruction=system_instruction)
+    finally:
+        _USAGE_KIND.reset(token)
 
 
 def status_summary() -> dict:

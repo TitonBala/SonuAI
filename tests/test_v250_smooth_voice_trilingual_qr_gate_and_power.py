@@ -73,7 +73,12 @@ def test_v250_quiet_mobile_voice_boost_gapless_stream_and_4g_burst_slicing(tmp_p
         set_audio_levels=lambda **_k: None,
     )
 
-    with patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge):
+    with (
+        patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge),
+        patch("core.privacy.is_enabled", side_effect=lambda control: control == "microphone"),
+    ):
+        # Test fixtures must explicitly opt into microphone capture; production
+        # defaults are OFF until the user enables the control.
         # 1. Quiet phone speech (amp=115 -> raw RMS ~81, previously dropped below 235!)
         #    MUST be auto-boosted 1.65x -> RMS ~134 and immediately lock to "mobile"!
         quiet_voice = _sine_pcm16(16000, 0.10, amp=115)

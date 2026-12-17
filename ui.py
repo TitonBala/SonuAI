@@ -1,10 +1,21 @@
+from __future__ import annotations
+
 from core.storage.paths import get_config_dir, get_log_dir, get_state_dir
 from core.version import __version__ as APP_VERSION
 import os, json, time, math, random, threading
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:
+    # Keep non-UI modules/tests importable on headless Python builds. The desktop
+    # window still fails explicitly at construction when Tcl/Tk is unavailable.
+    tk = None
 import icons as _icons
 from collections import deque
-from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+try:
+    from PIL import ImageTk
+except Exception:
+    ImageTk = None
 import sys
 from pathlib import Path
 from vision.arcade import VisionArcade
@@ -179,6 +190,11 @@ def _save_theme_name(name: str) -> None:
 
 class SonuAIUI:
     def __init__(self, face_path, size=None):
+        if tk is None or ImageTk is None:
+            raise RuntimeError(
+                "SonuAI desktop UI requires Python with Tcl/Tk support; "
+                "install the OS Tk package and rerun the app."
+            )
         self._face_path = str(face_path or "")
         self.face_path = self._face_path
         self._proj_pulse_phase = 0
@@ -4541,7 +4557,7 @@ class SonuAIUI:
             ).pack(fill="x", anchor="w")
             tk.Label(
                 row, text=description, bg=col["panel"], fg=col["dim"],
-                font=("Segoe UI", 8), wraplength=355, justify="left", anchor="w",
+                font=("Segoe UI", 9), wraplength=355, justify="left", anchor="w",
             ).pack(fill="x", padx=(22, 0), pady=(0, 1))
 
         capture = _section(left, "Device capture")
@@ -4570,7 +4586,7 @@ class SonuAIUI:
         tk.Label(
             transmission,
             text="Voice chat sends audio only after microphone opt-in. Cloud vision gates captured or uploaded source images. Prompt-only image generation remains available on explicit request; only its text prompt is sent to the configured image provider.",
-            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=375, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 7))
 
@@ -4591,7 +4607,7 @@ class SonuAIUI:
         ).pack(side="left")
         self._privacy_save_status = tk.Label(
             status_row, text="", bg=col["panel"], fg=col["green"],
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 9),
         )
         self._privacy_save_status.pack(side="right")
         self._refresh_privacy_status()

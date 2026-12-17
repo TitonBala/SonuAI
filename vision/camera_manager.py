@@ -16,12 +16,19 @@ class CameraConfig:
     fps: int = 30
     backend: int | None = None
 
+    def __post_init__(self) -> None:
+        self.index = max(0, int(self.index))
+        self.width = max(160, min(3840, int(self.width)))
+        self.height = max(120, min(2160, int(self.height)))
+        self.fps = max(1, min(60, int(self.fps)))
+
 
 @dataclass(slots=True)
 class FramePacket:
     frame: Any
     sequence: int
     timestamp: float
+    source: str | None = None
 
 
 class CameraManager:
@@ -52,8 +59,22 @@ class CameraManager:
     def error(self) -> str | None:
         return self._error
 
+    @staticmethod
+    def _camera_consent_enabled() -> bool:
+        try:
+            from core.privacy import is_enabled
+
+            return bool(is_enabled("camera"))
+        except Exception:
+            return False
+
     def start(self, on_frame: Callable[[FramePacket], None] | None = None) -> bool:
-        """Start capture and wait up to 10s for Windows DSHOW/MSMF webcam hardware warmup."""
+        """Start only after explicit camera opt-in; wait for hardware warmup."""
+        if not self._camera_consent_enabled():
+            self.stop()
+            self._error = "Camera capture is disabled in Privacy settings"
+            self._ready.set()
+            return False
         if self.is_running:
             return True
         self._stop.clear()
@@ -71,6 +92,8 @@ class CameraManager:
 
     def stop(self, timeout: float = 2.0) -> None:
         self._stop.set()
+        with self._lock:
+            self._latest = None
         thread = self._thread
         if thread and thread.is_alive():
             thread.join(timeout=timeout)
@@ -81,8 +104,40 @@ class CameraManager:
         with self._lock:
             return self._latest
 
+    def status(self, max_frame_age_seconds: float = 5.0) -> dict[str, Any]:
+        """Return capture health without exposing or retaining frame contents."""
+        packet = None
+        age = None
+        if not self._camera_consent_enabled():
+            state = "waiting_permission"
+        elif self._error:
+            state = "error"
+        elif not self.is_running:
+            state = "disabled"
+        else:
+            packet = self.latest()
+            if packet is None:
+                state = "no_frame"
+            else:
+                try:
+                    age = max(0.0, time.time() - float(packet.timestamp))
+                    state = "stale" if age > max(0.0, float(max_frame_age_seconds)) else "ready"
+                except (TypeError, ValueError, OverflowError):
+                    state = "stale"
+        return {
+            "state": state,
+            "running": self.is_running,
+            "last_sequence": packet.sequence if packet is not None else None,
+            "frame_age_seconds": age,
+            "error": self._error,
+        }
+
     def _capture_loop(self, on_frame: Callable[[FramePacket], None] | None) -> None:
         try:
+            if not self._camera_consent_enabled():
+                self._error = "Camera consent could not be verified"
+                self._ready.set()
+                return
             import sys
             import cv2
 
@@ -129,7 +184,15 @@ class CameraManager:
                 for _ in range(22):
                     if self._stop.is_set():
                         break
+                    if not self._camera_consent_enabled():
+                        self._error = "Camera consent was revoked"
+                        self._stop.set()
+                        break
                     ok_probe, frm = cap.read()
+                    if not self._camera_consent_enabled():
+                        self._error = "Camera consent was revoked"
+                        self._stop.set()
+                        break
                     if ok_probe and frm is not None and getattr(frm, "size", 0) > 0:
                         got_frame = frm
                         try:
@@ -169,19 +232,35 @@ class CameraManager:
                 return
 
             self._capture = opened_cap
+            if not self._camera_consent_enabled():
+                self._error = "Camera consent was revoked"
+                self._ready.set()
+                return
             if first_frame is not None:
                 self._sequence += 1
-                pkt0 = FramePacket(first_frame, self._sequence, time.time())
+                pkt0 = FramePacket(first_frame, self._sequence, time.time(), source="camera")
                 with self._lock:
                     self._latest = pkt0
             self._ready.set()
             while not self._stop.is_set():
+                if not self._camera_consent_enabled():
+                    self._error = "Camera consent was revoked"
+                    with self._lock:
+                        self._latest = None
+                    self._stop.set()
+                    break
                 ok, frame = self._capture.read()
+                if not self._camera_consent_enabled():
+                    self._error = "Camera consent was revoked"
+                    with self._lock:
+                        self._latest = None
+                    self._stop.set()
+                    break
                 if not ok:
                     time.sleep(0.02)
                     continue
                 self._sequence += 1
-                packet = FramePacket(frame, self._sequence, time.time())
+                packet = FramePacket(frame, self._sequence, time.time(), source="camera")
                 with self._lock:
                     self._latest = packet
                 if on_frame:

@@ -336,6 +336,7 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                 _require_visual_source_consent(source)
                 resp = client.models.generate_content(
                     model=m, contents=contents)
+                _record_provider_usage(resp, provider="google", kind="vision", model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -367,8 +368,10 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                         http_options={"api_version": "v1beta", "timeout": 7500},
                     )
                     _require_visual_source_consent(source)
-                    return client.models.generate_content(
+                    resp = client.models.generate_content(
                         model=m, contents=contents)
+                    _record_provider_usage(resp, provider="google", kind="vision", model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
                     if _is_invalid_key_error(e):
@@ -421,6 +424,10 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                             j = json.loads(r.read().decode("utf-8", errors="replace"))
                         ans = (((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                         if ans:
+                            _record_provider_usage(
+                                j, provider="groq", kind="vision",
+                                model=g_vis_model, chars=len(ans),
+                            )
                             class _GroqVisionResp:
                                 def __init__(self, t: str):
                                     self.text = t
@@ -486,6 +493,7 @@ async def aio_generate(model, contents, config=None, api_version=None):
                         use_cfg = None
                 resp = await client.aio.models.generate_content(
                     model=m, contents=use_contents, config=use_cfg)
+                _record_provider_usage(resp, provider="google", kind=None, model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -512,8 +520,10 @@ async def aio_generate(model, contents, config=None, api_version=None):
                 try:
                     kwargs = {"http_options": {"api_version": api_version}} if api_version else {}
                     client = genai.Client(api_key=k, **kwargs)
-                    return await client.aio.models.generate_content(
+                    resp = await client.aio.models.generate_content(
                         model=m, contents=contents, config=config)
+                    _record_provider_usage(resp, provider="google", kind=None, model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
     raise last_err
@@ -526,6 +536,27 @@ def generate_text(model, contents, system_instruction=None):
         from google.genai import types as gtypes
         config = gtypes.GenerateContentConfig(system_instruction=system_instruction)
     return generate_with_retry(model, contents, config=config)
+
+
+def _record_provider_usage(response, *, provider: str, kind: str | None,
+                           model: str, chars: int | None = None) -> None:
+    """Best-effort, content-free usage accounting shared with the provider router."""
+    try:
+        import providers as _providers
+
+        if chars is None:
+            text = getattr(response, "text", "") or ""
+            chars = len(text)
+        _providers._record_stats(
+            response,
+            chars=chars,
+            provider=provider,
+            kind=kind or _providers.current_usage_kind(),
+            model=model,
+        )
+    except Exception:
+        # Telemetry must never turn a successful provider response into a failure.
+        pass
 
 
 def generate_with_retry(model, contents, config=None, api_version=None):
@@ -556,6 +587,7 @@ def generate_with_retry(model, contents, config=None, api_version=None):
                         use_cfg = None
                 resp = client.models.generate_content(
                     model=m, contents=use_contents, config=use_cfg)
+                _record_provider_usage(resp, provider="google", kind=None, model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -591,8 +623,10 @@ def generate_with_retry(model, contents, config=None, api_version=None):
                         if sys_inst and isinstance(contents, str):
                             use_contents = f"{sys_inst}\n\n{contents}"
                             use_cfg = None
-                    return client.models.generate_content(
+                    resp = client.models.generate_content(
                         model=m, contents=use_contents, config=use_cfg)
+                    _record_provider_usage(resp, provider="google", kind=None, model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
     raise last_err
