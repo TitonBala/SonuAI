@@ -372,7 +372,7 @@ def _analyze_image_text(
     image_bytes: bytes,
     mime_type: str,
     user_text: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.8-flash",
     angle: str = "screen",
 ) -> str:
     """Synchronous vision: send image + question to Gemini, return the text answer.
@@ -429,7 +429,7 @@ def _analyze_image_text(
     contents.append(prompt)
     try:
         resp = vision_generate(
-            model, contents, fallback_model="gemini-2.5-flash")
+            model, contents, fallback_model="gemini-3.6-flash")
         text = (resp.text or "").strip()
         if not text:
             return "I looked at the image but couldn't make out an answer, sir."

@@ -9,12 +9,15 @@ User Architectural Mandate:
     5. Pure Office Document Specialist (`media_apk_engine.py`)
     6. Dedicated Social Media Campaign Agent (`social_agent.py`)
     7–12. Software & Android APK 6-Agent Team (`Planner`, `Coder`, `Builder/APK`, `Reviewer`, `Fixer`, `Reporter` in `projects.py`)
-  MUST share and execute exclusively through the Dual Project API Engine:
+  Use the Dual Project API Engine as the primary route:
     • OpenRouter (`https://openrouter.ai/api/v1` — DPAPI-secured key in `config/project_providers.json`)
     • FreeLLMAPI (`http://127.0.0.1:31415/v1` or configured endpoint — DPAPI-secured key in `config/project_providers.json`)
 
-  Main Sonu's Live Voice/Vision Gemini API quota (`config/api_keys.json`) is kept 100% untouched
-  by Project Studio agents! Zero Local LLM weights, Zero Offline TTS, Zero Bloat.
+  OpenRouter + FreeLLMAPI are the primary Project Studio providers. Resilience paths may
+  also use the configured Groq key and, when needed, the shared Google Gemini key pool
+  (`config/api_keys.json`); native Gemini/Imagen image generation is also supported.
+  Therefore Studio Gemini requests can consume quota shared with Live Voice/Vision — this
+  module does not guarantee quota isolation. Zero Local LLM weights, Zero Offline TTS, Zero Bloat.
 """
 from __future__ import annotations
 
@@ -347,7 +350,7 @@ def _try_brain_pool_studio_fallback(
             for gkey in keys[:3]:
                 try:
                     client = genai.Client(api_key=gkey)
-                    for gm in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+                    for gm in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
                         try:
                             cfg_obj = _gtypes.GenerateContentConfig(
                                 system_instruction=system,
@@ -980,7 +983,7 @@ def analyze_reference_image_for_studio(
                     try:
                         client = genai.Client(api_key=gkey)
                         img_part = _gtypes.Part.from_bytes(data=norm_bytes, mime_type=norm_mime)
-                        for gm in ("gemini-2.5-flash",):
+                        for gm in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"):
                             if not _cloud_vision_enabled():
                                 break
                             try:

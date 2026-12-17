@@ -1,4 +1,4 @@
-from core.storage.paths import get_config_dir, get_state_dir
+from core.storage.paths import get_config_dir, get_log_dir, get_state_dir
 from core.version import __version__ as APP_VERSION
 import os, json, time, math, random, threading
 import tkinter as tk
@@ -2023,13 +2023,17 @@ class SonuAIUI:
                 _plog("❌ No API key saved — open Settings → 5 · Project AI provider "
                       "(or add a free Gemini API key) first.")
                 return
-            _plog(f"▶ {dom_spec['team_name']} started — Strict Domain Isolation active")
-            mod.start_project_build(
+            build_result = mod.start_project_build(
                 dict(it),
                 ui=self,
                 done_cb=lambda _res: self._safe_ui(lambda: (self._project_refresh(), self._project_detail())),
                 wait=False,
             )
+            if build_result.get("clarification_required"):
+                # start_project_build has already surfaced the full question in
+                # chat and this project's log; do not claim the build started.
+                return
+            _plog(f"▶ {dom_spec['team_name']} started — Strict Domain Isolation active")
 
         def _open_deliverable():
             ok_l, msg_l = mod.launch_project_app(dict(it), ui=self)
@@ -3082,16 +3086,18 @@ class SonuAIUI:
             font=("Segoe UI", 12, "bold"),
         )
         self._chat_title.pack(side="left")
-        self._chat_subtitle = tk.Label(
-            title_row, text="· Live Duplex", bg=chat_panel, fg=col["dim"],
-            font=("Segoe UI", 8),
-        )
-        self._chat_subtitle.pack(side="left", padx=(6, 0), pady=(2, 0))
         self._chat_status_label = tk.Label(
             title_row, text="● Offline", bg=chat_panel, fg=col["dim"],
             font=("Segoe UI", 8, "bold"), anchor="e",
         )
         self._chat_status_label.pack(side="right", padx=(8, 0))
+        # Keep connection state compact on the title row and put readiness detail
+        # on its own line. This avoids a long status string colliding with the title.
+        self._chat_subtitle = tk.Label(
+            self._chat_head, text="Microphone off · Mobile not linked",
+            bg=chat_panel, fg=col["dim"], font=("Segoe UI", 8), anchor="w",
+        )
+        self._chat_subtitle.pack(fill="x", pady=(2, 0))
         self._chat_header_sep = tk.Frame(self.log_frame, bg=chat_border, height=1)
         self._chat_header_sep.pack(fill="x", padx=14, pady=(0, 1))
 
@@ -3192,6 +3198,8 @@ class SonuAIUI:
             ):
                 if widget is not None:
                     widget.configure(bg=panel)
+            if getattr(self, "_chat_subtitle", None) is not None:
+                self._chat_subtitle.configure(fg=self.col["dim"])
             if getattr(self, "_chat_header_sep", None) is not None:
                 self._chat_header_sep.configure(bg=border)
             for widget in (
@@ -3255,15 +3263,20 @@ class SonuAIUI:
             pass
 
     def _refresh_chat_status(self):
-        """Reflect live, microphone-consent, and paired-phone state without overclaiming readiness."""
+        """Show concise connection state separately from mic/mobile readiness details."""
         label = getattr(self, "_chat_status_label", None)
-        if label is None:
+        subtitle = getattr(self, "_chat_subtitle", None)
+        if label is None and subtitle is None:
             return
+
         agent_on = bool(getattr(self, "_agent_power", True))
+        connected = bool(getattr(self, "connected", False))
         if not agent_on:
             text, color = "● Agent Off", self.col["mutcol"]
+            detail = "Voice session paused while PC Agent is off"
         elif getattr(self, "connecting", False):
             text, color = "● Connecting…", self.col["acc2"]
+            detail = "Connecting to live voice session…"
         else:
             mic_ready = False
             try:
@@ -3272,16 +3285,20 @@ class SonuAIUI:
             except Exception:
                 mic_ready = False
             mobile_ready = bool(getattr(self, "_mobile_connected", False))
-            if bool(getattr(self, "connected", False)) and mic_ready and mobile_ready:
-                text, color = "● Mic & Mobile Ready", self.col["green"]
-            else:
-                link_state = "Live Duplex" if bool(getattr(self, "connected", False)) else "Offline"
-                mic_state = "Mic ready" if mic_ready else "Mic off"
-                mobile_state = "Mobile linked" if mobile_ready else "Mobile not linked"
-                text = f"● {link_state} · {mic_state} · {mobile_state}"
-                color = self.col["green"] if bool(getattr(self, "connected", False)) else self.col["dim"]
+            text = "● Connected" if connected else "● Offline"
+            color = self.col["green"] if connected else self.col["dim"]
+            mic_state = "Microphone ready" if mic_ready else "Microphone off"
+            mobile_state = "Mobile linked" if mobile_ready else "Mobile not linked"
+            detail = f"{mic_state} · {mobile_state}"
+
         try:
-            label.configure(text=text, fg=color)
+            if label is not None:
+                label.configure(text=text, fg=color)
+        except Exception:
+            pass
+        try:
+            if subtitle is not None:
+                subtitle.configure(text=detail)
         except Exception:
             pass
 
@@ -3595,6 +3612,29 @@ class SonuAIUI:
             self._populate_general_settings(left_col, right_col)
 
         _switch_tab(initial_tab if initial_tab in ("general", "telegram", "apps", "privacy") else "general")
+
+    def _open_application_logs(self):
+        """Open the per-user log directory and print its path into the transcript."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self._open_application_logs)
+            return
+        log_dir = get_log_dir(create=True)
+        try:
+            if sys.platform == "win32" and callable(getattr(os, "startfile", None)):
+                os.startfile(str(log_dir))
+            else:
+                import subprocess
+                opener = "open" if sys.platform == "darwin" else "xdg-open"
+                subprocess.Popen(
+                    [opener, str(log_dir)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            self.write_log(f"SYS: Opened application logs: {log_dir}")
+        except Exception as exc:
+            # The printed path remains actionable even on minimal desktop images
+            # that do not ship a file manager command.
+            self.write_log(f"SYS: Application log folder: {log_dir} (auto-open failed: {exc})")
 
     def _populate_general_settings(self, left_col, right_col):
         col = self.col
@@ -4157,6 +4197,13 @@ class SonuAIUI:
             fg=col["text"], activebackground=col["pri"],
             activeforeground=col["bg"], highlightthickness=1,
             highlightbackground=col["mid"]).pack(side="left", ipadx=8, ipady=1)
+        tk.Button(
+            arow, text="\U0001f4c2 Open logs",
+            command=self._open_application_logs, relief="flat", borderwidth=0,
+            cursor="hand2", font=("Segoe UI", 8, "bold"), bg=col["input"],
+            fg=col["acc2"], activebackground=col["pri"],
+            activeforeground=col["bg"], highlightthickness=1,
+            highlightbackground=col["mid"]).pack(side="left", padx=(6, 0), ipadx=4, ipady=1)
         # ── 7 · Advanced (v1.5.1) — live audio tuning, saved to config ────
         # Advanced · voice timing (v1.5.1) — applied LIVE to the session
         arow2 = tk.Frame(sec4, bg=col["panel"])

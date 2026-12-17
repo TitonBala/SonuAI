@@ -19,7 +19,7 @@ try:
 except ImportError:
     _PIL = False
 
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-3.8-flash"
 
 
 def get_base_dir() -> Path:
@@ -128,7 +128,7 @@ def _find_coordinates(image_bytes: bytes, target: str) -> tuple[int, int] | None
                 gtypes.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
                 prompt,
             ],
-            fallback_model="gemini-2.5-flash-lite",
+            fallback_model="gemini-3.6-flash",
         )
     except Exception as e:
         raise RuntimeError(f"Vision call failed: {e}")

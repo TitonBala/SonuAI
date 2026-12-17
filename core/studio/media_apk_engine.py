@@ -260,9 +260,11 @@ def _try_gemini_imagen(
     project: Optional[dict] = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> Optional[bytes]:
-    """Unified Project Studio Image Scene Generator: routes strictly through
-    `OpenRouter` + `FreeLLMAPI` (`config/project_providers.json` via `project_api_hub`),
-    keeping Main Sonu's Live Gemini API quota 100% untouched!"""
+    """Generate a text-free image through Project Studio's configured image providers.
+
+    OpenRouter/FreeLLMAPI are primary; the hub may fall back to the shared
+    Google Gemini/Imagen key pool, so this path is not quota-isolated from Live.
+    """
     clean_prompt = _sanitize_layer1_visual_prompt(prompt)
     try:
         from core.studio.project_api_hub import call_project_studio_image_gen
@@ -1953,14 +1955,16 @@ def run_video_studio_agent(
     full_v_req = full_v_text.lower()
 
     from core.studio.animation_engine import (
+        first_explicit_video_size,
         is_animation_video_requested,
-        parse_video_size_and_platform,
         render_25d_reference_parallax_frame,
         render_2d_animated_scene_frame,
     )
     from core.studio.music_composer import MUSIC_PROFILES, classify_video_music_profile
 
-    size_spec = parse_video_size_and_platform(full_v_text)
+    # A latest task can deliberately change an older saved aspect ratio.
+    # Resolve the newest explicit instruction before intro/title fallbacks.
+    size_spec = first_explicit_video_size(extra_task, intro, title)
     if size_spec["specified"]:
         out_w, out_h = int(size_spec["width"]), int(size_spec["height"])
         # Cap raw per-frame render working buffer on low-VRAM / CPU-only machines so encoding stays fast & cool,

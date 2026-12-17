@@ -58,6 +58,7 @@ class MainStageGPUAvatarAndLastJobV173Test(unittest.TestCase):
                 "status_text": "",
                 "speaking": False,
                 "record_job_duration": ui_mod.SonuAIUI.record_job_duration,
+                "_refresh_chat_status": lambda self: None,
             },
         )()
         ui_mod.SonuAIUI._set_state(dur_dummy, "THINKING")
@@ -135,8 +136,9 @@ class UniversalMessagingAndAppControlV173Test(unittest.TestCase):
         from actions import computer_control as cc
 
         vc_src = (ROOT / "actions" / "vision_click.py").read_text(encoding="utf-8")
-        self.assertNotIn("gemini-3.8-flash", vc_src)
-        self.assertEqual(vc.MODEL, "gemini-2.5-flash")
+        self.assertIn("gemini-3.8-flash", vc_src)
+        self.assertNotIn("gemini-2.5-flash", vc_src)
+        self.assertEqual(vc.MODEL, "gemini-3.8-flash")
 
         # Verify action='key' routes to _press cleanly
         with mock.patch.object(cc, "_press", return_value="Pressed: enter") as m_pk:

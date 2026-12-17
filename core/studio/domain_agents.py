@@ -80,7 +80,7 @@ DEFAULT_STUDIO_AGENT_CONFIGS: dict[str, dict[str, Any]] = {
     "social": {
         "name": "Dedicated Social Media Publishing Agent",
         "goal": "Prepare high-converting Bangla/Hindi/English social captions, hashtags, messages, emails, and folder-media post packages via Google Gemini (Primary + Vision) + Groq API, and publish ONLY after explicit user permission.",
-        "preferred_model": "gemini-2.5-flash",
+        "preferred_model": "gemini-3.8-flash",
         "provider_hub": "google+groq",
         "temperature": 0.6,
         "gpu_required": False,

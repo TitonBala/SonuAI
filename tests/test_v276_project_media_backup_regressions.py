@@ -204,14 +204,15 @@ def test_hotkeys_alias_preserves_dispatch_and_dangerous_key_safeguard(monkeypatc
     ) == safety.Risk.HIGH
 
 
-def test_vision_fallback_chain_skips_retired_flash_lite():
+def test_vision_fallback_chain_skips_legacy_flash_models():
     import api_keys
 
     chain = api_keys._expand_vision_model_chain(
-        "gemini-2.5-flash-lite", fallback_model="gemini-2.5-flash-lite"
+        "gemini-2.5-flash", fallback_model="gemini-2.5-flash-lite"
     )
-    assert chain
-    assert chain[0] == "gemini-2.5-flash"
+    assert chain[:2] == ["gemini-3.8-flash", "gemini-3.6-flash"]
+    assert "gemini-3.5-flash-lite" in chain
+    assert "gemini-2.5-flash" not in chain
     assert "gemini-2.5-flash-lite" not in chain
 
 
@@ -246,13 +247,13 @@ def test_live_save_memory_tool_surfaces_backup_failure(monkeypatch):
     assert "test backup permission failure" in response.response["result"]
 
 
-def test_studio_reference_vision_path_skips_retired_flash_lite():
+def test_studio_reference_vision_path_uses_current_multimodal_models():
     source = (Path(__file__).resolve().parents[1] / "core" / "studio" / "project_api_hub.py").read_text(
         encoding="utf-8"
     )
     vision_path = source.split("def analyze_reference_image_for_studio", 1)[1].split("\ndef ", 1)[0]
-    assert 'for gm in ("gemini-2.5-flash",)' in vision_path
-    assert "gemini-2.5-flash-lite" not in vision_path
+    assert 'for gm in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")' in vision_path
+    assert "gemini-2.5-flash" not in vision_path
 
 
 def test_screen_watch_timeout_constant_prevents_unawaited_send_coroutine():

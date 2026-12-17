@@ -104,6 +104,21 @@ def parse_video_size_and_platform(text: str) -> dict[str, Any]:
     }
 
 
+def first_explicit_video_size(*texts: str) -> dict[str, Any]:
+    """Return the first explicit target found in priority-ordered text fields.
+
+    Project update tasks are passed before older intro/title text so a new
+    requested ratio overrides a saved format instead of being shadowed by it.
+    """
+    for text in texts:
+        if not str(text or "").strip():
+            continue
+        result = parse_video_size_and_platform(str(text))
+        if result["specified"]:
+            return result
+    return parse_video_size_and_platform("")
+
+
 def is_animation_video_requested(text: str) -> bool:
     """Return True when the user asks for an animated / cartoon / motion-graphics video."""
     low = (text or "").lower()

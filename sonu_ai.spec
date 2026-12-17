@@ -84,7 +84,7 @@ for _pkg in (
     "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
     "edge_tts", "aiohttp", "imageio_ffmpeg",
     "playwright", "openwakeword", "mediapipe",
-    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice",
+    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
     "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf",

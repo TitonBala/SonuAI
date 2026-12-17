@@ -191,9 +191,10 @@ def _expand_model_chain(model: str, fallback_model: str | None = None,
     """Build an ordered high-quota free-tier fallback chain.
 
     On Google AI Studio Free Tier (Dec 2026):
-      - gemini-3.8-flash / gemini-3.6-flash: 20 RPD
-      - gemini-3.5-flash-lite / gemini-3.1-flash-lite: 500 RPD each
-      - gemini-2.5-flash / gemini-2.5-flash-lite: independent free quotas
+      - gemini-3.8-flash / gemini-3.6-flash are current multimodal Flash models
+      - gemini-3.5-flash-lite / gemini-3.1-flash-lite are high-quota multimodal fallbacks
+      - legacy 2.5 IDs remain for text compatibility; 2.5 Flash is deprecated and
+        Flash-Lite access is restricted for new accounts. The vision chain filters both.
       - gemma-4-31b-it: 14,400 RPD (text-only, no native tool declarations)
     Quota is enforced PER MODEL, so falling over across models prevents 429 walls.
     """
@@ -252,29 +253,34 @@ def _require_cloud_vision_consent() -> None:
         ) from exc
 
 
-_RETIRED_VISION_MODELS = frozenset({"gemini-2.5-flash-lite"})
+_UNAVAILABLE_TO_NEW_VISION_ACCOUNTS = frozenset({
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+})
+_VISION_PRIMARY_MODEL = "gemini-3.8-flash"
+_VISION_FALLBACK_MODELS = ("gemini-3.6-flash",)
 
 
 def _expand_vision_model_chain(model, fallback_model=None) -> list[str]:
-    """Return a vision-capable fallback chain without the retired 2.5 Flash-Lite ID.
+    """Build an image-capable chain that works for new Google AI Studio accounts.
 
-    The Windows runtime log recorded a 404 for `gemini-2.5-flash-lite` on a new
-    account. Keep the supported Flash model first and never retry that retired
-    ID through an explicit primary or fallback argument.
+    The supplied Windows logs show 404s for both Gemini 2.5 Flash model IDs:
+    2.5 Flash is deprecated, and 2.5 Flash-Lite is restricted for new accounts.
+    Prefer current stable multimodal models, then retain any eligible caller
+    preference and the supported Lite fallbacks from the shared model chain.
     """
     raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
     seq: list[str] = []
-    # The 2.5 Flash vision endpoint is the known-good baseline. Other 3.x lite
-    # aliases remain opt-in only because their multimodal availability varies.
-    for cand_m in ["gemini-2.5-flash", *raw_seq]:
+    for cand_m in [_VISION_PRIMARY_MODEL, *_VISION_FALLBACK_MODELS, *raw_seq]:
         if not cand_m:
             continue
-        resolved = _RESOLVED_MODELS.get(cand_m, cand_m)
-        if cand_m in _RETIRED_VISION_MODELS and resolved == cand_m:
+        resolved = str(_RESOLVED_MODELS.get(cand_m, cand_m) or "").strip()
+        if not resolved:
             continue
-        if resolved in _RETIRED_VISION_MODELS or resolved in seq:
-            continue
-        if resolved in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") and resolved != model:
+        # SDK responses may spell the same model as either `gemini-…` or
+        # `models/gemini-…`; normalize only for the availability check.
+        model_id = resolved.rsplit("/", 1)[-1]
+        if model_id in _UNAVAILABLE_TO_NEW_VISION_ACCOUNTS or resolved in seq:
             continue
         seq.append(resolved)
     return seq
