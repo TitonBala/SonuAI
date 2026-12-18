@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections import deque
 from pathlib import Path
 
+import pytest
+
 import actions.computer_settings as cs
 import actions.file_controller as fc
 import actions.screen_processor as sp
@@ -155,7 +157,16 @@ def test_working_memory_records_tool_actions_into_rolling_digest():
 
 
 def test_live_tkinter_projects_window_renders_only_image_agents_and_ready_badge(tmp_path: Path, monkeypatch):
-    import tkinter as tk
+    try:
+        import tkinter as tk
+    except ImportError as exc:
+        pytest.skip(f"Python Tcl/Tk bindings are not installed: {exc}")
+    try:
+        probe = tk.Tk()
+        probe.withdraw()
+        probe.destroy()
+    except Exception as exc:
+        pytest.skip(f"Tk display is unavailable: {exc}")
     from ui import SonuAIUI
 
     proj_file = tmp_path / "projects.json"

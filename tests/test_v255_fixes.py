@@ -41,6 +41,12 @@ def test_v255_mobile_header_large_avatar_and_live_screen_transport():
     assert "/api/mobile/pc_screen_frame?fmt=json&ts=" in svc_java
     assert '"pc_screen_frame".equals(tp)' in svc_java
     assert "req_pc_screen" in svc_java
+    assert "int screenWidth = fastWifi ? 1280 : (constrained ? 960 : 1120);" in svc_java
+    assert "int screenQuality = fastWifi ? 78 : (constrained ? 66 : 72);" in svc_java
+    assert "max_width" in svc_java and "screenQuality" in svc_java
+
+    assert 'fastWifiScreen ? 360L : 900L' in main_java
+    assert "data-saving on mobile data" in main_java
 
 
 def test_v255_pc_screen_frame_binary_and_json_endpoints(tmp_path):
@@ -53,10 +59,10 @@ def test_v255_pc_screen_frame_binary_and_json_endpoints(tmp_path):
     port = bridge.start(preferred_port=0)
     try:
         tok = bridge.pair_token
-        with patch.object(bridge, "capture_pc_screen_jpeg", return_value=fake_jpg):
-            # 1. Binary JPEG mode
+        with patch.object(bridge, "capture_pc_screen_jpeg", return_value=fake_jpg) as capture_mock:
+            # 1. Binary JPEG mode with an explicit HD profile
             req_bin = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/mobile/pc_screen_frame?ts=123",
+                f"http://127.0.0.1:{port}/api/mobile/pc_screen_frame?ts=123&w=1440&q=88",
                 headers={"X-Sonu-Token": tok, "X-Sonu-Device": "dev_test_1"},
             )
             with urllib.request.urlopen(req_bin, timeout=4) as resp:
@@ -64,16 +70,47 @@ def test_v255_pc_screen_frame_binary_and_json_endpoints(tmp_path):
                 assert "image/jpeg" in resp.headers.get("Content-Type", "")
                 raw = resp.read()
                 assert raw == fake_jpg
+                capture_mock.assert_called_with(max_width=1440, quality=88)
 
             # 2. JSON Base64 fallback mode (for Cloudflare Tunnel / proxy safety)
             req_js = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/mobile/pc_screen_frame?fmt=json&ts=124",
+                f"http://127.0.0.1:{port}/api/mobile/pc_screen_frame?fmt=json&ts=124&w=960&q=66",
                 headers={"X-Sonu-Token": tok, "X-Sonu-Device": "dev_test_1"},
             )
             with urllib.request.urlopen(req_js, timeout=4) as resp2:
                 data = json.loads(resp2.read().decode("utf-8"))
                 assert data["ok"] is True
                 assert base64.b64decode(data["jpeg_b64"]) == fake_jpg
+                capture_mock.assert_called_with(max_width=960, quality=66)
+    finally:
+        bridge.stop()
+
+
+def test_v276_pc_screen_capture_bounds_resolution_quality_and_profile_cache(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    from PIL import Image, ImageGrab
+    import core.mobile.mobile_bridge as mobile_bridge
+
+    bridge = mobile_bridge.SonuMobileBridge(config_path=tmp_path / "screen_profile.json")
+    noisy_screen = Image.effect_noise((1920, 1080), 80).convert("RGB")
+    monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda control: control == "screen")
+    monkeypatch.setitem(sys.modules, "mss", None)
+    monkeypatch.setattr(ImageGrab, "grab", lambda: noisy_screen.copy())
+    try:
+        # Requested dimensions/quality are bounded before encoding; profiles do
+        # not accidentally reuse the prior lower-resolution JPEG cache entry.
+        hd_frame = bridge.capture_pc_screen_jpeg(max_width=5000, quality=1000)
+        with Image.open(io.BytesIO(hd_frame)) as hd_img:
+            assert hd_img.size == (1600, 900)
+        assert bridge._pc_screen_cache_profile == (1600, 88)
+
+        efficient_frame = bridge.capture_pc_screen_jpeg(max_width=5000, quality=45)
+        with Image.open(io.BytesIO(efficient_frame)) as efficient_img:
+            assert efficient_img.size == (1600, 900)
+        assert bridge._pc_screen_cache_profile == (1600, 45)
+        assert len(hd_frame) > len(efficient_frame)
     finally:
         bridge.stop()
 

@@ -223,6 +223,17 @@ def _default_profile() -> dict:
         "wizard_completed": False,
         "language": DEFAULT_LANG,            # हिन्दी — always the fallback
         "active_character": CHARACTER_IDS[0],
+        # Data collection/capture is opt-in on a fresh profile. Existing files
+        # with explicit values are merged below and keep their prior choices.
+        "privacy_microphone_enabled": False,
+        "privacy_screen_visible": False,
+        "privacy_camera_enabled": False,
+        "privacy_cloud_vision_enabled": False,
+        "privacy_cloud_memory_enabled": False,
+        "privacy_memory_capture_enabled": False,
+        "privacy_pc_inventory_enabled": False,
+        "privacy_notifications_enabled": False,
+        "privacy_proactive_enabled": False,
         "user": {"name": "", "age": ""},
         "created_at": "",
     }

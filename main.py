@@ -9,6 +9,11 @@ import time
 import traceback
 from pathlib import Path
 
+from actions.studio_action_manifest import (
+    IMAGE_EDITOR_PUBLIC_ACTIONS,
+    VIDEO_EDITOR_PUBLIC_ACTIONS,
+)
+
 # Frozen EXE shadow guard: ensure compiled PYZ modules always precede any
 # stray legacy `.py` files left in the install directory from older versions.
 if getattr(sys, "frozen", False):
@@ -163,7 +168,13 @@ TG_VOICE_KEYBOARD = None  # built after VOICE_NAMES is defined below
 
 
 def _take_screenshot_bytes() -> bytes | None:
-    """Capture the whole screen as PNG bytes (for /screenshot)."""
+    """Capture the whole screen as PNG bytes only after explicit screen opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return None
+    except Exception:
+        return None
     try:
         import io
         import pyautogui
@@ -179,6 +190,7 @@ CHUNK_SIZE          = 1024
 ECHO_TAIL_S         = 0.85  # mic silence after physical speaker finish
 ECHO_TAIL_S_FAST    = 0.58  # fast-handoff laptop-safe tail (Settings §7, default)
 SCREEN_WATCH_S      = 2.5   # live-screen frame every N seconds (agent ON)
+FRAME_TIMEOUT_S     = 8.0   # Live video-send deadline; must exist before send coroutine creation
 SCREEN_WATCH_WIDTH  = 1280  # HD downscale width for live frames
 SCREEN_WATCH_Q      = 72    # crisp JPEG quality for live frames
                             # (echo drain — v1.5.1: 1.0 s swallowed the
@@ -388,24 +400,88 @@ def _load_system_prompt() -> str:
 _last_memory_input = ""
 _memory_lock       = threading.Lock()
 _memory_running    = False
+_memory_consent_epoch = 0
 _memory_queue: deque[tuple[str, str]] = deque(maxlen=8)
+
+
+def _automatic_memory_enabled() -> bool:
+    """Whether automatic local memory collection is explicitly enabled."""
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("memory")
+    except Exception:
+        return False
+
+
+def _cloud_memory_enabled() -> bool:
+    """Whether memory excerpts/facts may be sent to the configured AI provider."""
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("cloud_memory")
+    except Exception:
+        return False
+
+
+def _memory_work_allowed(epoch: int) -> bool:
+    """Reject stale or unconsented provider extraction, including off/on races."""
+    if not _automatic_memory_enabled() or not _cloud_memory_enabled():
+        return False
+    with _memory_lock:
+        return int(epoch) == _memory_consent_epoch
+
+
+def _revoke_automatic_memory_work() -> None:
+    """Drop queued input and invalidate any remote extraction already in flight."""
+    global _memory_consent_epoch
+    with _memory_lock:
+        _memory_consent_epoch += 1
+        _memory_queue.clear()
+
+
+def _persist_automatic_memory(data: dict, context_snippet: str, epoch: int) -> bool:
+    """Persist extracted facts only while both memory and provider consent remain valid."""
+    if not data:
+        return False
+    with _memory_lock:
+        if (
+            int(epoch) != _memory_consent_epoch
+            or not _automatic_memory_enabled()
+            or not _cloud_memory_enabled()
+        ):
+            return False
+        update_memory(data, context_snippet=context_snippet)
+        return True
 
 
 def _drain_memory_queue() -> None:
     global _memory_running
     while True:
+        if not _automatic_memory_enabled() or not _cloud_memory_enabled():
+            _revoke_automatic_memory_work()
+            with _memory_lock:
+                _memory_running = False
+            return
         with _memory_lock:
             if not _memory_queue:
                 _memory_running = False
                 return
             u_txt, a_txt = _memory_queue.popleft()
+            work_epoch = _memory_consent_epoch
         try:
+            if not _memory_work_allowed(work_epoch):
+                continue
             api_key = _get_api_key()
-            if not should_extract_memory(u_txt, a_txt, api_key):
+            if not _memory_work_allowed(work_epoch):
+                continue
+            should_extract = should_extract_memory(u_txt, a_txt, api_key)
+            # Stage 1 may make a remote request. Recheck both consent and its
+            # generation before starting the second remote extraction call.
+            if not should_extract or not _memory_work_allowed(work_epoch):
                 continue
             data = extract_memory(u_txt, a_txt, api_key)
-            if data:
-                update_memory(data, context_snippet=u_txt[:220])
+            # An in-flight provider request cannot be cancelled, but revoked or
+            # stale work can never continue to another stage or be persisted.
+            if _persist_automatic_memory(data, u_txt[:220], work_epoch):
                 print(f"[Memory] ✅ {list(data.keys())}")
         except Exception as e:
             if "429" not in str(e):
@@ -413,16 +489,23 @@ def _drain_memory_queue() -> None:
 
 
 def _update_memory_async(user_text: str, assistant_text: str) -> None:
-    global _last_memory_input, _memory_running
+    global _last_memory_input, _memory_running, _memory_consent_epoch
 
     user_text      = (user_text or "").strip()
     assistant_text = (assistant_text or "").strip()
+    if not _automatic_memory_enabled() or not _cloud_memory_enabled():
+        _revoke_automatic_memory_work()
+        return
 
     if len(user_text) < 4 or user_text == _last_memory_input:
         return
 
     _last_memory_input = user_text
     with _memory_lock:
+        if not _automatic_memory_enabled() or not _cloud_memory_enabled():
+            _memory_consent_epoch += 1
+            _memory_queue.clear()
+            return
         _memory_queue.append((user_text, assistant_text))
         if _memory_running:
             return
@@ -698,15 +781,13 @@ TOOL_DECLARATIONS = [
     {
         "name": "image_editor",
         "description": (
-            "Professional GPU-accelerated Image Studio, Editor & Luxury Brand Logo Generator. "
-            "Actions: generate (AI Flux/Gemini HD scene), create_logo (vector SVG + 1024px transparent PNG kit), "
-            "beauty_retouch, color_grade (12 33^3 3D LUTs), remove_background (transparent PNG cutout), "
-            "upscale_sharpen (2x/4x GPU), crop_resize (1:1, 9:16, 16:9, 4:5), add_typography."
+            "Image editing and logo tools. Current routed actions: "
+            + ", ".join(IMAGE_EDITOR_PUBLIC_ACTIONS) + "."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":        {"type": "STRING", "description": "generate | create_logo | beauty_retouch | color_grade | remove_background | upscale_sharpen | crop_resize | add_typography"},
+                "action":        {"type": "STRING", "description": " | ".join(IMAGE_EDITOR_PUBLIC_ACTIONS)},
                 "image_path":    {"type": "STRING", "description": "Source image path for editing"},
                 "output_path":   {"type": "STRING", "description": "Optional output file/folder path"},
                 "prompt":        {"type": "STRING", "description": "Detailed visual prompt or style instruction"},
@@ -722,14 +803,13 @@ TOOL_DECLARATIONS = [
     {
         "name": "video_editor",
         "description": (
-            "Professional GPU-accelerated Video Editor (`h264_amf`/`nvenc`/`qsv`) & Cross-Agent Studio. "
-            "Actions: create_video (multi-scene GPU video collaborating with Image Agent for custom B-roll & logos), "
-            "trim, merge, reframe_9_16 (TikTok/Reels vertical glass layout), speed_ramp, color_grade_lut, extract_audio."
+            "Video editing and project-build tools. Current routed actions: "
+            + ", ".join(VIDEO_EDITOR_PUBLIC_ACTIONS) + "."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "create_video | trim | merge | reframe_9_16 | speed_ramp | color_grade_lut | extract_audio"},
+                "action":      {"type": "STRING", "description": " | ".join(VIDEO_EDITOR_PUBLIC_ACTIONS)},
                 "video_path":  {"type": "STRING", "description": "Source video path (or reference image for create_video)"},
                 "output_path": {"type": "STRING", "description": "Optional output .mp4/.mp3 path"},
                 "title":       {"type": "STRING", "description": "Title for create_video"},
@@ -972,7 +1052,7 @@ TOOL_DECLARATIONS = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
+                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey (or hotkeys) | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
                 "text":        {"type": "STRING", "description": "Text to type or paste"},
                 "x":           {"type": "INTEGER", "description": "X coordinate"},
                 "y":           {"type": "INTEGER", "description": "Y coordinate"},
@@ -1176,6 +1256,22 @@ TOOL_DECLARATIONS = [
                 "value": {"type": "STRING", "description": "Concise value in English (e.g. Alex, pizza, older sister)"},
             },
             "required": ["category", "key", "value"]
+        }
+    },
+    {
+        "name": "memory_backup",
+        "description": (
+            "Create and verify a compressed local backup of saved lifelong memory, or check the "
+            "rolling-backup status. Backups stay inside SonuAI's existing local memory vault; "
+            "this tool never restores, exports, or deletes memory. Use only when the user asks "
+            "to back up or check memory backups."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "create (default) | status"}
+            },
+            "required": []
         }
     },
     {
@@ -1823,8 +1919,13 @@ def _block_rms(data: bytes) -> float:
 
 
 def _capture_screen_frame() -> bytes | None:
-    """One live desktop frame as JPEG bytes from the ACTIVE monitor under the cursor
-    (mss fast-path with multi-monitor hit-testing, pyautogui fallback)."""
+    """Capture one active-monitor JPEG only after explicit screen opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return None
+    except Exception:
+        return None
     try:
         import io
         import mss
@@ -1928,6 +2029,7 @@ class SonuAILive:
         self.ui.on_text_command = self._on_text_command
         self.ui.on_stop = self._stop_playback
         self.ui.on_agent_control = self._on_agent_control
+        self.ui.on_privacy_change = self.apply_privacy_settings
         self.ui.on_telegram_config_change = self.reload_telegram_bot
         self._tg_task = None
         self._persist_lifecycle = False
@@ -1986,6 +2088,7 @@ class SonuAILive:
         # v2.5.0: Strict Source-Locked Dual Audio System ("pc" <-> PC Speaker/Headphones ONLY;
         # "mobile" <-> Mobile Speaker/Headphones ONLY — zero cross-device speaker hijacking!)
         self._active_audio_target = "pc"
+        self._last_user_activity_ts = 0.0
         self._last_pc_speech_ts = -100.0
         self._last_mobile_speech_ts = -100.0
         self._last_mobile_pkt_ts = -100.0
@@ -2018,10 +2121,161 @@ class SonuAILive:
             wake_service.echo_gate = self._echo_gate
         except Exception:
             pass
+        # Apply persisted opt-in choices before session workers can capture data.
+        self.apply_privacy_settings()
+
+    def apply_privacy_settings(self, _settings: dict | None = None) -> None:
+        """Apply current opt-ins through the existing capture and collection owners."""
+        try:
+            from core.privacy import privacy_snapshot
+            prefs = privacy_snapshot()
+        except Exception:
+            prefs = {
+                "microphone": False, "screen": False, "camera": False,
+                "cloud_vision": False, "cloud_memory": False, "memory": False,
+                "pc_inventory": False, "notifications": False, "proactive": False,
+            }
+
+        if not prefs.get("microphone", False):
+            try:
+                from actions.wake_word import _pick_engine
+                _pick_engine()[1].stop()
+            except Exception:
+                pass
+            try:
+                from actions.voice_identity import stop_fallback_mic_capture
+                stop_fallback_mic_capture()
+            except Exception:
+                pass
+            # Clear queued audio immediately and close only the input stream;
+            # speaker output/session remain available for typed interaction.
+            mic_stream = getattr(self, "_mic_stream", None)
+            if mic_stream is not None:
+                self._mic_stream = None
+
+                def _close_revoked_mic(stream=mic_stream):
+                    for fn in (getattr(stream, "stop", None), getattr(stream, "close", None)):
+                        if callable(fn):
+                            try:
+                                fn()
+                            except Exception:
+                                pass
+
+                try:
+                    threading.Thread(target=_close_revoked_mic, daemon=True,
+                                     name="SonuPrivacyMicClose").start()
+                except Exception:
+                    pass
+            try:
+                ring = getattr(self, "_mic_ring", None)
+                if ring is not None:
+                    ring.clear()
+                q = getattr(self, "out_queue", None)
+                if q is not None:
+                    while True:
+                        try:
+                            q.get_nowait()
+                        except Exception:
+                            break
+            except Exception:
+                pass
+            # Keep the user's saved voice profiles, but remove recent captured
+            # PCM and derived live identity state after microphone revocation.
+            try:
+                from vision.voice_identity import get_voice_tracker
+                get_voice_tracker().clear_recent_audio()
+            except Exception:
+                pass
+
+        if not prefs.get("screen", False) or not prefs.get("cloud_vision", False):
+            try:
+                import tempfile
+                (Path(tempfile.gettempdir()) / "sonu_live_desktop_ref.jpg").unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        if not prefs.get("camera", False):
+            try:
+                from actions.vision_gesture import _service as _vision_service
+                try:
+                    _vision_service.stop_recording()
+                except Exception:
+                    pass
+                _vision_service.stop()
+            except Exception:
+                pass
+
+        # Use the existing bridge to stop any now-disallowed phone-side streams,
+        # discard ephemeral cached frames, and block subsequent ingress.
+        try:
+            from core.mobile.mobile_bridge import get_mobile_bridge
+            get_mobile_bridge().apply_privacy_settings(prefs)
+        except Exception:
+            pass
+
+        try:
+            from core.notifications import social_memory_daemon as _social
+            daemon = getattr(_social, "_DAEMON_SINGLETON", None)
+            if prefs.get("notifications", False) and daemon is None:
+                daemon = _social.get_social_daemon()
+            if daemon is not None:
+                daemon.set_enabled(bool(prefs.get("notifications", False)))
+                if prefs.get("notifications", False) and prefs.get("proactive", False):
+                    daemon.set_urgent_callback(self._handle_urgent_notification)
+                else:
+                    daemon.set_urgent_callback(None)
+        except Exception:
+            pass
+
+        if not prefs.get("memory", False) or not prefs.get("cloud_memory", False):
+            try:
+                _revoke_automatic_memory_work()
+            except Exception:
+                pass
+        if not prefs.get("pc_inventory", False):
+            try:
+                from core.device.pc_calibrator import cancel_pc_calibration
+                cancel_pc_calibration()
+            except Exception:
+                pass
+        try:
+            refresh = getattr(self.ui, "_refresh_privacy_status", None)
+            if callable(refresh):
+                refresh()
+        except Exception:
+            pass
+
+    def _is_user_recently_active(self, max_idle_sec: float = 900.0) -> bool:
+        try:
+            last = float(getattr(self, "_last_user_activity_ts", 0.0) or 0.0)
+            return last > 0.0 and 0.0 <= (time.monotonic() - last) <= max(1.0, float(max_idle_sec))
+        except Exception:
+            return False
+
+    def _handle_urgent_notification(self, ev: dict) -> None:
+        """Surface collected call alerts only during a consented recent session."""
+        try:
+            from core.privacy import is_capability_enabled
+            if (
+                getattr(self, "_agent_off", False)
+                or not getattr(self, "session", None)
+                or not self._is_user_recently_active()
+                or not is_capability_enabled("proactive_briefing")
+            ):
+                return
+            self.speak(
+                f"[URGENT INCOMING CALL ALERT]: {ev.get('sender')} is calling on {ev.get('app_name')} ({ev.get('message_text')}). "
+                "Immediately alert the user out loud in 1 short sentence in their active language!"
+            )
+        except Exception:
+            pass
 
     def _on_wake_detect(self):
         """Excited when the wake word is heard — un-mute and listen (barge-in)."""
         try:
+            from core.privacy import is_enabled
+            if not is_enabled("microphone"):
+                return
             if getattr(self, "_agent_off", False):
                 return
             if not self._ready or not self.session:
@@ -2407,15 +2661,11 @@ class SonuAILive:
         clean = (text or "").strip()
         if not clean:
             return
+        self._last_user_activity_ts = time.monotonic()
         # v2.4.0: Lock reply audio output strictly to whichever device sent this message!
         if str(source or "pc").lower() == "mobile":
             self._active_audio_target = "mobile"
             self._last_mobile_speech_ts = time.monotonic()
-            try:
-                from core.mobile.mobile_bridge import get_mobile_bridge
-                get_mobile_bridge().ensure_mobile_speaker_ready()
-            except Exception:
-                pass
         else:
             self._active_audio_target = "pc"
             self._last_pc_speech_ts = time.monotonic()
@@ -2880,6 +3130,12 @@ class SonuAILive:
           VOICE_COMMUNICATION mics are crystal-clear to Gemini Live.
         - Once Mobile speech locks `_active_audio_target = "mobile"`, forwards 100% of Mobile PCM
           frames continuously with ZERO mid-sentence VAD chopping while PC idle mic yields cleanly."""
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("microphone"):
+                return
+        except Exception:
+            return
         if getattr(self, "_agent_off", False) or not pcm_bytes:
             return
         try:
@@ -2918,7 +3174,7 @@ class SonuAILive:
 
             rms_mob = _block_rms(data)
 
-            # v2.6.0 4-Layer Anti-Echo Shield for Mobile Mic & Phone Loudspeaker:
+            # 4-Layer Anti-Echo Shield for Mobile Mic & Phone Loudspeaker:
             # - On `phone_speaker` (no headset), strictly drop frames while Sonu's voice is
             #   exiting the phone's loudspeaker + 850ms room reverb tail so Sonu NEVER hears
             #   or interrupts herself! (User can tap "Interrupt / Speak Now" on phone anytime.)
@@ -2976,14 +3232,10 @@ class SonuAILive:
                 self._mob_speech_streak = min(12, int(getattr(self, "_mob_speech_streak", 0)) + 1)
                 self._last_mobile_speech_ts = now_m
                 self._last_user_voice_ts = now_m
+                self._last_user_activity_ts = now_m
                 if getattr(self, "_active_audio_target", "pc") != "mobile":
                     print("[SONUAI] 📱 Audio channel locked -> MOBILE (Phone / Phone Headset input)")
                 self._active_audio_target = "mobile"
-                try:
-                    from core.mobile.mobile_bridge import get_mobile_bridge
-                    get_mobile_bridge().ensure_mobile_speaker_ready()
-                except Exception:
-                    pass
             else:
                 self._mob_speech_streak = 0
 
@@ -3010,9 +3262,11 @@ class SonuAILive:
             pass
 
     def _enqueue_mobile_pcm_on_loop(self, data: bytes, mime_type: str) -> None:
-        """Event-loop-safe Mobile Mic enqueue (wakes Windows ProactorEventLoop IOCP immediately
-        via `call_soon_threadsafe` and preserves speech in `_mic_ring` across session reconnects!)."""
+        """Event-loop-safe Mobile Mic enqueue; capture requires explicit opt-in."""
         try:
+            from core.privacy import is_enabled
+            if not is_enabled("microphone"):
+                return
             q = getattr(self, "out_queue", None)
             step = 3200
             if q is None:
@@ -3048,13 +3302,21 @@ class SonuAILive:
             pass
 
     def _capture_latest_visual_reference(self) -> str:
-        """Snapshot the freshest mobile camera/screen frame OR active desktop screen frame
-        so Studio agents can inspect images visually shown by the user (`v2.1.0`)."""
+        """Return an opted-in, ephemeral visual reference for Studio inspection."""
+        try:
+            from core.privacy import is_enabled, is_frame_source_enabled
+            if not is_enabled("cloud_vision"):
+                return ""
+        except Exception:
+            return ""
         try:
             from core.mobile.mobile_bridge import get_mobile_bridge
-            mob_p = get_mobile_bridge().get_latest_frame_path(max_age_sec=15.0)
-            if mob_p is not None and mob_p.is_file():
-                return str(mob_p)
+            bridge = get_mobile_bridge()
+            mobile_jpg, mobile_meta = bridge.get_latest_frame(max_age_sec=15.0)
+            if mobile_jpg and is_frame_source_enabled(str(mobile_meta.get("source") or "")):
+                mob_p = bridge.get_latest_frame_path(max_age_sec=15.0)
+                if mob_p is not None and mob_p.is_file():
+                    return str(mob_p)
         except Exception:
             pass
         try:
@@ -3160,7 +3422,10 @@ class SonuAILive:
             from memory.memory_manager import search_memory
             q = str(args.get("query", "") or "")
             cat = str(args.get("category", "") or "")
-            mem_res = search_memory(q, cat)
+            cloud_memory_allowed = _cloud_memory_enabled()
+            # Tool results are returned to the cloud model too, so never place
+            # saved personal facts in that response without explicit opt-in.
+            mem_res = search_memory(q, cat) if cloud_memory_allowed else ""
             # LOG-FIX #5: Also search Studio `projects.json` when recalling projects!
             ql = q.lower()
             if cat.lower() == "projects" or any(
@@ -3181,6 +3446,11 @@ class SonuAILive:
                         return f"{mem_res}\n\n{proj_block}"
                 except Exception:
                     pass
+            if not cloud_memory_allowed:
+                return (
+                    "Saved personal memory is kept local. Enable Cloud memory in "
+                    "Settings → Privacy to include saved facts in cloud-assisted recall."
+                )
             return mem_res
 
         def _forget(args):
@@ -3190,6 +3460,27 @@ class SonuAILive:
         def _clear_mem(args):
             from memory.memory_manager import clear_memory
             return clear_memory(args.get("category", ""))
+
+        def _backup_memory(args):
+            from memory.memory_manager import backup_lifelong_memory, lifelong_memory_backup_status
+            action = str((args or {}).get("action") or "create").strip().lower()
+            if action in ("status", "list", "check"):
+                status = lifelong_memory_backup_status()
+                if not status.get("ok"):
+                    return f"Memory backup status unavailable: {status.get('error', 'unknown error')}"
+                if not int(status.get("count", 0) or 0):
+                    return "No lifelong-memory backup exists yet. Ask me to create one."
+                return (
+                    f"Memory backup status: {status['count']}/{status['max_backups']} local snapshots; "
+                    f"latest {status['latest']} ({status['bytes']} bytes)."
+                )
+            result = backup_lifelong_memory()
+            if not result.get("ok"):
+                return f"Memory backup failed: {result.get('error', 'unknown error')}"
+            return (
+                f"Verified local memory backup created: {result['name']} "
+                f"({result['bytes']} bytes; {result['count']}/{result['max_backups']} retained)."
+            )
 
         def _wake(args):
             from actions.wake_word import wake_word as wake_word_action
@@ -3202,6 +3493,13 @@ class SonuAILive:
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = backup_lifelong_memory()
+                    if not backup_result.get("ok"):
+                        return f"Saved, but no verified local backup was created: {backup_result.get('error', 'unknown error')}"
+                except Exception as backup_exc:
+                    return f"Saved, but memory backup failed: {str(backup_exc)[:120]}"
             return "ok"
 
         def _set_mode(args):
@@ -3360,6 +3658,7 @@ class SonuAILive:
             "clipboard":         (_lazy("actions.clipboard", "clipboard_action", player=ui), 45),
             "vision_gesture":    (_lazy("actions.vision_gesture", "vision_gesture", player=ui, speak=speak), 120),
             "recall_memory":     (_recall, 20),
+            "memory_backup":     (_backup_memory, 30),
             "forget_memory":     (_forget, 10),
             "clear_memory":      (_clear_mem, 10),
             "game_updater":      (_lazy("actions.game_updater", "game_updater", player=ui, speak=speak), 120),
@@ -3539,7 +3838,7 @@ class SonuAILive:
         from datetime import datetime
 
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory)
+        mem_str    = format_memory_for_prompt(memory, for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         sys_prompt = _load_system_prompt()
@@ -3627,11 +3926,13 @@ class SonuAILive:
             pass
         try:
             from core.mobile.mobile_memory_ingestor import format_mobile_memory_for_prompt
-            mob_mem_ctx = format_mobile_memory_for_prompt(limit=5)
+            mob_mem_ctx = format_mobile_memory_for_prompt(limit=5, for_provider=True)
             if mob_mem_ctx:
                 parts.append(mob_mem_ctx)
-        except Exception:
-            pass
+        except Exception as _mob_mem_exc:
+            # Keep prompt assembly resilient, but do not silently hide a broken
+            # memory integration; avoid logging the content or filesystem paths.
+            print(f"[SONUAI] ⚠️ mobile memory prompt unavailable ({type(_mob_mem_exc).__name__})")
         parts.append(
             "[INSTANT VOICE & GROUND-TRUTH EXECUTION RULES (`v2.5.3`)]\n"
             "1. INSTANT CONVERSATIONAL REPLIES: For greetings ('hi', 'how are you', 'কেমন আছো'), normal conversation, or general questions, reply IMMEDIATELY with your voice — NEVER call `screen_process` or `camera_vision` unless the user explicitly asks to inspect/see the screen or camera, or you must locate an unknown UI element before clicking.\n"
@@ -3703,14 +4004,28 @@ class SonuAILive:
             category = args.get("category", "notes")
             key      = args.get("key", "")
             value    = args.get("value", "")
+            save_result = "ok"
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = await asyncio.to_thread(backup_lifelong_memory)
+                    if backup_result.get("ok"):
+                        self.ui.write_log("TOOL: Memory Backup · Saved fact and verified local snapshot")
+                    else:
+                        detail = backup_result.get("error", "not available")
+                        save_result = f"Saved, but no verified local backup was created: {detail}"
+                        self.ui.write_log(f"ERR: Memory backup · {detail}")
+                except Exception as backup_exc:
+                    detail = str(backup_exc)[:120]
+                    save_result = f"Saved, but memory backup failed: {detail}"
+                    self.ui.write_log(f"ERR: Memory backup · {detail}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
                 id=fc.id, name=name,
-                response={"result": "ok", "silent": True}
+                response={"result": save_result, "silent": True}
             )
 
         # ── set_mode / set_mood / set_voice: persist style across sessions ──
@@ -4070,14 +4385,11 @@ class SonuAILive:
             notify = None
         try:
             from core.notifications import get_social_daemon, pop_due_proactive_social_briefing
-            _soc_d = get_social_daemon()
-            _soc_d.set_urgent_callback(
-                lambda ev: self.speak(
-                    f"[URGENT INCOMING CALL ALERT]: {ev.get('sender')} is calling on {ev.get('app_name')} ({ev.get('message_text')}). "
-                    "Immediately alert the user out loud in 1 short sentence in their active language!"
-                )
-            )
-            _soc_d.start()
+            from core.privacy import is_enabled
+            if is_enabled("notifications"):
+                _soc_d = get_social_daemon()
+                _soc_d.set_urgent_callback(self._handle_urgent_notification)
+                _soc_d.start()
         except Exception as _se:
             print(f"[SONUAI] ⚠️ social notification daemon note: {_se}")
             pop_due_proactive_social_briefing = None
@@ -4128,8 +4440,14 @@ class SonuAILive:
             except Exception as e:
                 print(f"[Email] ⚠️ {e}")
             try:
-                if pop_due_proactive_social_briefing and not getattr(self, "_is_speaking", False):
-                    soc_brief = pop_due_proactive_social_briefing(min_interval_sec=240.0)
+                if (
+                    pop_due_proactive_social_briefing
+                    and not getattr(self, "_is_speaking", False)
+                    and getattr(self, "session", None) is not None
+                    and self._is_user_recently_active()
+                ):
+                    soc_brief = pop_due_proactive_social_briefing(
+                        min_interval_sec=240.0, active_recent=True)
                     if soc_brief:
                         self.speak(soc_brief)
             except Exception:
@@ -4141,7 +4459,7 @@ class SonuAILive:
     def _telegram_context(self) -> str:
         from datetime import datetime
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory)
+        mem_str    = format_memory_for_prompt(memory, for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         prof       = up.load_profile()
@@ -4817,7 +5135,14 @@ class SonuAILive:
                 continue
             msg = await q.get()
             try:
+                from core.privacy import is_enabled
+                if not is_enabled("microphone") or getattr(self, "_agent_off", False):
+                    continue
                 async with self._send_lock:
+                    # A privacy toggle can change while this item waits on the
+                    # shared voice/send lock; re-check at the actual send edge.
+                    if not is_enabled("microphone") or getattr(self, "_agent_off", False):
+                        continue
                     # Timeout: a wedged socket must never hold the lock —
                     # that used to freeze mic frames AND speak() text forever
                     # ("kothar por ar bolte parbe na").
@@ -4845,20 +5170,36 @@ class SonuAILive:
     # near-real-time — mouse/keyboard action happens through
     # computer_control exactly as instructed.
     async def _watch_screen(self):
+        """Multiplex opted-in desktop/mobile screen and camera frames to Live."""
+        from core.vision.screen_feed import should_send_frame
+
         _feed_toggle = 0
+
+        def _allowed(source: str, session_obj) -> bool:
+            try:
+                from core.privacy import privacy_snapshot
+                prefs = privacy_snapshot()
+            except Exception:
+                prefs = {"screen": False, "camera": False, "cloud_vision": False}
+            return should_send_frame(
+                agent_off=bool(getattr(self, "_agent_off", False)),
+                screen_visible=bool(prefs.get("screen", False)),
+                camera_visible=bool(prefs.get("camera", False)),
+                cloud_vision_enabled=bool(prefs.get("cloud_vision", False)),
+                reconnecting=bool(getattr(self, "_reconnecting", False)),
+                has_session=session_obj is not None,
+                source=source,
+            )
+
         while True:
             await asyncio.sleep(SCREEN_WATCH_S)
             try:
                 if getattr(self, "_agent_off", False):
                     continue
                 sess = getattr(self, "session", None)
-                if sess is None:
+                if sess is None or getattr(self, "_reconnecting", False):
                     continue
-                if getattr(self, "_reconnecting", False):
-                    continue
-                # Priority Voice Lane (v2.5.2 Zero-Starvation): NEVER block `_send_lock` with
-                # heavy JPEG frame uploads while the user is speaking, while mic packets are queued,
-                # or while Sonu is actively streaming spoken audio!
+                # Keep the voice lane ahead of visual traffic.
                 if (time.monotonic() - getattr(self, "_last_user_voice_ts", 0.0)) < 1.45:
                     continue
                 if getattr(self, "_is_speaking", False):
@@ -4866,29 +5207,40 @@ class SonuAILive:
                 _oq = getattr(self, "out_queue", None)
                 if _oq is not None and not _oq.empty():
                     continue
-                # v1.5.6 (INV-3): the user's privacy toggle — Settings →
-                # Privacy stops the screen feed entirely; voice keeps
-                # working. OFF here also raises screen_frames_skipped.
-                if not screen_visible_from_profile(
-                        up.get_profile()).__bool__():
+
+                try:
+                    from core.privacy import privacy_snapshot
+                    prefs = privacy_snapshot()
+                except Exception:
+                    prefs = {"screen": False, "camera": False, "cloud_vision": False}
+                if not prefs.get("cloud_vision", False) or not (
+                    prefs.get("screen", False) or prefs.get("camera", False)
+                ):
                     _HEALTH.inc("screen_frames_skipped")
                     continue
-                # v2.1.2 Triple Live Vision + Frame-Diff Token Gate (~75% Vision Token Savings):
-                # Seamlessly multiplexes Desktop Screen, Laptop Webcam (when running), and Paired Mobile
-                # Screen / Front-Back Camera, while skipping duplicate static frames (`258 tok/frame`)!
+
                 frame = None
-                feed_kind = "desktop"
+                source = ""
+                feed_kind = ""
                 _feed_toggle = (_feed_toggle + 1) % 3
+
+                # Paired phone frames are already labelled at ingress; never
+                # reinterpret a camera frame as a screen fallback (or vice versa).
                 if _feed_toggle == 2:
                     try:
                         from core.mobile.mobile_bridge import get_mobile_bridge
-                        mob_frame, _ = get_mobile_bridge().get_latest_frame(max_age_sec=4.5)
-                        if mob_frame:
+                        mob_frame, meta = get_mobile_bridge().get_latest_frame(max_age_sec=4.5)
+                        mob_source = str((meta or {}).get("source") or "")
+                        if mob_frame and _allowed(mob_source, sess):
                             frame = mob_frame
-                            feed_kind = "mobile"
+                            source = mob_source
+                            feed_kind = "mobile_camera" if "camera" in mob_source or "photo" in mob_source else "mobile_screen"
                     except Exception:
                         pass
-                if frame is None and _feed_toggle == 1:
+
+                # Camera capture is allowed only when both camera capture and
+                # cloud vision are opted in; there is no screen fallback on denial.
+                if frame is None and _feed_toggle == 1 and _allowed("camera", sess):
                     try:
                         from actions.vision_gesture import _service as _vg_svc
                         if getattr(_vg_svc, "_running", False):
@@ -4897,15 +5249,23 @@ class SonuAILive:
                             if cam_frm is not None:
                                 frame = await asyncio.to_thread(encode_bgr_to_jpeg, cam_frm)
                                 if frame:
+                                    source = "camera"
                                     feed_kind = "webcam"
                     except Exception:
                         pass
-                if frame is None:
+
+                # Desktop capture remains a screen source and is never used as
+                # a workaround for camera denial.
+                if frame is None and _allowed("screen", sess):
                     frame = await asyncio.to_thread(_capture_screen_frame)
-                    feed_kind = "desktop"
-                if getattr(self, "_agent_off", False) or self.session is not sess:
+                    if frame:
+                        source = "desktop"
+                        feed_kind = "desktop"
+
+                if not frame or not _allowed(source, sess):
+                    _HEALTH.inc("screen_frames_skipped")
                     continue
-                if not frame:
+                if getattr(self, "_agent_off", False) or self.session is not sess:
                     continue
                 try:
                     from core.studio.token_optimizer import get_frame_diff_vision_gate
@@ -4920,23 +5280,32 @@ class SonuAILive:
                         continue
                 except Exception:
                     pass
-                _HEALTH.inc("screen_frames_sent")
+
                 lock = getattr(self, "_send_lock", None)
                 if lock is not None:
                     async with lock:
+                        # Re-read after waiting for voice/audio traffic so a
+                        # revoked checkbox cannot leave a queued image behind.
+                        if self.session is not sess or not _allowed(source, sess):
+                            _HEALTH.inc("screen_frames_skipped")
+                            continue
                         await asyncio.wait_for(
                             sess.send_realtime_input(
-                                video=types.Blob(data=frame,
-                                                 mime_type="image/jpeg")),
-                            timeout=6.0)
+                                video=types.Blob(data=frame, mime_type="image/jpeg")),
+                            timeout=FRAME_TIMEOUT_S,
+                        )
                 else:
+                    if self.session is not sess or not _allowed(source, sess):
+                        _HEALTH.inc("screen_frames_skipped")
+                        continue
                     await asyncio.wait_for(
                         sess.send_realtime_input(
-                            video=types.Blob(data=frame,
-                                             mime_type="image/jpeg")),
-                        timeout=6.0)
+                            video=types.Blob(data=frame, mime_type="image/jpeg")),
+                        timeout=FRAME_TIMEOUT_S,
+                    )
+                _HEALTH.inc("screen_frames_sent")
             except Exception:
-                # never let screen seeing kill the session
+                # Never let visual capture or transmission kill the live session.
                 await asyncio.sleep(1.0)
 
     # ── Advanced customization (Settings §7 → live audio tuning) ─────
@@ -5029,7 +5398,7 @@ class SonuAILive:
         (~0.64 s) playback is stopped and a real-audio window opens.
         """
         try:
-            # Cross-Device Room Echo Shield (`v2.6.0`): if Sonu's voice is currently playing
+            # Cross-Device Room Echo Shield: if Sonu's voice is currently playing
             # out of the paired phone's speaker across the desk, never let PC room mic mistake
             # the phone loudspeaker for a human barge-in!
             try:
@@ -5145,130 +5514,151 @@ class SonuAILive:
                 pass
 
     async def _listen_audio(self):
-        print("[SONUAI] 🎤 Mic started")
-        loop = asyncio.get_event_loop()
+        """Open the PC microphone only while its independent opt-in is enabled."""
+        loop = asyncio.get_running_loop()
+        stream = None
+        missing_dep_logged = False
+
+        def _mic_allowed() -> bool:
+            try:
+                from core.privacy import is_enabled
+                return is_enabled("microphone")
+            except Exception:
+                return False
+
+        def _clear_pending_audio() -> None:
+            try:
+                ring = getattr(self, "_mic_ring", None)
+                if ring is not None:
+                    ring.clear()
+                q = getattr(self, "out_queue", None)
+                if q is not None:
+                    while True:
+                        try:
+                            q.get_nowait()
+                        except Exception:
+                            break
+            except Exception:
+                pass
 
         def callback(indata, frames, time_info, status):
-            # The mic is ALWAYS live unless the USER mutes it. The ONLY
-            # other silence path is the ECHO GATE: while Sonu's own voice
-            # is still coming out of the speaker (plus a short tail), the
-            # mic transmits silence so the model NEVER hears its own reply
-            # as user speech (self-reply loop fix). Timestamp-based, so a
-            # stuck speaking flag can never keep the mic closed.
-            #
-            # SMART BARGE-IN: even while gated, the RAW block is watched —
-            # if the USER speaks OVER Sonu (sustained energy above the
-            # speaker-echo floor), playback stops and a short real-audio
-            # window opens so the user's sentence reaches the model.
+            # Fail closed at the audio callback boundary too: changing the
+            # setting stops transmission before the stream teardown completes.
+            if not _mic_allowed() or getattr(self, "_agent_off", False):
+                try:
+                    self.ui.set_audio_levels(mic=0.0)
+                except Exception:
+                    pass
+                return
             try:
                 data = indata.tobytes()
-                # Agent OFF: the session is closing/closed — send silence.
-                if getattr(self, "_agent_off", False):
-                    loop.call_soon_threadsafe(self._safe_put_mic,
-                                              bytes(len(data)))
-                    return
                 self._barge_check(data)
                 now = time.monotonic()
+                rms = _block_rms(data)
                 if (not self.ui.muted
                         and (not self._echo_gate()
                              or now < getattr(self, "_barge_until", 0.0))):
-                    # Live mic level → companion-card voice wave.
+                    if rms > max(getattr(self, "_mic_noise", 0.0) * 3.0, BARGE_MIN_RMS):
+                        self._last_user_activity_ts = now
+                        self._last_user_voice_ts = now
                     try:
-                        self.ui.set_audio_levels(
-                            mic=min(1.0, _block_rms(data) / 2500.0))
+                        self.ui.set_audio_levels(mic=min(1.0, rms / 2500.0))
                     except Exception:
                         pass
                     loop.call_soon_threadsafe(self._safe_put_mic, data)
                 else:
-                    # Gated — but if the user is STILL talking inside the
-                    # barge window, keep re-opening it so a long sentence
-                    # is not cut off mid-way (v11.4 field report).
+                    # Keep the existing echo/barge-in contract while the
+                    # microphone is explicitly enabled, but never send the
+                    # actual block during mute or Sonu's own playback.
                     try:
                         if (now < getattr(self, "_barge_until", 0.0)
-                                and _block_rms(data) > max(
-                                    getattr(self, "_mic_noise", 0.0) * 10.0,
-                                    BARGE_MIN_RMS * 1.6)):
+                                and rms > max(getattr(self, "_mic_noise", 0.0) * 10.0,
+                                              BARGE_MIN_RMS * 1.6)):
                             setattr(self, "_barge_until",
-                                    now + (BARGE_WINDOW_S
-                                           * BARGE_EXT_FACTOR))
+                                    now + (BARGE_WINDOW_S * BARGE_EXT_FACTOR))
                     except Exception:
                         pass
                     try:
                         self.ui.set_audio_levels(mic=0.0)
                     except Exception:
                         pass
-                    # Muted / echo-gate: strictly transmit pure silence (NOT voice)
-                    # while Sonu's speaker audio or room reverb is active so laptop
-                    # speakers NEVER feed Sonu's own voice back into Gemini Live!
-                    # Real user interruptions are handled exclusively by sustained
-                    # multi-block `_barge_check(data)` above.
-                    loop.call_soon_threadsafe(self._safe_put_mic,
-                                              bytes(len(data)))
+                    loop.call_soon_threadsafe(self._safe_put_mic, bytes(len(data)))
             except Exception:
-                # NEVER raise from the PortAudio thread — an exception here
-                # becomes the repeating "Python-CFFI error" dialog on Windows.
-                try:
-                    loop.call_soon_threadsafe(
-                        self._safe_put_mic, bytes(len(indata)))
-                except Exception:
-                    pass
-
-        if sd is None:
-            print("[SONUAI] ⚠️ sounddevice not available — sending silence")
-            _z = b"\x00" * (CHUNK_SIZE * CHANNELS * 2)
-            while True:
-                self._safe_put_mic(_z)
-                await asyncio.sleep(max(0.02, CHUNK_SIZE / SEND_SAMPLE_RATE))
+                # PortAudio callbacks must never raise. Fail closed if consent
+                # changed while handling this block.
+                if _mic_allowed():
+                    try:
+                        loop.call_soon_threadsafe(
+                            self._safe_put_mic, bytes(len(indata)))
+                    except Exception:
+                        pass
 
         def _open_mic_stream():
-            if getattr(self, "_agent_off", False):
+            if getattr(self, "_agent_off", False) or not _mic_allowed() or sd is None:
                 return None
             return self._open_smart_mic_stream(callback)
 
         def _safe_mic_close(s):
-            # Runs in a WORKER thread. Pa_StopStream/Pa_CloseStream can stall
-            # on wedged audio drivers; calling them on the event-loop thread
-            # froze the whole asyncio side — receive died, TaskGroup teardown
-            # blocked in the with-exit, run()'s reconnect never ran and the
-            # conversation went permanently dead (2026-12-07 logs: "1000
-            # None" after a language/character switch → silence forever).
             for fn in (s.stop, s.close):
                 try:
                     fn()
                 except Exception:
                     pass
 
-        stream = None
+        async def _close_stream(current):
+            if current is None:
+                return
+            if getattr(self, "_mic_stream", None) is current:
+                self._mic_stream = None
+            closer = asyncio.create_task(asyncio.to_thread(_safe_mic_close, current))
+            try:
+                await asyncio.wait({closer}, timeout=5.0)
+            except Exception:
+                pass
+
+        print("[SONUAI] 🎤 Microphone worker ready; capture awaits explicit opt-in")
         try:
-            if getattr(self, "_agent_off", False):
-                return
-            # Open OFF the loop too — Pa_OpenStream can stall the same way.
-            stream = await asyncio.to_thread(_open_mic_stream)
-            if stream is None:
-                return
-            print("[SONUAI] 🎤 Mic stream open")
             while not getattr(self, "_agent_off", False):
+                if not _mic_allowed():
+                    _clear_pending_audio()
+                    try:
+                        self.ui.set_audio_levels(mic=0.0)
+                    except Exception:
+                        pass
+                    if stream is not None:
+                        await _close_stream(stream)
+                        stream = None
+                    await asyncio.sleep(0.2)
+                    continue
+
+                if sd is None:
+                    if not missing_dep_logged:
+                        print("[SONUAI] ⚠️ sounddevice unavailable — voice input disabled; text mode remains available")
+                        missing_dep_logged = True
+                    await asyncio.sleep(0.5)
+                    continue
+
+                if stream is None:
+                    try:
+                        stream = await asyncio.to_thread(_open_mic_stream)
+                        if stream is not None:
+                            print("[SONUAI] 🎤 Mic stream open (consent enabled)")
+                        else:
+                            await asyncio.sleep(0.2)
+                            continue
+                    except Exception as e:
+                        print(f"[SONUAI] ⚠️ Microphone unavailable ({e}) — continuing in text mode")
+                        if not getattr(self, "_agent_off", False):
+                            try:
+                                self.ui.write_log(f"SYS: Mic unavailable ({str(e)[:60]}).")
+                            except Exception:
+                                pass
+                        await asyncio.sleep(1.0)
+                        continue
                 await asyncio.sleep(0.1)
-        except Exception as e:
-            print(f"[SONUAI] ⚠️ Microphone unavailable ({e}) — continuing in text mode")
-            if not getattr(self, "_agent_off", False):
-                self.ui.write_log(f"SYS: Mic unavailable ({str(e)[:60]}).")
-            while not getattr(self, "_agent_off", False):
-                await asyncio.sleep(1.0)
         finally:
-            if stream is not None:
-                if getattr(self, "_mic_stream", None) is stream:
-                    self._mic_stream = None
-                # NEVER close on the loop thread. asyncio.wait(timeout=5)
-                # caps the wait: a stalled close keeps running in its worker
-                # thread and is simply abandoned after 5 s — the loop (and
-                # therefore the reconnect) always stays alive.
-                closer = asyncio.create_task(
-                    asyncio.to_thread(_safe_mic_close, stream))
-                try:
-                    await asyncio.wait({closer}, timeout=5.0)
-                except Exception:
-                    pass
+            _clear_pending_audio()
+            await _close_stream(stream)
 
     def _open_smart_mic_stream(self, callback):
         """Select a real physical microphone (skipping Stereo Mix / virtual loopback)
@@ -5564,6 +5954,7 @@ class SonuAILive:
                                 joined_in = " ".join(in_buf)
                                 self._last_user_transcript = joined_in
                                 self._last_user_transcript_ts = time.monotonic()
+                                self._last_user_activity_ts = self._last_user_transcript_ts
                                 # Mark human consent immediately as live input transcription arrives,
                                 # BEFORE Gemini emits response.tool_call (which precedes turn_complete)!
                                 try:
@@ -5595,6 +5986,7 @@ class SonuAILive:
                             if full_in:
                                 self._last_user_transcript = full_in
                                 self._last_user_transcript_ts = time.monotonic()
+                                self._last_user_activity_ts = self._last_user_transcript_ts
                                 if getattr(self, "loop_guard", None) is not None:
                                     self.loop_guard.reset()
                                 self.ui.write_log(f"You: {full_in}")
@@ -5659,7 +6051,9 @@ class SonuAILive:
                                     prev_turn_ts = getattr(self, "_prev_completed_turn_ts", 0.0)
                                     self._prev_completed_turn_ts = time.monotonic()
                                     if prev_turn_ts > 0 and (self._prev_completed_turn_ts - prev_turn_ts) >= 90.0:
-                                        soc_b = pop_due_proactive_social_briefing(force_on_conversation_start=True)
+                                        soc_b = pop_due_proactive_social_briefing(
+                                            force_on_conversation_start=True,
+                                            active_recent=self._is_user_recently_active())
                                         if soc_b:
                                             self.speak(soc_b)
                                 except Exception:
@@ -6656,9 +7050,8 @@ def main():
 
     def runner():
         ui.wait_for_api_key()
-        # v2.5.8 First-Run Complete PC Calibration (runs automatically after Setup Wizard
-        # configuration when SONU AI opens for the first time, saving all installed PC apps
-        # and essential computer files into persistent memory!)
+        # Consent-gated first-run PC inventory; the helper is a no-op unless
+        # the independent local PC inventory control is explicitly enabled.
         try:
             from core.device.pc_calibrator import ensure_first_run_pc_calibration
             ensure_first_run_pc_calibration(base_dir=BASE_DIR, ui=ui)

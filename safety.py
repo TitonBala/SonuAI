@@ -614,10 +614,22 @@ def classify(name: str, args: dict | None) -> Risk:
 
     # SEC-1b: Dangerous GUI shell-launch or destructive keyboard combos via computer_control -> HIGH
     if name == "computer_control":
-        keys_s = str(args.get("keys") or args.get("key") or "").lower().replace(" ", "")
+        raw_keys = args.get("keys") or args.get("key") or ""
+        if isinstance(raw_keys, (list, tuple, set)):
+            raw_parts = [str(k) for k in raw_keys]
+        else:
+            raw_parts = str(raw_keys).replace(",", "+").split("+")
+        parts = {part.strip().lower().replace(" ", "") for part in raw_parts if str(part).strip()}
+        aliases = {"windows": "win", "command": "win", "control": "ctrl", "escape": "esc", "delete": "del"}
+        key_tokens = {aliases.get(part, part) for part in parts}
+        keys_s = "+".join(sorted(key_tokens))
         txt_s = str(args.get("text") or "").lower()
-        if action in ("hotkey", "press") and any(
-            hk in keys_s for hk in ("win+r", "win+x", "ctrl+shift+esc", "alt+f4", "ctrl+alt+del")
+        dangerous_hotkeys = (
+            {"win", "r"}, {"win", "x"}, {"ctrl", "shift", "esc"},
+            {"alt", "f4"}, {"ctrl", "alt", "del"},
+        )
+        if action in ("hotkey", "hotkeys", "press") and any(
+            combo.issubset(key_tokens) for combo in dangerous_hotkeys
         ):
             return Risk.HIGH
         if action in ("type", "write") and any(

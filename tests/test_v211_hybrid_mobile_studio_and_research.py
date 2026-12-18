@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,14 +75,6 @@ def test_hybrid_edge_dead_drop_hmac_qr_and_signed_apk():
     decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(arr)
     assert decoded == long_edge_url
 
-    # Verify bundled v2.1.1 signed APK exists, is ultra-lightweight (<95 KB), and contains classes.dex
-    apk_path = Path(__file__).resolve().parent.parent / "assets" / "mobile" / "SonuMobile-Companion.apk"
-    assert apk_path.is_file()
-    assert 15_000 < apk_path.stat().st_size <= 35_000_000
-    with zipfile.ZipFile(apk_path, "r") as zf:
-        names = set(zf.namelist())
-        assert "classes.dex" in names
-        assert "AndroidManifest.xml" in names
 
 
 def test_active_window_scroll_and_personal_browser_shield_and_honest_close():

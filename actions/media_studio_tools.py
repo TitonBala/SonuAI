@@ -1,24 +1,8 @@
-"""actions/media_studio_tools.py — Sonu AI v2.3.0 Complete Professional Image & Video Editing Toolset.
+"""Current routed image/video editing helpers for SonuAI Studio.
 
-Provides two comprehensive GPU-accelerated Live & Studio tools:
-  1. `image_editor`:
-     - `generate`          : AI Flux/Gemini photorealistic scene/poster synthesis + 33³ 3D LUT grade
-     - `create_logo`       : Agency-grade Vector `.svg` + `1024×1024` Transparent `.png` + Showcase Board
-     - `beauty_retouch`    : Portrait skin smoothing, blemish removal, eye pop, lighting balance
-     - `color_grade`       : Apply any of the 12 Cinema `33³` 3D LUTs + CLAHE + Film Halation
-     - `remove_background` : OpenCV GrabCut + Saliency Alpha Matting -> crisp transparent `.png`
-     - `upscale_sharpen`   : `2x` / `4x` GPU OpenCL Lanczos + Unsharp Mask detail enhancement
-     - `crop_resize`       : Smart aspect-ratio crop (`1:1`, `9:16`, `16:9`, `4:5`) or exact pixel size
-     - `add_typography`    : Crisp Unicode Bangla / Hindi / English glassmorphic headline & subtext overlay
-  2. `video_editor`:
-     - `create_video`      : Full GPU multi-scene video with automatic Video -> Image Agent collaboration!
-     - `trim`              : Cut/trim video from `start_sec` to `end_sec` via GPU FFmpeg (`h264_amf`/`nvenc`)
-     - `merge`             : Concatenate multiple clips into one smooth `.mp4`
-     - `reframe_9_16`      : Reframe `16:9` clip to `9:16` TikTok/Reels/Shorts with blurred glass backdrop
-     - `speed_ramp`        : Slow-motion (`0.5x`) or hyperlapse (`2.0x`) with audio pitch preservation
-     - `color_grade_lut`   : Hardware FFmpeg `.cube` `lut3d` cinema color grading on any existing video
-     - `add_voiceover`     : Synthesize Cloud Neural Bangla/Hindi/English voiceover + mix onto video
-     - `extract_audio`     : Extract `.mp3` / `.wav` soundtrack from any video
+The public action names, aliases, inputs, outputs, data-flow, and known test
+evidence live in ``actions/studio_action_manifest.py``. The action count in
+that manifest is the set currently dispatched, not the larger release target.
 """
 from __future__ import annotations
 
@@ -29,6 +13,13 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+from actions.studio_action_manifest import (
+    IMAGE_EDITOR_ACTION_GROUPS,
+    IMAGE_EDITOR_DEFAULT_ACTION,
+    VIDEO_EDITOR_ACTION_GROUPS,
+    VIDEO_EDITOR_DEFAULT_ACTION,
+)
 
 
 def _default_studio_output_dir(sub: str = "Images") -> Path:
@@ -55,20 +46,20 @@ def _resolve_existing_file(raw_path: str) -> Optional[Path]:
 
 
 def image_editor(parameters: dict, response=None, player=None, session_memory=None) -> str:
-    """Comprehensive GPU-accelerated Image Editing & Brand Logo Studio tool."""
+    """Dispatch a public image action; see the Studio action manifest for its contract."""
     import cv2
     import numpy as np
     from PIL import Image
 
     params = parameters or {}
-    action = str(params.get("action") or "generate").strip().lower()
+    action = str(params.get("action") or IMAGE_EDITOR_DEFAULT_ACTION).strip().lower()
     src_raw = str(params.get("image_path") or params.get("path") or params.get("input_path") or "").strip()
     out_raw = str(params.get("output_path") or "").strip()
     prompt = str(params.get("prompt") or params.get("description") or "").strip()
     ts = int(time.time())
 
     # 1. Luxury Brand Logo Studio
-    if action in ("create_logo", "logo", "generate_logo"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["create_logo"]:
         from core.studio.logo_engine import generate_brand_logo_bundle
         brand = str(params.get("brand_name") or params.get("title") or prompt or "Sonu Brand").strip()[:36]
         tagline = str(params.get("tagline") or "").strip()
@@ -91,7 +82,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         )
 
     # 2. AI Scene / Poster Generation
-    if action in ("generate", "create"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["generate"]:
         if not prompt:
             return "Please provide a prompt describing the image to generate."
         from core.studio.project_api_hub import call_project_studio_image_gen
@@ -122,7 +113,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
     im_in = Image.open(src_path)
     rgb = np.asarray(im_in.convert("RGB"), dtype=np.uint8)
 
-    if action in ("beauty_retouch", "retouch", "enhance_portrait"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["beauty_retouch"]:
         from core.studio.beauty_engine import apply_portrait_beauty_rgb
         preset = str(params.get("preset") or "natural_studio").strip()
         out_rgb, meta = apply_portrait_beauty_rgb(rgb, preset=preset)
@@ -130,7 +121,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         Image.fromarray(out_rgb).save(dest, format="PNG", optimize=True)
         return f"Portrait beauty retouch ('{preset}', faces={meta.get('faces_detected', 0)}) saved to: {dest}"
 
-    if action in ("color_grade", "apply_lut", "filter"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["color_grade"]:
         from core.studio.cinematic_lut_3d import apply_pro_cinematic_grade_rgb, CINEMATIC_3D_LUTS
         lut_name = str(params.get("lut_preset") or "teal_and_orange_cinema").strip()
         if lut_name not in CINEMATIC_3D_LUTS:
@@ -141,7 +132,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         Image.fromarray(graded).save(dest, format="PNG", optimize=True)
         return f"Applied 33³ 3D LUT '{lut_name}' (intensity={strength:.2f}) → saved to: {dest}"
 
-    if action in ("remove_background", "remove_bg", "cutout"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["remove_background"]:
         h, w = rgb.shape[:2]
         mask = np.zeros((h, w), np.uint8)
         bgd_model = np.zeros((1, 65), np.float64)
@@ -156,7 +147,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         Image.fromarray(rgba, mode="RGBA").save(dest, format="PNG", optimize=True)
         return f"Removed background cleanly (transparent RGBA PNG) → saved to: {dest}"
 
-    if action in ("upscale_sharpen", "upscale", "sharpen"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["upscale_sharpen"]:
         scale = float(params.get("scale", 2.0))
         scale = max(1.0, min(4.0, scale))
         nh, nw = int(rgb.shape[0] * scale), int(rgb.shape[1] * scale)
@@ -169,7 +160,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         Image.fromarray(res_arr).save(dest, format="PNG", optimize=True)
         return f"GPU Upscaled & Sharpened ({nw}x{nh}) → saved to: {dest}"
 
-    if action in ("crop_resize", "crop", "resize"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["crop_resize"]:
         ratio = str(params.get("aspect_ratio") or "9:16").strip()
         rmap = {"1:1": (1080, 1080), "9:16": (1080, 1920), "16:9": (1920, 1080), "4:5": (1080, 1350)}
         tw = int(params.get("width") or rmap.get(ratio, (1080, 1080))[0])
@@ -184,7 +175,7 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         im_c.save(dest, format="PNG", optimize=True)
         return f"Smart cover-cropped & resized to {tw}x{th} → saved to: {dest}"
 
-    if action in ("add_typography", "add_text", "watermark"):
+    if action in IMAGE_EDITOR_ACTION_GROUPS["add_typography"]:
         from core.studio.media_apk_engine import _compose_hybrid_2layer_artwork
         headline = str(params.get("headline") or params.get("text") or prompt).strip()
         subtext = str(params.get("subtext") or "").strip()
@@ -205,18 +196,18 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
 
 
 def video_editor(parameters: dict, response=None, player=None, session_memory=None) -> str:
-    """Comprehensive GPU-accelerated Video Editing & Cross-Agent Production tool (`h264_amf`/`nvenc`/`qsv`)."""
+    """Dispatch a public video action; see the Studio action manifest for its contract."""
     from core.device.gpu_compute import select_best_video_encoder
     from core.studio.media_apk_engine import _find_ffmpeg_exe
 
     params = parameters or {}
-    action = str(params.get("action") or "trim").strip().lower()
+    action = str(params.get("action") or VIDEO_EDITOR_DEFAULT_ACTION).strip().lower()
     src_raw = str(params.get("video_path") or params.get("path") or params.get("input_path") or "").strip()
     out_raw = str(params.get("output_path") or "").strip()
     ts = int(time.time())
 
     # Route full multi-scene video creation directly through Project Studio (with Video <-> Image Agent collaboration!)
-    if action in ("create_video", "generate", "create"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["create_video"]:
         import projects as _pmod
         title = str(params.get("title") or "Cinema Video Studio").strip()
         brief = str(params.get("prompt") or params.get("description") or title).strip()
@@ -238,7 +229,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
         return "FFmpeg binary not found for timeline editing."
     enc_name, enc_flags = select_best_video_encoder(ffmpeg_exe)
 
-    if action == "merge":
+    if action in VIDEO_EDITOR_ACTION_GROUPS["merge"]:
         raw_clips = list(params.get("clips") or [])
         resolved = [_resolve_existing_file(str(c)) for c in raw_clips]
         valid = [p for p in resolved if p is not None]
@@ -272,7 +263,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
     if sys.platform == "win32":
         kw_run["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
-    if action in ("trim", "cut"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["trim"]:
         start_s = float(params.get("start_sec", 0.0))
         end_s = float(params.get("end_sec", 0.0))
         dur_s = float(params.get("duration_sec", 0.0))
@@ -290,7 +281,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
             return f"Trimmed video ({start_s:.1f}s, {enc_name}) → {dest}"
         return f"Trim failed: {(res.stderr or b'').decode('utf-8', 'ignore')[:200]}"
 
-    if action in ("reframe_9_16", "vertical", "tiktok_reframe"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["reframe_9_16"]:
         dest = Path(out_raw) if out_raw else src_v.with_name(f"{src_v.stem}_9x16_Reels.mp4")
         vf = (
             "split[bg][fg];"
@@ -307,7 +298,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
             return f"Reframed to 9:16 TikTok/Reels glass layout ({enc_name}) → {dest}"
         return f"Reframe error: {(res.stderr or b'').decode('utf-8', 'ignore')[:200]}"
 
-    if action in ("speed_ramp", "speed"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["speed_ramp"]:
         spd = max(0.5, min(2.0, float(params.get("speed", 1.5))))
         dest = Path(out_raw) if out_raw else src_v.with_name(f"{src_v.stem}_{spd:.2f}x.mp4")
         pts = 1.0 / spd
@@ -323,7 +314,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
             return f"Changed playback speed to {spd:.2f}x ({enc_name}) → {dest}"
         return f"Speed change failed: {(res.stderr or b'').decode('utf-8', 'ignore')[:200]}"
 
-    if action in ("color_grade_lut", "color_grade", "apply_lut"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["color_grade_lut"]:
         from core.studio.gpu_shader_engine import export_ffmpeg_cube_file
         lut_name = str(params.get("lut_preset") or "teal_and_orange_cinema").strip()
         dest = Path(out_raw) if out_raw else src_v.with_name(f"{src_v.stem}_{lut_name}.mp4")
@@ -341,7 +332,7 @@ def video_editor(parameters: dict, response=None, player=None, session_memory=No
             return f"Graded video with 33³ 3D LUT '{lut_name}' ({enc_name}) → {dest}"
         return f"Color grade error: {(res.stderr or b'').decode('utf-8', 'ignore')[:200]}"
 
-    if action in ("extract_audio", "mp3"):
+    if action in VIDEO_EDITOR_ACTION_GROUPS["extract_audio"]:
         dest = Path(out_raw) if out_raw else src_v.with_suffix(".mp3")
         cmd = [
             ffmpeg_exe, "-y", "-hide_banner", "-loglevel", "error",

@@ -1,32 +1,19 @@
-"""tests/test_v261_apk_install_fix_efp_clean_and_all_actions.py
+"""Source-level Android regression checks for the v2.6.1-era mobile fixes.
 
-Regression & Forensic Verification Suite for SONU AI v2.6.1:
-1. Fixes APK installation block on Android 13-15 devices with Google Play Protect Enhanced Fraud
-   Protection (EFP) & Realme/ColorOS Security Scanner (`BIND_ACCESSIBILITY_SERVICE`,
-   `SYSTEM_ALERT_WINDOW`, `QUERY_ALL_PACKAGES`, `READ_PHONE_STATE` completely removed from
-   both `AndroidManifest.xml` AND compiled `classes.dex` bytecode + `res/xml/`).
-2. Verifies V1 (JAR `META-INF/*.RSA` + `*.SF`) + V2 + V3 APK signing with official RSA-2048 cert
-   (`SHA-256: e59a533b6d9e2845dec65ffcfe08755354b0527d0475555b5afa3df43adb843e`) so both fresh
-   installation and seamless over-the-top update over `v2.5.8` succeed 100%.
-3. Verifies ALL rich remote commands (`send_message`, `compose_email`, `navigate_maps`, `set_alarm`,
-   `set_timer`, `add_calendar_event`, `media_control`, `take_photo`, `start_video_record`,
-   `stop_video_record`, `sync_apps`) are wired inside `SonuBridgeService.executeRemoteCommand`.
-4. Verifies deadlock-free `HandlerThread("SonuVideoRec")` + `activeVideoPfd` video recorder and
-   Android 14 (`API 34`) `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` PendingIntent launcher.
+The optional compiled-APK signature/archive/DEX checks live in
+``tests/test_android_release_artifact.py`` and skip when no built APK is supplied.
+Source checks do not claim signing-certificate identity or device installation
+acceptance. The release APK must not be committed with signing credentials.
 """
 from __future__ import annotations
 
-import zipfile
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_v261_apk_play_protect_efp_clean_manifest_dex_and_signatures():
-    apk_path = ROOT / "assets" / "mobile" / "SonuMobile-Companion.apk"
-    assert apk_path.is_file(), "Bundled SonuMobile-Companion.apk missing"
-    assert apk_path.stat().st_size > 15 * 1024 * 1024
-
+def test_v261_android_manifest_play_protect_permissions_and_resources():
     manifest = (ROOT / "mobile_app" / "AndroidManifest.xml").read_text(encoding="utf-8")
     for forbidden in (
         "BIND_ACCESSIBILITY_SERVICE",
@@ -40,15 +27,14 @@ def test_v261_apk_play_protect_efp_clean_manifest_dex_and_signatures():
         assert forbidden not in manifest, f"EFP-blocked permission {forbidden} present in AndroidManifest.xml!"
 
     assert not (ROOT / "mobile_app" / "res" / "xml" / "sonu_accessibility_service.xml").exists()
-
-    with zipfile.ZipFile(apk_path, "r") as zf:
-        names = set(zf.namelist())
-        assert any(n.startswith("META-INF/") and n.endswith(".RSA") for n in names), "Missing V1 .RSA signature"
-        assert any(n.startswith("META-INF/") and n.endswith(".SF") for n in names), "Missing V1 .SF signature"
-        assert not any("sonu_accessibility_service" in n for n in names)
-        for dex_name in [n for n in names if n.endswith(".dex")]:
-            dex_bytes = zf.read(dex_name)
-            assert b"Landroid/accessibilityservice/AccessibilityService;" not in dex_bytes
+    java_sources = list((ROOT / "mobile_app" / "src").rglob("*.java"))
+    assert java_sources, "Android Java sources should exist for source-level security checks"
+    for source in java_sources:
+        java_text = source.read_text(encoding="utf-8")
+        assert not re.search(r"(?<![\w$])AccessibilityService\b", java_text), source
+        assert not re.search(
+            r"(?m)^\s*import\s+android\.accessibilityservice\.\*\s*;", java_text
+        ), source
 
 
 def test_v261_all_remote_commands_wired_in_sonu_bridge_service():

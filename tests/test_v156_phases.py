@@ -277,9 +277,9 @@ class ObservabilityTest(unittest.TestCase):
 # ═══════════════════ INV-3 core — screen feed policy ═══════════════════
 class ScreenFeedPolicyTest(unittest.TestCase):
 
-    def test_default_visible(self):
-        self.assertTrue(screen_visible_from_profile({}))
-        self.assertTrue(screen_visible_from_profile(None))
+    def test_missing_choice_fails_closed_and_explicit_choice_is_preserved(self):
+        self.assertFalse(screen_visible_from_profile({}))
+        self.assertFalse(screen_visible_from_profile(None))
         self.assertTrue(screen_visible_from_profile(
             {"privacy_screen_visible": True}))
 
@@ -289,7 +289,7 @@ class ScreenFeedPolicyTest(unittest.TestCase):
 
     def test_gate_matrix(self):
         on = dict(agent_off=False, screen_visible=True, reconnecting=False,
-                  has_session=True)
+                  has_session=True, cloud_vision_enabled=True)
         self.assertTrue(should_send_frame(**on))
         self.assertFalse(should_send_frame(**{**on, "agent_off": True}),
                          "agent OFF must stop frames")
@@ -313,7 +313,9 @@ class ScreenFeedPolicyTest(unittest.TestCase):
 class V156WiringTest(unittest.TestCase):
 
     def test_app_version(self):
-        self.assertEqual(__import__("main").APP_VERSION, "2.7.6")
+        import re
+        version_src = (ROOT / "core" / "version.py").read_text(encoding="utf-8")
+        self.assertRegex(version_src, r'__version__\s*=\s*["\']2\.7\.6["\']')
 
     def test_ui_literals_156(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
@@ -323,9 +325,16 @@ class V156WiringTest(unittest.TestCase):
 
     def test_settings_has_privacy_toggle(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
-        self.assertIn("Privacy \\u00b7 screen visibility", ui_src)
-        self.assertIn("def _settings_toggle_screen", ui_src)
-        self.assertIn("privacy_screen_visible", ui_src)
+        self.assertIn("Privacy controls", ui_src)
+        policy_src = (ROOT / "core" / "privacy" / "consent.py").read_text(encoding="utf-8")
+        self.assertIn("privacy_screen_visible", policy_src)
+        self.assertIn("privacy_microphone_enabled", policy_src)
+        self.assertIn("privacy_camera_enabled", policy_src)
+        self.assertIn("privacy_cloud_vision_enabled", policy_src)
+        self.assertIn("privacy_memory_capture_enabled", policy_src)
+        self.assertIn("privacy_pc_inventory_enabled", policy_src)
+        self.assertIn("privacy_notifications_enabled", policy_src)
+        self.assertIn("privacy_proactive_enabled", policy_src)
 
     def test_settings_shows_dpapi_badge(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
@@ -335,8 +344,8 @@ class V156WiringTest(unittest.TestCase):
     def test_api_keys_uses_keyring(self):
         src = (ROOT / "api_keys.py").read_text(encoding="utf-8")
         self.assertIn("keyring as _kr", src)
-        self.assertIn("unprotect_config", src)
-        self.assertIn("migrate_plaintext_file", src)
+        self.assertIn("load_json(CONFIG_PATH)", src)
+        self.assertIn("migrate_plaintext_file", (ROOT / "core" / "security" / "keyring.py").read_text(encoding="utf-8"))
 
 
     def test_save_and_load_json_roundtrip_and_partial_migration(self):

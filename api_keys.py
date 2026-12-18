@@ -191,9 +191,10 @@ def _expand_model_chain(model: str, fallback_model: str | None = None,
     """Build an ordered high-quota free-tier fallback chain.
 
     On Google AI Studio Free Tier (Dec 2026):
-      - gemini-3.8-flash / gemini-3.6-flash: 20 RPD
-      - gemini-3.5-flash-lite / gemini-3.1-flash-lite: 500 RPD each
-      - gemini-2.5-flash / gemini-2.5-flash-lite: independent free quotas
+      - gemini-3.8-flash / gemini-3.6-flash are current multimodal Flash models
+      - gemini-3.5-flash-lite / gemini-3.1-flash-lite are high-quota multimodal fallbacks
+      - legacy 2.5 IDs remain for text compatibility; 2.5 Flash is deprecated and
+        Flash-Lite access is restricted for new accounts. The vision chain filters both.
       - gemma-4-31b-it: 14,400 RPD (text-only, no native tool declarations)
     Quota is enforced PER MODEL, so falling over across models prevents 429 walls.
     """
@@ -236,23 +237,83 @@ def _config_has_tools(config) -> bool:
     return bool(getattr(config, "tools", None))
 
 
-def vision_generate(model, contents, fallback_model=None):
-    """Vision-specific generate_content: fast 7.5s timeout + key rotation +
-    automatic 404/429/503/timeout multi-model fallback + Groq Vision failover.
-    Prevents >25s vision stalls that previously rotated the Gemini Live WebSocket.
+def _require_cloud_vision_consent() -> None:
+    """Raise before any image-bearing request if opt-in is missing or unreadable."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("cloud_vision"):
+            raise PermissionError(
+                "Cloud vision is disabled in Privacy settings; no image was sent."
+            )
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError(
+            "Cloud vision consent could not be verified; no image was sent."
+        ) from exc
+
+
+def _require_visual_source_consent(source: str | None = None) -> None:
+    """Also recheck explicit screen/camera capture consent at each provider call."""
+    _require_cloud_vision_consent()
+    if source is None:
+        return
+    try:
+        from core.privacy import is_frame_source_enabled
+        if not is_frame_source_enabled(source):
+            raise PermissionError(
+                "Source capture consent is disabled or unavailable; no image was sent."
+            )
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError(
+            "Source capture consent could not be verified; no image was sent."
+        ) from exc
+
+
+_UNAVAILABLE_TO_NEW_VISION_ACCOUNTS = frozenset({
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+})
+_VISION_PRIMARY_MODEL = "gemini-3.8-flash"
+_VISION_FALLBACK_MODELS = ("gemini-3.6-flash",)
+
+
+def _expand_vision_model_chain(model, fallback_model=None) -> list[str]:
+    """Build an image-capable chain that works for new Google AI Studio accounts.
+
+    The supplied Windows logs show 404s for both Gemini 2.5 Flash model IDs:
+    2.5 Flash is deprecated, and 2.5 Flash-Lite is restricted for new accounts.
+    Prefer current stable multimodal models, then retain any eligible caller
+    preference and the supported Lite fallbacks from the shared model chain.
     """
+    raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
+    seq: list[str] = []
+    for cand_m in [_VISION_PRIMARY_MODEL, *_VISION_FALLBACK_MODELS, *raw_seq]:
+        if not cand_m:
+            continue
+        resolved = str(_RESOLVED_MODELS.get(cand_m, cand_m) or "").strip()
+        if not resolved:
+            continue
+        # SDK responses may spell the same model as either `gemini-…` or
+        # `models/gemini-…`; normalize only for the availability check.
+        model_id = resolved.rsplit("/", 1)[-1]
+        if model_id in _UNAVAILABLE_TO_NEW_VISION_ACCOUNTS or resolved in seq:
+            continue
+        seq.append(resolved)
+    return seq
+
+
+def vision_generate(model, contents, fallback_model=None, *, source=None):
+    """Cloud vision inference; optionally recheck screen/camera consent per request."""
+    _require_visual_source_consent(source)
+
+    # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
+    # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
     from google import genai          # ← kept inside vision_generate (test pin)
     import time
-    raw_seq = _expand_model_chain(model, fallback_model, allow_gemma=False)
-    # Prioritize real production Gemini 2.5 vision models first; skip retired/draft 3.x-lite aliases
-    # unless explicitly passed as `model` (keeps total worst-case latency < 14s so Live WS stays alive!).
-    seq: list[str] = []
-    for cand_m in ["gemini-2.5-flash", "gemini-2.5-flash-lite"] + raw_seq:
-        if not cand_m or cand_m in seq:
-            continue
-        if cand_m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") and cand_m != model:
-            continue
-        seq.append(cand_m)
+    seq = _expand_vision_model_chain(model, fallback_model)
     last_err = None
     keys = get_all_keys()
     if not keys:
@@ -262,16 +323,20 @@ def vision_generate(model, contents, fallback_model=None):
     for m in seq:
         if (time.monotonic() - t_start) > 15.5:
             break
+        _require_visual_source_consent(source)
         for idx, k in enumerate(keys):
             if _is_model_cooling(k, m):
                 continue
+            _require_visual_source_consent(source)
             try:
                 client = genai.Client(
                     api_key=k,
                     http_options={"api_version": "v1beta", "timeout": 7500},
                 )
+                _require_visual_source_consent(source)
                 resp = client.models.generate_content(
                     model=m, contents=contents)
+                _record_provider_usage(resp, provider="google", kind="vision", model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -294,19 +359,25 @@ def vision_generate(model, contents, fallback_model=None):
     if last_err is None:
         # Second pass ignoring transient cooldowns (fixes "vision_generate: no response"!)
         for m in seq[:2]:
+            _require_visual_source_consent(source)
             for k in keys[:2]:
+                _require_visual_source_consent(source)
                 try:
                     client = genai.Client(
                         api_key=k,
                         http_options={"api_version": "v1beta", "timeout": 7500},
                     )
-                    return client.models.generate_content(
+                    _require_visual_source_consent(source)
+                    resp = client.models.generate_content(
                         model=m, contents=contents)
+                    _record_provider_usage(resp, provider="google", kind="vision", model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
                     if _is_invalid_key_error(e):
                         mark_exhausted(k)
     # Cloud fallback to Groq Llama-4 Vision when Gemini daily free-tier quota is exhausted
+    _require_visual_source_consent(source)
     try:
         import base64
         import urllib.request
@@ -325,6 +396,7 @@ def vision_generate(model, contents, fallback_model=None):
                         img_b64 = base64.b64encode(raw_d).decode("ascii")
             if img_b64 and q_txt:
                 for g_vis_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-90b-vision-preview"):
+                    _require_visual_source_consent(source)
                     try:
                         body = json.dumps({
                             "model": g_vis_model,
@@ -347,10 +419,15 @@ def vision_generate(model, contents, fallback_model=None):
                             },
                             method="POST",
                         )
+                        _require_visual_source_consent(source)
                         with urllib.request.urlopen(req, timeout=25) as r:
                             j = json.loads(r.read().decode("utf-8", errors="replace"))
                         ans = (((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                         if ans:
+                            _record_provider_usage(
+                                j, provider="groq", kind="vision",
+                                model=g_vis_model, chars=len(ans),
+                            )
                             class _GroqVisionResp:
                                 def __init__(self, t: str):
                                     self.text = t
@@ -359,6 +436,7 @@ def vision_generate(model, contents, fallback_model=None):
                         continue
     except Exception:
         pass
+    _require_visual_source_consent(source)
     if last_err is not None:
         raise last_err
     raise RuntimeError("Vision models are temporarily cooling down; please retry in a few seconds.")
@@ -415,6 +493,7 @@ async def aio_generate(model, contents, config=None, api_version=None):
                         use_cfg = None
                 resp = await client.aio.models.generate_content(
                     model=m, contents=use_contents, config=use_cfg)
+                _record_provider_usage(resp, provider="google", kind=None, model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -441,8 +520,10 @@ async def aio_generate(model, contents, config=None, api_version=None):
                 try:
                     kwargs = {"http_options": {"api_version": api_version}} if api_version else {}
                     client = genai.Client(api_key=k, **kwargs)
-                    return await client.aio.models.generate_content(
+                    resp = await client.aio.models.generate_content(
                         model=m, contents=contents, config=config)
+                    _record_provider_usage(resp, provider="google", kind=None, model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
     raise last_err
@@ -455,6 +536,27 @@ def generate_text(model, contents, system_instruction=None):
         from google.genai import types as gtypes
         config = gtypes.GenerateContentConfig(system_instruction=system_instruction)
     return generate_with_retry(model, contents, config=config)
+
+
+def _record_provider_usage(response, *, provider: str, kind: str | None,
+                           model: str, chars: int | None = None) -> None:
+    """Best-effort, content-free usage accounting shared with the provider router."""
+    try:
+        import providers as _providers
+
+        if chars is None:
+            text = getattr(response, "text", "") or ""
+            chars = len(text)
+        _providers._record_stats(
+            response,
+            chars=chars,
+            provider=provider,
+            kind=kind or _providers.current_usage_kind(),
+            model=model,
+        )
+    except Exception:
+        # Telemetry must never turn a successful provider response into a failure.
+        pass
 
 
 def generate_with_retry(model, contents, config=None, api_version=None):
@@ -485,6 +587,7 @@ def generate_with_retry(model, contents, config=None, api_version=None):
                         use_cfg = None
                 resp = client.models.generate_content(
                     model=m, contents=use_contents, config=use_cfg)
+                _record_provider_usage(resp, provider="google", kind=None, model=m)
                 return resp
             except Exception as e:
                 last_err = e
@@ -520,8 +623,10 @@ def generate_with_retry(model, contents, config=None, api_version=None):
                         if sys_inst and isinstance(contents, str):
                             use_contents = f"{sys_inst}\n\n{contents}"
                             use_cfg = None
-                    return client.models.generate_content(
+                    resp = client.models.generate_content(
                         model=m, contents=use_contents, config=use_cfg)
+                    _record_provider_usage(resp, provider="google", kind=None, model=m)
+                    return resp
                 except Exception as e:
                     last_err = e
     raise last_err

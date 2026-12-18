@@ -2773,7 +2773,11 @@ class ProjectRunner:
 
             # SMART-02: Validate non-zero deliverables on disk before declaring build success!
             from core.studio.agent_protocol import validate_deliverables
-            verified_deliverables = validate_deliverables(ws, studio_artifacts, expected_domain=domain_type)
+            verification_domains = sorted(set(studio_modalities) - {"code"})
+            expected_domain = "+".join(verification_domains) or domain_type
+            verified_deliverables = validate_deliverables(
+                ws, studio_artifacts, expected_domain=expected_domain
+            )
             results["files_written"] = len(verified_deliverables)
             results["entry_point"] = primary_entry if primary_entry in verified_deliverables else (verified_deliverables[0] if verified_deliverables else "")
             results["app_type"] = domain_type
@@ -3432,7 +3436,7 @@ def _normalize_project_slug_query(raw: str) -> str:
 
 def find_project(query: str = "", path: Path = None) -> Optional[dict]:
     """Find a project by id, exact title, workspace folder name, slug without numeric suffix,
-    or case-insensitive substring."""
+    or case-insensitive substring. An unmatched non-empty query never falls back to another project."""
     items = load_projects(path)
     if not items:
         return None
@@ -3464,7 +3468,7 @@ def find_project(query: str = "", path: Path = None) -> Optional[dict]:
         ws = (it.get("workspace") or "").lower()
         if ws and (q in ws or (len(q_norm) >= 4 and q_norm in ws)):
             return it
-    return items[0]
+    return None
 
 
 def summarize_projects_for_prompt(path: Path = None, max_chars: int = 2400) -> str:
@@ -3659,7 +3663,8 @@ def read_project_workspace_file(
     """Read a specific file inside a project's workspace or reference list."""
     proj = find_project(project_query, path=path)
     if proj is None:
-        return None, "No projects exist in the Projects section yet."
+        items_exist = bool(load_projects(path))
+        return None, "No matching project found." if items_exist else "No projects exist in the Projects section yet."
     target_rel = (file_path or "").strip().strip("/\\")
     if not target_rel:
         return inspect_project_progress(proj["id"], path=path)
@@ -4128,6 +4133,57 @@ def start_project_build(
     p_norm = normalize_project(proj)
     pid = p_norm["id"]
     p_norm["workspace"] = str(resolve_workspace_path(p_norm.get("workspace") or "", p_norm.get("title", "")))
+
+    # This is the last common boundary before either the in-process runner or
+    # isolated worker touches video-generation code. UI builds can call here
+    # directly, bypassing project_manager_tool's conversational preflight.
+    kind = str(p_norm.get("project_kind") or p_norm.get("app_kind") or "auto").strip().lower()
+    video_route = kind in ("video_studio", "video", "reel", "teaser", "animation")
+    if not video_route and kind in ("", "auto"):
+        try:
+            from core.studio.domain_agents import infer_studio_project_kind
+            video_route = infer_studio_project_kind(
+                title=p_norm.get("title", ""),
+                brief=f"{p_norm.get('intro', '')}\n{p_norm.get('last_task', '')}",
+                files=p_norm.get("files") or [],
+            ) == "video_studio"
+        except Exception:
+            video_route = False
+    if video_route:
+        try:
+            from core.studio.chief_researcher import check_pre_project_clarification_needed
+            clarification = check_pre_project_clarification_needed(
+                {
+                    "title": p_norm.get("title", ""),
+                    "intro": p_norm.get("intro", ""),
+                    "task": p_norm.get("last_task", ""),
+                    "project_kind": "video_studio",
+                },
+                existing_match=p_norm,
+            )
+        except Exception:
+            clarification = (
+                "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]\n"
+                "Unable to verify the video target safely. Specify 16:9, 9:16, 1:1, or 4:5 in the task/brief before retrying."
+            )
+        if clarification:
+            if ui is not None:
+                try:
+                    if hasattr(ui, "push_project_build_log"):
+                        ui.push_project_build_log(pid, clarification)
+                    if hasattr(ui, "write_log"):
+                        ui.write_log(f"SYS: {clarification}")
+                except Exception:
+                    pass
+            return {
+                "ok": False,
+                "clarification_required": True,
+                "clarification": clarification,
+                "project": p_norm,
+                "files_written": 0,
+                "steps": [],
+            }
+
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     upsert_project(p_norm, path=path)
 
@@ -4339,11 +4395,24 @@ def launch_project_app(proj_or_id: dict | str, ui=None, path: Path = None) -> tu
         ws, None, preferred=str(proj.get("entry_point") or ""), p_kind=sub_k_launch
     )
     if not entry:
+        # Open a deliverable that matches the project's domain first. A stale PNG
+        # in a video workspace (or old MP4 in an image workspace) must not win.
+        try:
+            from core.studio.domain_agents import classify_primary_domain
+            media_domain, _ = classify_primary_domain(proj)
+        except Exception:
+            media_domain = ""
+        if media_domain == "video":
+            deliverable_patterns = ("video/*.mp4", "*.mp4", "video/*.mov", "*.mov", "video/*.gif")
+        elif media_domain == "image":
+            deliverable_patterns = ("*_Edited_*.png", "*_Portrait_*.png", "*.png", "*.jpg", "*.jpeg", "*.webp")
+        else:
+            deliverable_patterns = (
+                "*.mp4", "video/*.mp4", "*_Edited_*.png", "*_Portrait_*.png", "*.png", "*.jpg",
+                "*.docx", "*.xlsx", "*.pptx", "POST_PREVIEW.txt", "video/*.gif",
+            )
         # Pure Media / Document / Social Draft projects open their primary deliverable directly!
-        for ext_pat in (
-            "*.mp4", "video/*.mp4", "*_Edited_*.png", "*_Portrait_*.png", "*.png", "*.jpg",
-            "*.docx", "*.xlsx", "*.pptx", "POST_PREVIEW.txt", "video/*.gif",
-        ):
+        for ext_pat in deliverable_patterns:
             hits = sorted(ws.glob(ext_pat))
             if hits:
                 target_fp = hits[0]
@@ -4762,6 +4831,16 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
             except Exception:
                 pass
 
+    def _infer_media_kind(title: str = "", brief: str = "", files: Optional[list[str]] = None) -> str:
+        try:
+            from core.studio.domain_agents import infer_studio_project_kind
+            return infer_studio_project_kind(title=title, brief=brief, files=files or [])
+        except Exception:
+            return ""
+
+    def _is_video_project_kind(value: str) -> bool:
+        return str(value or "").strip().lower() in ("video_studio", "video", "reel", "teaser", "animation")
+
     if action in ("list", "all", "status"):
         proj, report = inspect_project_progress("all" if not query else query, path=path)
         statuses = get_all_project_statuses(path=path)
@@ -4882,6 +4961,8 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
         ).strip()
         raw_title = str(params.get("title") or params.get("name") or query or "").strip()
         p_kind_param = str(params.get("project_kind") or params.get("app_kind") or "").strip()
+        if p_kind_param.lower() == "auto":
+            p_kind_param = ""
 
         # Prevent duplicate sidebar entries (Screenshot_554 / 01-43-07.log bug):
         # When `create_and_build` targets an EXISTING project ID or exact title,
@@ -4904,17 +4985,67 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
         ref_files = list(existing_match.get("files") or []) if existing_match else []
         ref_arg = str(params.get("reference_path") or params.get("file") or "").strip()
 
+        # Route by the current request's explicit media intent before consulting
+        # any saved project kind. For existing projects, do not let old intro text
+        # or reference images override a clearly requested new image/video output.
+        requested_kind = p_kind_param
+        requested_media_kind = ""
+        if not p_kind_param:
+            request_brief = "\n".join(filter(None, (
+                intro,
+                str(params.get("task") or "").strip(),
+                str(params.get("description") or "").strip(),
+            )))
+            requested_media_kind = _infer_media_kind(
+                title=(raw_title or query) if existing_match is None else "",
+                brief=request_brief,
+                # The user's intended output, not the extension of a reference file,
+                # determines whether this is an image or video task.
+                files=[],
+            )
+            inferred_kind = requested_media_kind
+            if not inferred_kind and existing_match is not None:
+                saved_kind = str(existing_match.get("project_kind") or existing_match.get("app_kind") or "").strip().lower()
+                if saved_kind in ("", "auto"):
+                    inferred_kind = _infer_media_kind(
+                        title=str(existing_match.get("title") or ""),
+                        brief=str(existing_match.get("last_task") or existing_match.get("intro") or ""),
+                        files=[],
+                    )
+            if inferred_kind:
+                p_kind_param = inferred_kind
+
         # v2.1.1 Understand-First & Mandatory Video Size/Platform Clarification Gate:
         # Never blindly start a video without knowing its exact target size/platform (`16:9`, `9:16`, `1:1`, `4:5`),
         # and never blindly start an ultra-vague empty project without asking clarifying questions first!
         if action in ("create_and_build", "new_and_build") or bool(params.get("auto_build", False)):
+            requested_video_route = (
+                _is_video_project_kind(requested_kind)
+                or _is_video_project_kind(requested_media_kind)
+            )
+            prior_kind = str((existing_match or {}).get("project_kind") or "").strip()
             try:
                 from core.studio.chief_researcher import check_pre_project_clarification_needed
-                clarif_msg = check_pre_project_clarification_needed(params, existing_match=existing_match)
+                clarif_params = dict(params)
+                if p_kind_param:
+                    clarif_params["project_kind"] = p_kind_param
+                clarif_existing = existing_match
+                if requested_video_route and not _is_video_project_kind(prior_kind):
+                    # Do not let an unrelated old project brief supply a video target.
+                    clarif_existing = None
+                clarif_msg = check_pre_project_clarification_needed(
+                    clarif_params, existing_match=clarif_existing
+                )
                 if clarif_msg:
                     return clarif_msg
             except Exception:
-                pass
+                # If the route is known to be video, inability to verify its
+                # target must not silently fall through to a default resolution.
+                if requested_video_route or _is_video_project_kind(prior_kind):
+                    return (
+                        "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]\n"
+                        "Unable to verify the video target safely. Specify 16:9, 9:16, 1:1, or 4:5 in the task/brief before retrying."
+                    )
 
         if ref_arg:
             if ref_arg.startswith(("http://", "https://")):
@@ -4993,6 +5124,8 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
                 "android_apk": "Elite Software & Android APK Team",
             }.get(_dom, "Elite Software & App Coding Team")
             b_res = start_project_build(created, ui=ui, path=path, wait=wait_flag)
+            if b_res.get("clarification_required"):
+                return str(b_res.get("clarification") or "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]")
             _highlight(created)
             if b_res.get("already_running"):
                 q_n = enqueue_project_followup(
@@ -5070,9 +5203,52 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
             return "No project found to build. Create a project first."
 
         p_kind_upd = str(params.get("project_kind") or params.get("app_kind") or "").strip()
+        if p_kind_upd.lower() == "auto":
+            p_kind_upd = ""
+        requested_kind = p_kind_upd
+        prior_kind = str(proj.get("project_kind") or proj.get("app_kind") or "").strip()
+        extra_task = str(params.get("task") or params.get("notes") or params.get("intro") or "").strip()
+        requested_media_kind = _infer_media_kind(brief=extra_task) if not p_kind_upd and extra_task else ""
+        if not p_kind_upd:
+            p_kind_upd = requested_media_kind
+            if not p_kind_upd and prior_kind.lower() in ("", "auto"):
+                p_kind_upd = _infer_media_kind(
+                    title=str(proj.get("title") or ""),
+                    brief=str(proj.get("last_task") or proj.get("intro") or ""),
+                    files=[],
+                )
+        requested_video_route = (
+            _is_video_project_kind(requested_kind)
+            or _is_video_project_kind(requested_media_kind)
+        )
+        video_context_route = (
+            requested_video_route
+            or _is_video_project_kind(prior_kind)
+            or _is_video_project_kind(p_kind_upd)
+        )
+        if video_context_route:
+            try:
+                from core.studio.chief_researcher import check_pre_project_clarification_needed
+                ref_for_clarification = str(params.get("reference_path") or params.get("file") or "").strip()
+                clarification = check_pre_project_clarification_needed(
+                    {
+                        "title": str(proj.get("title") or query),
+                        "intro": extra_task,
+                        "task": extra_task,
+                        "project_kind": p_kind_upd or requested_media_kind or requested_kind or prior_kind,
+                        "reference_path": ref_for_clarification,
+                    },
+                    existing_match=proj,
+                )
+                if clarification:
+                    return clarification
+            except Exception:
+                return (
+                    "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]\n"
+                    "Unable to verify the video target safely. Specify 16:9, 9:16, 1:1, or 4:5 in the task/brief before retrying."
+                )
         if p_kind_upd:
             proj["project_kind"] = p_kind_upd
-        extra_task = str(params.get("task") or params.get("notes") or params.get("intro") or "").strip()
         if extra_task:
             proj["last_task"] = extra_task
             if extra_task not in (proj.get("intro") or ""):
@@ -5107,6 +5283,8 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
         team_lbl_b = dom_spec_b["team_name"]
         wait_flag = bool(params.get("wait", False))
         b_res = start_project_build(proj, ui=ui, path=path, wait=wait_flag)
+        if b_res.get("clarification_required"):
+            return str(b_res.get("clarification") or "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]")
         if b_res.get("already_running"):
             with _RUNTIME_LOCK:
                 act_info = dict(_ACTIVE_BUILDS.get(proj["id"]) or {})

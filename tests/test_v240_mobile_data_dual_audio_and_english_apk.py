@@ -1,6 +1,6 @@
 """Comprehensive v2.4.0 regression tests covering:
 1. 100% English Mobile App UI & exact app name `Sonu AI Agent` (zero Bengali codepoints).
-2. Mobile Data (4G/5G) Hybrid Cloud Edge (`*.app.lhr.life` + `*.trycloudflare.com` HTTP/2),
+2. Mobile Data (4G/5G) Hybrid Cloud Edge (pinned Cloudflare quick tunnel over HTTP/2),
    top-level `wan_url`/`public_wss_url` & `lan_url`/`lan_urls` schema alignment, and 24h clock-skew resilience.
 3. Strict Source-Locked Dual Audio Isolation:
    - PC Mic / PC Headphones -> replies ONLY on PC Speaker / PC Headphones (0 bytes to Mobile).
@@ -52,22 +52,19 @@ def test_v240_zero_bengali_and_sonu_ai_agent_naming():
     assert "rec.setPreferredDevice(preferredInputDevice)" in svc_src
     assert "track.setPreferredDevice(preferredOutputDevice)" in svc_src
 
-    apk_path = ROOT / "assets" / "mobile" / "SonuMobile-Companion.apk"
-    assert apk_path.is_file() and apk_path.stat().st_size > 5_000_000
 
-
-def test_v240_mobile_data_tunnel_regex_deaddrop_and_telemetry_schema(tmp_path):
-    from core.mobile.cloud_tunnel import _LOCALHOSTRUN_RE, _TRYCLOUDFLARE_RE, HybridEdgeManager
+def test_v240_mobile_data_tunnel_deaddrop_and_telemetry_schema(tmp_path):
+    from core.mobile import cloud_tunnel
+    from core.mobile.cloud_tunnel import _TRYCLOUDFLARE_RE, HybridEdgeManager
     from core.mobile.mobile_bridge import SonuMobileBridge
     from core.mobile.rendezvous import compute_request_hmac, decrypt_endpoint_payload
 
-    # Must match modern 2026 `.app.lhr.life` subdomains as well as classic `.lhr.life` & `.trycloudflare.com`
-    m_lhr = _LOCALHOSTRUN_RE.search(
-        "44ddd346b47fab.app.lhr.life tunneled with tls termination, https://44ddd346b47fab.app.lhr.life"
-    )
-    assert m_lhr is not None and m_lhr.group(0) == "https://44ddd346b47fab.app.lhr.life"
+    # Only the pinned Cloudflare transport remains; the unauthenticated
+    # localhost.run SSH fallback was removed rather than retaining a URL regex.
     m_cf = _TRYCLOUDFLARE_RE.search("Your quick tunnel is live at https://sonu-edge-test.trycloudflare.com")
     assert m_cf is not None and m_cf.group(0) == "https://sonu-edge-test.trycloudflare.com"
+    assert not hasattr(cloud_tunnel, "_LOCALHOSTRUN_RE")
+    assert "StrictHostKeyChecking=no" not in Path(cloud_tunnel.__file__).read_text(encoding="utf-8")
 
     # Dead-drop envelope must expose BOTH `wan_url` & `public_wss_url` AND `lan_url` & `lan_urls`
     em = HybridEdgeManager("sp_test2400", "ab" * 32)
@@ -213,7 +210,12 @@ def test_v240_strict_dual_audio_isolation_pc_vs_mobile(tmp_path):
 
     loop_obj.set_speaking = _set_speaking
 
-    with patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge):
+    with (
+        patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge),
+        patch("core.privacy.is_enabled", side_effect=lambda control: control == "microphone"),
+    ):
+        # This behavior test simulates the user's explicit microphone opt-in;
+        # the runtime default remains OFF and is covered by privacy tests.
         # 1. Idle background hiss from Mobile Mic MUST NOT steal channel or interleave into `out_queue`
         quiet_pcm = _make_quiet_hiss_pcm16()
         for _ in range(4):
@@ -271,17 +273,23 @@ def test_v240_strict_dual_audio_isolation_pc_vs_mobile(tmp_path):
 def test_v240_webcamless_pc_falls_back_to_mobile_camera(tmp_path):
     import actions.screen_processor as sp_mod
     from core.mobile.mobile_bridge import SonuMobileBridge
+    from core.privacy import consent
 
     bridge = SonuMobileBridge(config_path=tmp_path / "mobile.json")
     fake_jpg = b"\xff\xd8\xff\xe0" + (b"\x11" * 512) + b"\xff\xd9"
-    bridge.ingest_mobile_frame({
-        "device_id": "phone1",
-        "source": "camera_front",
-        "width": 640,
-        "height": 480,
-        "jpeg_b64": base64.b64encode(fake_jpg).decode("ascii"),
-    })
-
-    with patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge):
-        got = sp_mod._capture_camera()
-        assert got == fake_jpg
+    profile = {
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+    }
+    with patch.object(consent, "_load_profile", return_value=profile):
+        assert bridge.ingest_mobile_frame({
+            "device_id": "phone1",
+            "source": "camera_front",
+            "width": 640,
+            "height": 480,
+            "jpeg_b64": base64.b64encode(fake_jpg).decode("ascii"),
+        })
+        with patch("core.mobile.mobile_bridge.get_mobile_bridge", return_value=bridge):
+            assert bridge.get_latest_frame(max_age_sec=15.0) == (fake_jpg, bridge._latest_frame_meta)
+            got = sp_mod._capture_camera()
+            assert got == fake_jpg

@@ -3586,6 +3586,15 @@ def normalize_phone(phone: str) -> str:
     return re.sub(r"\D+", "", str(phone or ""))
 
 
+def _screen_capture_enabled() -> bool:
+    """QR screenshot previews require the independent PC screen-capture opt-in."""
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("app_qr_capture")
+    except Exception:
+        return False
+
+
 def connect_whatsapp_browser(phone: str = "") -> dict:
     digits = normalize_phone(phone)
     url = "https://web.whatsapp.com/"
@@ -3628,6 +3637,12 @@ class WhatsAppQRSession:
     def start(self):
         if self._thread and self._thread.is_alive():
             return
+        if not _screen_capture_enabled():
+            self.on_status(
+                "Screen capture is OFF in Settings → Privacy. Open WhatsApp Web and scan its QR manually; "
+                "enable PC screen capture only if you want SonuAI to display the QR here."
+            )
+            return
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._worker, daemon=True, name="SonuWhatsAppQR"
@@ -3658,6 +3673,9 @@ class WhatsAppQRSession:
                 self.on_status(f"Loading WhatsApp QR from {b_lbl}… Scan with your phone!")
                 deadline = time.time() + 180.0
                 while not self._stop.is_set() and time.time() < deadline:
+                    if not _screen_capture_enabled():
+                        self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                        break
                     logged_in = bool(
                         cdp.eval_js("Boolean(document.querySelector('#pane-side, [aria-label=\"Chat list\"]'))")
                     )
@@ -3682,9 +3700,18 @@ class WhatsAppQRSession:
                     })()
                     """)
                     if isinstance(clip, dict):
+                        if not _screen_capture_enabled():
+                            self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                            break
                         shot_res = cdp.call("Page.captureScreenshot", {"format": "png", "clip": clip})
+                        if not _screen_capture_enabled():
+                            self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                            break
                         b64 = shot_res.get("data")
                         if b64:
+                            if not _screen_capture_enabled():
+                                self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                                break
                             self.on_qr(base64.b64decode(b64))
                             self.on_status(
                                 "Open WhatsApp on phone → Linked Devices → Link a Device → Scan QR"
@@ -3736,6 +3763,12 @@ class TelegramQRSession:
     def start(self):
         if self._thread and self._thread.is_alive():
             return
+        if not _screen_capture_enabled():
+            self.on_status(
+                "Screen capture is OFF in Settings → Privacy. Open Telegram Web and scan its QR manually; "
+                "enable PC screen capture only if you want SonuAI to display the QR here."
+            )
+            return
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._worker, daemon=True, name="SonuTelegramQR"
@@ -3766,6 +3799,9 @@ class TelegramQRSession:
                 self.on_status(f"Loading Telegram QR from {b_lbl}… Scan with your phone!")
                 deadline = time.time() + 180.0
                 while not self._stop.is_set() and time.time() < deadline:
+                    if not _screen_capture_enabled():
+                        self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                        break
                     logged_in = bool(
                         cdp.eval_js(
                             "Boolean(document.querySelector('#LeftColumn, .chat-list, .ChatFolders, #telegram-search-input'))"
@@ -3805,9 +3841,18 @@ class TelegramQRSession:
                     })()
                     """)
                     if isinstance(clip, dict):
+                        if not _screen_capture_enabled():
+                            self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                            break
                         shot_res = cdp.call("Page.captureScreenshot", {"format": "png", "clip": clip})
+                        if not _screen_capture_enabled():
+                            self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                            break
                         b64 = shot_res.get("data")
                         if b64:
+                            if not _screen_capture_enabled():
+                                self.on_status("PC screen capture was turned off. QR preview stopped; scan in the browser window.")
+                                break
                             self.on_qr(base64.b64decode(b64))
                             self.on_status(
                                 "Open Telegram on phone → Settings → Devices → Link Desktop Device → Scan QR"

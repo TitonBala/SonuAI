@@ -38,22 +38,33 @@ class DocumentQaSsrTest(unittest.TestCase):
         self.assertTrue(self._is_private_target("http://metadata.google.internal/x"))
 
     def test_public_host_allowed(self):
-        self.assertFalse(self._is_private_target("http://example.com/x"))
-        self.assertFalse(self._is_private_target("https://en.wikipedia.org/x"))
+        from unittest.mock import patch
+        from core.security import safe_http
+
+        public_answer = [(safe_http.socket.AF_INET, safe_http.socket.SOCK_STREAM,
+                          safe_http.socket.IPPROTO_TCP, "", ("93.184.216.34", 80))]
+        with patch.object(safe_http.socket, "getaddrinfo", return_value=public_answer):
+            self.assertFalse(self._is_private_target("http://example.com/x"))
+            self.assertFalse(self._is_private_target("https://en.wikipedia.org/x"))
 
     def test_redirect_to_private_target_refused(self):
-        from unittest.mock import patch, MagicMock
+        from unittest.mock import patch
         from actions import document_qa
+        from core.security.safe_http import FetchResult
 
-        # Mock requests.get to return a 302 redirect pointing to loopback
-        redirect_mock = MagicMock()
-        redirect_mock.status_code = 302
-        redirect_mock.headers = {"Location": "http://127.0.0.1:8080/internal"}
-
-        with patch("requests.get", return_value=redirect_mock):
+        from core.security import safe_http
+        public_answer = [(safe_http.socket.AF_INET, safe_http.socket.SOCK_STREAM,
+                          safe_http.socket.IPPROTO_TCP, "", ("93.184.216.34", 80))]
+        redirect = FetchResult(
+            "http://example.com/redirect-me", 302,
+            {"location": "http://127.0.0.1:8080/internal"}, b"",
+        )
+        with patch("core.security.safe_http.socket.getaddrinfo", return_value=public_answer), \
+             patch("core.security.safe_http._open_once", return_value=redirect) as open_once:
             with self.assertRaises(RuntimeError) as ctx:
                 document_qa._extract_url("http://example.com/redirect-me")
             self.assertIn("internal", str(ctx.exception).lower())
+        self.assertEqual(open_once.call_count, 1)
 
 
 class DesktopSandboxTest(unittest.TestCase):
@@ -180,6 +191,7 @@ class SetupConfigTest(unittest.TestCase):
         import importlib.util
         import tempfile
         from pathlib import Path
+        from unittest.mock import patch
 
         spec = importlib.util.spec_from_file_location(
             "setup_mod", Path(__file__).resolve().parent.parent / "setup.py")
@@ -188,19 +200,20 @@ class SetupConfigTest(unittest.TestCase):
         spec.loader.exec_module(setup)
         self.assertTrue(callable(setup.create_default_configs))
 
-        tmp = Path(tempfile.mkdtemp())
-        try:
-            old_root = setup.ROOT
-            setup.ROOT = tmp
-            cfg_dir = tmp / "config"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tmp = Path(temp_dir)
+            cfg_dir = tmp / "runtime_config"
             cfg_dir.mkdir()
-            (cfg_dir / "test.example.json").write_text("{}", encoding="utf-8")
-            setup.create_default_configs()
-            self.assertTrue((cfg_dir / "test.json").exists())
-            setup.ROOT = old_root
-        finally:
-            import shutil
-            shutil.rmtree(tmp, ignore_errors=True)
+            (tmp / "config").mkdir()
+            (tmp / "config" / "test.example.json").write_text("{}", encoding="utf-8")
+            old_root = setup.ROOT
+            try:
+                setup.ROOT = tmp
+                with patch.object(setup, "get_config_dir", return_value=cfg_dir):
+                    setup.create_default_configs()
+                self.assertTrue((cfg_dir / "test.json").exists())
+            finally:
+                setup.ROOT = old_root
 
 
 if __name__ == "__main__":

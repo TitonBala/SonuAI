@@ -899,12 +899,18 @@ class TaskSupervisor:
             return False, f"Error: {e}"
 
     def _check_conditional_stop_target(self, t: SupervisedCommitment, out_str: str) -> bool:
-        """P3: Check `stop_when_text` via `dHash`-gated local OCR / window title / tool output (`0` wasted API tokens!)."""
+        """Check tool output first, then optional local screen OCR behind screen consent."""
         needle = (t.stop_when_text or "").strip().lower()
         if not needle:
             return False
         if needle in (out_str or "").lower():
             return True
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("screen"):
+                return False
+        except Exception:
+            return False
         try:
             from core.automation.uia_bridge import compute_screen_dhash, hamming_distance_64
             cur_hash = compute_screen_dhash()
@@ -914,11 +920,10 @@ class TaskSupervisor:
         except Exception:
             pass
         try:
-            from vision import ocr_engine
-            if hasattr(ocr_engine, "read_screen_text"):
-                txt = str(ocr_engine.read_screen_text() or "").lower()
-                if needle in txt:
-                    return True
+            from core.automation.uia_bridge import read_screen_text
+            txt = str(read_screen_text() or "").lower()
+            if needle in txt:
+                return True
         except Exception:
             pass
         return False

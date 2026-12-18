@@ -734,9 +734,9 @@ def call_social_google_groq_llm(
                     "with fitting emojis and zero repetition."
                 )
                 v_resp = api_keys.vision_generate(
-                    "gemini-2.5-flash",
+                    "gemini-3.8-flash",
                     [part_img, full_q],
-                    fallback_model="gemini-2.5-flash-lite",
+                    fallback_model="gemini-3.6-flash",
                 )
                 v_txt = str(getattr(v_resp, "text", "") or "").strip()
                 if v_txt:
@@ -749,7 +749,7 @@ def call_social_google_groq_llm(
             import api_keys
             if api_keys.get_all_keys():
                 resp = api_keys.generate_text(
-                    "gemini-2.5-flash-lite",
+                    "gemini-3.5-flash-lite",
                     user,
                     system_instruction=system,
                 )

@@ -51,6 +51,14 @@ SAMPLE_NUMS = 15     # ~1.2s window of audio fed to the model per decision
 DETECT_THRESHOLD = 0.6
 
 
+def _microphone_consent_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("microphone")
+    except Exception:
+        return False
+
+
 class WakeWordService:
 
     def __init__(self, model_file: str = "hey_sonuai_v0.1.onnx", phrase: str = "Hey SonuAI"):
@@ -91,6 +99,8 @@ class WakeWordService:
         self._on_detect = on_detect
 
     def start(self) -> str:
+        if not _microphone_consent_enabled():
+            return "Microphone capture is disabled in Privacy settings. Enable it before starting wake word."
         Model = _get_oww()
         if Model is None:
             return "openwakeword is not installed. Run: pip install openwakeword"
@@ -157,14 +167,23 @@ class WakeWordService:
     # stream buffer fed per block
 
     def _audio_callback(self, indata, frames, time_info, status):
+        if not _microphone_consent_enabled():
+            self._running = False
+            return
         if self._running:
             self._feed(indata.copy())
 
     def _pa_callback(self, in_data, frame_count, time_info, status):
+        if not _microphone_consent_enabled():
+            self._running = False
+            return (None, getattr(pyaudio, "paComplete", pyaudio.paContinue))
         self._feed(np.frombuffer(in_data, dtype=np.int16).copy())
         return (None, pyaudio.paContinue)
 
     def _feed(self, block: np.ndarray):
+        if not _microphone_consent_enabled():
+            self._running = False
+            return
         if self._model is None:
             return
         # Echo gate: never test Sonu's OWN speaker output against the wake
@@ -225,6 +244,8 @@ def wake_word(
 
     from actions.sonuai_wake import _matcher
 
+    if action in ("record", "record_wake_word") and not _microphone_consent_enabled():
+        return "Microphone capture is disabled in Privacy settings. Enable it before recording wake-word samples."
     if action in ("record", "record_wake_word"):
         n = int(params.get("clips") or params.get("count") or 5)
         return _matcher.record(n_clips=n)

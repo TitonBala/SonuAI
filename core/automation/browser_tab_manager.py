@@ -360,7 +360,13 @@ def _score_tab_match(query: str, tab: dict[str, Any]) -> float:
 
 
 def capture_region_luma_grid(rect: Optional[dict[str, int]] = None) -> Optional[Any]:
-    """Capture a fast `96×96` grayscale numpy array of the central viewport for visual change verification."""
+    """Capture a small local screen grid only after explicit screen opt-in."""
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return None
+    except Exception:
+        return None
     try:
         import numpy as np
         from PIL import ImageGrab

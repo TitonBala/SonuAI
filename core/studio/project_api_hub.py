@@ -9,12 +9,15 @@ User Architectural Mandate:
     5. Pure Office Document Specialist (`media_apk_engine.py`)
     6. Dedicated Social Media Campaign Agent (`social_agent.py`)
     7–12. Software & Android APK 6-Agent Team (`Planner`, `Coder`, `Builder/APK`, `Reviewer`, `Fixer`, `Reporter` in `projects.py`)
-  MUST share and execute exclusively through the Dual Project API Engine:
+  Use the Dual Project API Engine as the primary route:
     • OpenRouter (`https://openrouter.ai/api/v1` — DPAPI-secured key in `config/project_providers.json`)
     • FreeLLMAPI (`http://127.0.0.1:31415/v1` or configured endpoint — DPAPI-secured key in `config/project_providers.json`)
 
-  Main Sonu's Live Voice/Vision Gemini API quota (`config/api_keys.json`) is kept 100% untouched
-  by Project Studio agents! Zero Local LLM weights, Zero Offline TTS, Zero Bloat.
+  OpenRouter + FreeLLMAPI are the primary Project Studio providers. Resilience paths may
+  also use the configured Groq key and, when needed, the shared Google Gemini key pool
+  (`config/api_keys.json`); native Gemini/Imagen image generation is also supported.
+  Therefore Studio Gemini requests can consume quota shared with Live Voice/Vision — this
+  module does not guarantee quota isolation. Zero Local LLM weights, Zero Offline TTS, Zero Bloat.
 """
 from __future__ import annotations
 
@@ -50,6 +53,14 @@ GEMINI_IMAGEN_MODELS: tuple[str, ...] = (
     "imagen-4.0-generate-001",
     "imagen-4.0-fast-generate-001",
 )
+
+
+def _cloud_vision_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("cloud_vision")
+    except Exception:
+        return False
 
 
 def load_project_dual_config() -> dict[str, Any]:
@@ -321,7 +332,7 @@ def _try_brain_pool_studio_fallback(
     except Exception:
         pass
 
-    # 2. Try Google Gemini Free-Tier Pool (`gemini-2.5-flash-lite` -> `gemini-2.5-flash`)
+    # 2. Try the Gemini text-model pool (Flash first, then Flash-Lite fallback).
     keys: list[str] = []
     try:
         import api_keys as _ak
@@ -339,7 +350,7 @@ def _try_brain_pool_studio_fallback(
             for gkey in keys[:3]:
                 try:
                     client = genai.Client(api_key=gkey)
-                    for gm in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+                    for gm in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
                         try:
                             cfg_obj = _gtypes.GenerateContentConfig(
                                 system_instruction=system,
@@ -855,8 +866,19 @@ def analyze_reference_image_for_studio(
       - `new_scene_prompt_en`: complete English Layer-1 prompt to generate a brand-new AI image inspired by the reference + user direction
       - `edit_prompt_en`: complete English instruction for multimodal image-to-image transformation
     """
-    norm_bytes, norm_mime = _normalize_image_bytes_to_png(src_image_bytes)
     default_mode = _infer_reference_intent_mode(user_instruction)
+    clean_instruction = (user_instruction or "").strip()
+    if not _cloud_vision_enabled():
+        # Do not derive image-specific prompt text locally and then leak that
+        # derived description through the Studio's separate text-model route.
+        return {
+            "mode": default_mode,
+            "subject_description": "",
+            "new_scene_prompt_en": clean_instruction,
+            "edit_prompt_en": clean_instruction,
+        }
+
+    norm_bytes, norm_mime = _normalize_image_bytes_to_png(src_image_bytes)
 
     # Local PIL visual inspection fallback (always instantaneous, zero network dependency)
     local_desc = "reference visual composition"
@@ -899,7 +921,7 @@ def analyze_reference_image_for_studio(
     # 1. Try OpenRouter Multimodal Vision if configured
     cfg = load_project_dual_config()
     or_key = str(cfg.get("openrouter_api_key") or "").strip()
-    if cfg.get("openrouter_enabled", True) and or_key and norm_bytes:
+    if _cloud_vision_enabled() and cfg.get("openrouter_enabled", True) and or_key and norm_bytes:
         b64_src = base64.b64encode(norm_bytes).decode("ascii")
         base = str(cfg.get("openrouter_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
         headers = {
@@ -909,6 +931,8 @@ def analyze_reference_image_for_studio(
             "X-Title": "SonuAI Vision Reference Analyzer",
         }
         for v_model in ("google/gemini-2.0-flash-exp:free", "qwen/qwen2.5-vl-72b-instruct:free"):
+            if not _cloud_vision_enabled():
+                break
             try:
                 resp = _post_json(
                     f"{base}/chat/completions",
@@ -937,8 +961,8 @@ def analyze_reference_image_for_studio(
             except Exception:
                 continue
 
-    # 2. Try Google Gemini Multimodal Vision (`gemini-2.5-flash-lite` -> `gemini-2.5-flash`)
-    if not raw_json_txt and norm_bytes:
+    # 2. Try Google Gemini Multimodal Vision using the supported 2.5 Flash endpoint.
+    if not raw_json_txt and norm_bytes and _cloud_vision_enabled():
         keys: list[str] = []
         try:
             import api_keys as _ak
@@ -954,10 +978,14 @@ def analyze_reference_image_for_studio(
                 from google import genai
                 from google.genai import types as _gtypes
                 for gkey in keys[:2]:
+                    if not _cloud_vision_enabled():
+                        break
                     try:
                         client = genai.Client(api_key=gkey)
                         img_part = _gtypes.Part.from_bytes(data=norm_bytes, mime_type=norm_mime)
-                        for gm in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
+                        for gm in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"):
+                            if not _cloud_vision_enabled():
+                                break
                             try:
                                 resp = client.models.generate_content(
                                     model=gm,
@@ -1028,6 +1056,8 @@ def call_project_studio_image_edit(
     Automatically normalizes `.webp`/`.bmp`/`.jpg` into PNG first so multimodal APIs never reject the file,
     and supports both `"inpaint_edit"` (strict identity/pixel preservation) and `"generate_new_inspired"`
     (brand-new artwork inspired by the reference image's composition/subject + user direction)."""
+    if not _cloud_vision_enabled():
+        return None
     if not src_image_bytes or len(src_image_bytes) < 128 or not (edit_instructions or "").strip():
         return None
 
@@ -1064,6 +1094,8 @@ def call_project_studio_image_edit(
             "google/gemini-2.5-flash-image-preview",
             "google/gemini-2.0-flash-exp:free",
         ):
+            if not _cloud_vision_enabled():
+                break
             payload = {
                 "model": img_model,
                 "modalities": ["image", "text"],
@@ -1104,10 +1136,14 @@ def call_project_studio_image_edit(
             from google import genai
             from google.genai import types as _gtypes
             for gkey in keys[:2]:
+                if not _cloud_vision_enabled():
+                    break
                 try:
                     client = genai.Client(api_key=gkey)
                     img_part = _gtypes.Part.from_bytes(data=norm_bytes, mime_type=norm_mime)
                     for gm in GEMINI_NATIVE_IMAGE_MODELS:
+                        if not _cloud_vision_enabled():
+                            break
                         try:
                             resp = client.models.generate_content(
                                 model=gm,

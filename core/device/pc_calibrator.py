@@ -1,17 +1,11 @@
-"""core/device/pc_calibrator.py — SONU AI v2.5.8 Complete First-Run PC Calibration Engine.
+"""Consent-gated SONU AI PC inventory and calibration engine.
 
-Runs automatically on the first launch of SONU AI after installation and Setup Wizard
-configuration (and silently refreshes when stale or requested by the user).
+It runs on first launch or refresh only when the user enables the independent
+PC-inventory privacy control. It records app names, selected file/workspace
+metadata, and basic system/display details; it never reads file contents.
 
-Discovers and persists into SONU AI's lifelong memory:
-1. All installed PC applications (Start Menu `.lnk`, Desktop shortcuts, Windows Registry
-   `App Paths` & `Uninstall` entries, Microsoft Store / UWP `Get-StartApps` `AppID`s,
-   portable/user-local apps in `%LOCALAPPDATA%\\Programs`, plus macOS/Linux fallbacks).
-2. Essential user files & active workspaces (`Desktop`, `Documents`, `Downloads`,
-   `Pictures`, `Videos`, `Music`, `Projects`, `OneDrive`) with safe bounded traversal
-   (metadata & paths only — never reads private file contents or secrets).
-3. Hardware & display geometry (`screen_width`, `screen_height`, OS, CPU/RAM, key folders)
-   so SONU AI can immediately open any requested application or file and work inside it.
+The indexed inventory can help resolve local apps/files and may be included
+in assistant context while the same opt-in remains enabled.
 """
 from __future__ import annotations
 
@@ -34,6 +28,38 @@ CALIBRATION_SCHEMA_VERSION = 1
 _CALIBRATION_LOCK = threading.RLock()
 _MEM_CACHE: Optional[dict[str, Any]] = None
 _CALIBRATION_IN_PROGRESS = False
+_CALIBRATION_CANCEL = threading.Event()
+
+
+def _pc_inventory_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("pc_inventory")
+    except Exception:
+        return False
+
+
+def _memory_capture_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("memory")
+    except Exception:
+        return False
+
+
+def cancel_pc_calibration() -> None:
+    """Request cancellation of an in-progress inventory scan after consent revocation."""
+    _CALIBRATION_CANCEL.set()
+
+
+def _consent_required_snapshot() -> dict[str, Any]:
+    return {
+        "consent_required": True,
+        "apps_count": 0,
+        "files_count": 0,
+        "workspaces_count": 0,
+    }
+
 
 _SKIP_APP_WORDS = (
     "uninstall",
@@ -100,14 +126,17 @@ def _calibration_paths(base_dir: Optional[Path] = None) -> tuple[Path, Path]:
     default_dir = _default_base_dir()
     if base_dir is None or Path(base_dir).resolve(strict=False) == default_dir.resolve(strict=False):
         local_json = get_memory_dir() / "pc_calibration.json"
+        try:
+            from memory.lifelong_engine import resolve_c_drive_hidden_vault
+            vault_dir = resolve_c_drive_hidden_vault()
+        except Exception:
+            vault_dir = Path.home() / ".Sonu_AI"
     else:
-        # Explicit temp roots are used by isolated tests and portable callers.
-        local_json = Path(base_dir) / "memory" / "pc_calibration.json"
-    try:
-        from memory.lifelong_engine import resolve_c_drive_hidden_vault
-        vault_dir = resolve_c_drive_hidden_vault()
-    except Exception:
-        vault_dir = Path.home() / ".Sonu_AI"
+        # An explicit root is an isolated data boundary (not merely a local-file
+        # override): tests and portable callers must never read or write the real vault.
+        isolated_root = Path(base_dir)
+        local_json = isolated_root / "memory" / "pc_calibration.json"
+        vault_dir = isolated_root / ".Sonu_AI"
     return local_json, vault_dir / "pc_calibration.json"
 
 
@@ -506,7 +535,12 @@ def _scan_essential_files_and_workspaces(
     workspaces: list[dict[str, Any]] = []
 
     def _walk_bounded(folder_label: str, base_p: Path, cur_p: Path, depth: int) -> None:
-        if depth > max_depth or len(raw_files) >= max_files * 3:
+        if (
+            depth > max_depth
+            or len(raw_files) >= max_files * 3
+            or _CALIBRATION_CANCEL.is_set()
+            or not _pc_inventory_enabled()
+        ):
             return
         try:
             entries = list(os.scandir(cur_p))
@@ -527,6 +561,8 @@ def _scan_essential_files_and_workspaces(
                 })
 
         for entry in entries:
+            if _CALIBRATION_CANCEL.is_set() or not _pc_inventory_enabled():
+                return
             nm = entry.name
             if not nm or nm.startswith(".") or nm.startswith("~$"):
                 continue
@@ -587,10 +623,14 @@ def run_full_pc_calibration(
     custom_roots: Optional[list[Path]] = None,
     persist_to_memory: bool = True,
 ) -> dict[str, Any]:
-    """Execute complete PC calibration, persist to disk + lifelong memory, and return snapshot."""
+    """Index PC app/file metadata only while its independent privacy opt-in is enabled."""
     global _MEM_CACHE, _CALIBRATION_IN_PROGRESS
+    if not _pc_inventory_enabled():
+        cancel_pc_calibration()
+        return _consent_required_snapshot()
     t0 = time.monotonic()
     with _CALIBRATION_LOCK:
+        _CALIBRATION_CANCEL.clear()
         _CALIBRATION_IN_PROGRESS = True
     try:
         sys_info = _detect_screen_geometry()
@@ -599,7 +639,11 @@ def run_full_pc_calibration(
             if platform.system() == "Windows"
             else _scan_posix_installed_apps()
         )
+        if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
+            return _consent_required_snapshot()
         files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+        if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
+            return _consent_required_snapshot()
         elapsed_ms = int(round((time.monotonic() - t0) * 1000.0))
 
         snapshot: dict[str, Any] = {
@@ -617,9 +661,13 @@ def run_full_pc_calibration(
             "files": files,
         }
 
+        if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
+            return _consent_required_snapshot()
         local_json, vault_json = _calibration_paths(base_dir)
         payload_txt = json.dumps(snapshot, indent=2, ensure_ascii=False)
         for target_p in (local_json, vault_json):
+            if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
+                return _consent_required_snapshot()
             try:
                 target_p.parent.mkdir(parents=True, exist_ok=True)
                 target_p.write_text(payload_txt, encoding="utf-8")
@@ -627,9 +675,11 @@ def run_full_pc_calibration(
                 pass
 
         with _CALIBRATION_LOCK:
+            if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
+                return _consent_required_snapshot()
             _MEM_CACHE = snapshot
 
-        if persist_to_memory:
+        if persist_to_memory and _memory_capture_enabled() and _pc_inventory_enabled():
             _sync_summary_into_sonu_memory(snapshot)
 
         return snapshot
@@ -639,28 +689,31 @@ def run_full_pc_calibration(
 
 
 def _sync_summary_into_sonu_memory(snapshot: dict[str, Any]) -> None:
-    """Save calibration summary into SONU AI's `long_term.json` / lifelong SQLite DB + `profile.json`."""
-    try:
-        app_names = [a["name"] for a in (snapshot.get("apps") or [])[:45]]
-        ws_names = [f"{w['name']} ({w['parent']})" for w in (snapshot.get("workspaces") or [])[:18]]
-        top_files = [f"{f['name']} [{f['folder']}]" for f in (snapshot.get("files") or [])[:20]]
-        sys_info = snapshot.get("system") or {}
+    """Persist a PC inventory summary only under its own opt-in and memory consent."""
+    if not _pc_inventory_enabled():
+        return
+    if _memory_capture_enabled():
+        try:
+            app_names = [a["name"] for a in (snapshot.get("apps") or [])[:45]]
+            ws_names = [f"{w['name']} ({w['parent']})" for w in (snapshot.get("workspaces") or [])[:18]]
+            top_files = [f"{f['name']} [{f['folder']}]" for f in (snapshot.get("files") or [])[:20]]
+            sys_info = snapshot.get("system") or {}
 
-        from memory.memory_manager import update_memory
-        update_memory({
-            "notes": {
-                "pc_calibration_status": (
-                    f"Calibrated {snapshot.get('apps_count', 0)} apps, "
-                    f"{snapshot.get('files_count', 0)} files, "
-                    f"{snapshot.get('workspaces_count', 0)} folders "
-                    f"({sys_info.get('screen_width', 1920)}x{sys_info.get('screen_height', 1080)})"
-                )[:380],
-                "pc_installed_apps": (", ".join(app_names))[:390],
-                "pc_key_workspaces": (", ".join(ws_names or top_files))[:390],
-            }
-        })
-    except Exception:
-        pass
+            from memory.memory_manager import update_memory
+            update_memory({
+                "notes": {
+                    "pc_calibration_status": (
+                        f"Calibrated {snapshot.get('apps_count', 0)} apps, "
+                        f"{snapshot.get('files_count', 0)} files, "
+                        f"{snapshot.get('workspaces_count', 0)} folders "
+                        f"({sys_info.get('screen_width', 1920)}x{sys_info.get('screen_height', 1080)})"
+                    )[:380],
+                    "pc_installed_apps": (", ".join(app_names))[:390],
+                    "pc_key_workspaces": (", ".join(ws_names or top_files))[:390],
+                }
+            })
+        except Exception:
+            pass
 
     try:
         import user_profile as up
@@ -676,8 +729,10 @@ def _sync_summary_into_sonu_memory(snapshot: dict[str, Any]) -> None:
 
 
 def load_pc_calibration(base_dir: Optional[Path] = None) -> Optional[dict[str, Any]]:
-    """Load persisted PC calibration from memory cache, app folder, or `~/.Sonu_AI` lifelong vault."""
+    """Load the opted-in PC inventory from an isolated data root or the user vault."""
     global _MEM_CACHE
+    if not _pc_inventory_enabled():
+        return None
     with _CALIBRATION_LOCK:
         if _MEM_CACHE is not None and base_dir is None:
             return _MEM_CACHE
@@ -694,6 +749,8 @@ def load_pc_calibration(base_dir: Optional[Path] = None) -> Optional[dict[str, A
                             local_json.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
                         except Exception:
                             pass
+                    if not _pc_inventory_enabled():
+                        return None
                     with _CALIBRATION_LOCK:
                         if base_dir is None:
                             _MEM_CACHE = data
@@ -709,10 +766,15 @@ def ensure_first_run_pc_calibration(
     force: bool = False,
     max_age_hours: float = 24.0,
 ) -> dict[str, Any]:
-    """Ensure complete PC calibration runs right after installation & Setup Wizard configuration!
-    - On first agent launch (no calibration yet or `force=True`): runs calibration immediately
-      and logs clear status in UI so SONU AI has 100% of PC apps & files ready before the first command.
-    - On subsequent launches: loads cached calibration in <5ms, and silently refreshes in background if stale."""
+    """Load/refresh the PC inventory only when its explicit privacy opt-in is enabled.
+
+    Missing consent is a no-op. With consent, the first run scans local app/file metadata,
+    and later launches may refresh a stale snapshot in the background.
+    """
+    if not _pc_inventory_enabled():
+        cancel_pc_calibration()
+        return _consent_required_snapshot()
+
     existing = None if force else load_pc_calibration(base_dir)
     if existing is not None:
         age_hr = (time.time() - float(existing.get("calibrated_ts") or 0.0)) / 3600.0

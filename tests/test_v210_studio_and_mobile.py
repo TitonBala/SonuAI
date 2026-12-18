@@ -10,7 +10,6 @@ import io
 import json
 import time
 import urllib.request
-import zipfile
 from collections import deque
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -112,7 +111,9 @@ def test_v210_last_task_preservation_and_concurrent_followup_queue(tmp_path):
             "scenes": [{"caption": "S1", "narration": "N1", "motion": "zoom_in"}],
         })
 
-    with patch("core.studio.project_api_hub.call_project_studio_llm", side_effect=_mock_llm):
+    with patch("core.privacy.is_enabled", return_value=True), patch(
+        "core.studio.project_api_hub.call_project_studio_llm", side_effect=_mock_llm
+    ):
         domain_agents.plan_creative_brief_with_thinker(
             {
                 "title": "Art Studio",
@@ -123,7 +124,9 @@ def test_v210_last_task_preservation_and_concurrent_followup_queue(tmp_path):
             domain="image",
         )
     assert captured_prompts
-    assert "Add wooden boat on emerald river" in captured_prompts[0]
+    assert "Project Title: Art Studio" in captured_prompts[0]
+    assert "User Brief:\nInitial brief" in captured_prompts[0]
+    assert "Latest Priority User Command / Task (HIGHEST PRIORITY):\nAdd wooden boat on emerald river" in captured_prompts[0]
     assert "widescreen landscape composition" in captured_prompts[0]
 
     # Verify queueing follow-up while project is marked active
@@ -226,10 +229,16 @@ def test_v210_bangla_prompt_translation_and_workspace_root_isolation():
     assert iso.name == "creative-image-generation"
 
 
-def test_v210_qr_iso18004_mobile_bridge_headphones_and_signed_apk(tmp_path):
+def test_v210_qr_iso18004_mobile_bridge_headphones_and_camera_mic(tmp_path, monkeypatch):
     from actions.mobile_control import mobile_control
-    from core.mobile.mobile_bridge import SonuMobileBridge, find_bundled_companion_apk
+    from core.mobile.mobile_bridge import SonuMobileBridge
     from core.mobile.qr_generator import render_qr_png_bytes
+    import core.privacy as privacy
+
+    # This integration-style test simulates a user who explicitly opted in to
+    # camera and microphone feeds; production defaults remain fail-closed.
+    monkeypatch.setattr(privacy, "is_frame_source_enabled", lambda source: source == "camera_front")
+    monkeypatch.setattr(privacy, "is_enabled", lambda control: control in {"camera", "microphone"})
 
     # 1. Verify Pure-Python ISO-18004 QR Code decodes 100% via OpenCV QRCodeDetector
     bridge = SonuMobileBridge(config_path=tmp_path / "mobile_companion.json")
@@ -338,15 +347,3 @@ def test_v210_qr_iso18004_mobile_bridge_headphones_and_signed_apk(tmp_path):
             assert "type_text" in act_txt and "কেমন আছো" in act_txt
     finally:
         bridge.stop()
-
-    # 5. Verify native compiled & V2/V3 signed `SonuMobile-Companion.apk` artifact
-    apk_path = find_bundled_companion_apk()
-    assert apk_path is not None and apk_path.is_file()
-    apk_raw = apk_path.read_bytes()
-    assert len(apk_raw) > 10000
-    assert b"APK Sig Block 42" in apk_raw, "APK must contain official Android V2/V3 Signature Block!"
-    with zipfile.ZipFile(apk_path, "r") as zf:
-        names = set(zf.namelist())
-        assert "AndroidManifest.xml" in names
-        assert "classes.dex" in names
-        assert "resources.arsc" in names

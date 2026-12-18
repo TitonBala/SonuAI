@@ -1,4 +1,4 @@
-"""Sonu Mobile Control Action (`v2.6.0` — Complete 29-App Mobile System Assistant).
+"""Sonu Mobile Control Action — Full 29-App Mobile System Assistant.
 
 Allows SONU AI on PC to inspect, remember, and fully control a QR-paired Android smartphone
 over Wi-Fi, Hotspot, or 4G/5G Mobile Data without blocking Music, Video, or Phone Calls:
@@ -10,8 +10,8 @@ over Wi-Fi, Hotspot, or 4G/5G Mobile Data without blocking Music, Video, or Phon
 - Tap by coordinates or visible button text (`tap` / `click_text`), long-press, swipe, & scroll
 - Type Unicode Bangla (`বাংলা`), Hindi (`हिन्दी`), or English text & send messages/chats
 - Capture high-res photos (`take_photo`) & record MP4 video (`start_video_record` / `stop_video_record`)
-- Read screen UI & silent Android 11+ screenshots, automatically saving observations into
-  SONU AI's PC Lifelong Memory (`mobile_memory_ingestor`) for future conversations!
+- Read screen UI & silent Android 11+ screenshots; save observations only after separate
+  screen-capture and local-memory opt-ins. Cloud-assisted recall needs cloud-memory opt-in.
 - Control Phone Music (`play`, `pause`, `next`, `previous`), set Clock alarms/timers,
   navigate Google Maps, compose Gmail, add Calendar events, & adjust volume/flashlight.
 """
@@ -298,6 +298,18 @@ def mobile_control(
     social/chat operation, or lifelong mobile memory query."""
     params = dict(parameters or {})
     raw_action = str(params.get("action") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw_action in ("read_screen", "get_screen", "ui_tree", "inspect_screen"):
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("screen"):
+                return "Mobile screen capture is disabled in Settings → Privacy."
+            if not is_enabled("cloud_vision"):
+                return (
+                    "Mobile screen content stays local. Enable Cloud vision in "
+                    "Settings → Privacy before sending screen text to the assistant provider."
+                )
+        except Exception:
+            return "Screen/cloud-vision permission could not be verified; no mobile screen was read."
     bridge = get_mobile_bridge()
     bridge.start()
 
@@ -324,6 +336,17 @@ def mobile_control(
         )
 
     if raw_action in ("recall_memory", "search_mobile_memory", "mobile_memory", "what_did_i_see"):
+        try:
+            from core.privacy import is_enabled
+            if not is_enabled("memory"):
+                return "Mobile memory lookup is disabled in Settings → Privacy."
+            if not is_enabled("cloud_memory"):
+                return (
+                    "Saved mobile observations remain local. Enable Cloud memory in "
+                    "Settings → Privacy before requesting cloud-assisted recall."
+                )
+        except Exception:
+            return "Mobile memory permission could not be verified; no saved mobile data was read."
         q_mem = str(params.get("query") or params.get("text") or params.get("value") or "").strip()
         hits = search_mobile_memories(q_mem, limit=8)
         if not hits:

@@ -30,7 +30,7 @@ def test_v257_clean_fresh_v255_ui_mini_live_toggle_and_far_edge_header():
     # 3. Right-side Live Screen ON/OFF Button (strictly default OFF) + Zoom In/Out
     assert "private volatile boolean pcLiveScreenEnabled = false;" in main_java
     assert "tglLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;" in main_java
-    assert 'pcLiveScreenEnabled ? "🟢 ON" : "⚪ OFF"' in main_java
+    assert 'pcLiveScreenEnabled ? "🟢 LIVE ON" : "⚪ LIVE OFF"' in main_java
 
 
 def test_v257_deep_sound_anti_drop_engine():

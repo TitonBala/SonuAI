@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow local private LAN / Hotspot HTTP (192.168.x.x, 10.x.x.x, 172.16-31.x.x) -->
+    <!--
+      Android Network Security Config cannot express private CIDR ranges, while
+      the desktop LAN bridge currently uses HTTP. The application-level
+      BridgeUrlPolicy blocks public cleartext bridge URLs and the HTTPS tunnel
+      requires per-request HMAC. This base permission is a known residual until
+      LAN transport moves to TLS with a pinned certificate.
+    -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

@@ -30,6 +30,22 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 
+def _notification_consent_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("notifications")
+    except Exception:
+        return False
+
+
+def _proactive_consent_enabled() -> bool:
+    try:
+        from core.privacy import is_capability_enabled
+        return is_capability_enabled("proactive_briefing")
+    except Exception:
+        return False
+
+
 def _get_db_path() -> Path:
     from core.storage.paths import get_memory_dir
     mem_dir = get_memory_dir(create=True)
@@ -132,6 +148,8 @@ class SocialNotificationStore:
         kind: str = "",
         created_ts: Optional[float] = None,
     ) -> bool:
+        if not _notification_consent_enabled():
+            return False
         app_clean = (app_name or "App").strip()
         sender_clean = re.sub(r"\s+", " ", (sender or "").strip())[:120]
         msg_clean = re.sub(r"\s+", " ", (message_text or "").strip())[:500]
@@ -262,12 +280,28 @@ class SocialNotificationDaemon:
         self._last_proactive_ts: float = 0.0
         self._boot_ts: float = time.time()
         self._on_urgent_call_cb: Optional[Callable[[dict[str, Any]], None]] = None
+        self._enabled = _notification_consent_enabled()
 
-    def set_urgent_callback(self, cb: Callable[[dict[str, Any]], None]) -> None:
-        self._on_urgent_call_cb = cb
+    def set_urgent_callback(self, cb: Optional[Callable[[dict[str, Any]], None]]) -> None:
+        self._on_urgent_call_cb = cb if cb is not None and _proactive_consent_enabled() else None
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Start/stop this existing poller according to notification opt-in."""
+        self._enabled = bool(enabled and _notification_consent_enabled())
+        if not self._enabled:
+            self.set_urgent_callback(None)
+            self.stop()
+            return
+        self.start()
 
     def start(self) -> None:
+        if not _notification_consent_enabled():
+            self._enabled = False
+            self._stop_ev.set()
+            return
+        self._enabled = True
         if self._thread is not None and self._thread.is_alive():
+            self._stop_ev.clear()
             return
         self._stop_ev.clear()
         self._thread = threading.Thread(
@@ -279,7 +313,9 @@ class SocialNotificationDaemon:
         self._stop_ev.set()
 
     def _poll_windows_wpn_db(self, initial_seed: bool = False) -> int:
-        """Safely copy Windows `wpndatabase.db` (+ `-wal`) to temp and parse new toast notifications."""
+        """Safely copy Windows `wpndatabase.db` only after notification opt-in."""
+        if not self._enabled or not _notification_consent_enabled():
+            return 0
         if sys.platform != "win32":
             return 0
         local_app = os.environ.get("LOCALAPPDATA", "")
@@ -370,7 +406,9 @@ class SocialNotificationDaemon:
         return added
 
     def _poll_window_title_badges(self) -> int:
-        """Detect unread message counts on open WhatsApp / Messenger / Telegram / Fiverr windows or browser tabs."""
+        """Detect unread title badges only after notification opt-in."""
+        if not self._enabled or not _notification_consent_enabled():
+            return 0
         if sys.platform != "win32":
             return 0
         added = 0
@@ -426,8 +464,16 @@ class SocialNotificationDaemon:
         return added
 
     def _poll_loop(self) -> None:
+        if not _notification_consent_enabled():
+            self._enabled = False
+            self._stop_ev.set()
+            return
         self._poll_windows_wpn_db(initial_seed=True)
         while not self._stop_ev.is_set():
+            if not _notification_consent_enabled():
+                self._enabled = False
+                self._stop_ev.set()
+                break
             try:
                 self._poll_windows_wpn_db(initial_seed=False)
                 self._poll_window_title_badges()
@@ -455,7 +501,9 @@ def ingest_external_notification(
     source: str = "sonulink_mobile",
     kind: str = "",
 ) -> bool:
-    """Ingest a notification pushed from paired Android Companion or webhook."""
+    """Ingest a notification only after explicit local collection opt-in."""
+    if not _notification_consent_enabled():
+        return False
     canon = classify_notification_app(app_name, sender, message_text)
     return get_social_daemon().store.record(
         app_name=canon,
@@ -472,13 +520,17 @@ def query_social_notifications(
     since_hours: float = 48.0,
     limit: int = 12,
 ) -> str:
-    """Human-readable summary for the `notification_memory` tool or user queries."""
+    """Human-readable summary only while notification collection is opted in."""
+    if not _notification_consent_enabled():
+        return "Notification memory is disabled in Settings → Privacy."
     rows = get_social_daemon().store.list_recent(
         app_filter=app_filter,
         unannounced_only=unannounced_only,
         since_hours=since_hours,
         limit=limit,
     )
+    if not _notification_consent_enabled():
+        return "Notification memory is disabled in Settings → Privacy."
     if not rows:
         scope = f" for {app_filter}" if app_filter else ""
         return f"No recent social/app notifications recorded{scope} in the last {int(since_hours)} hours."
@@ -500,16 +552,26 @@ def query_social_notifications(
     return "\n".join(lines)
 
 
-def pop_due_proactive_social_briefing(min_interval_sec: float = 180.0, force_on_conversation_start: bool = False) -> Optional[str]:
-    """Return a concise Live prompt instruction for unannounced WhatsApp/Messenger/Call updates
-    when the user starts chatting with Sonu or after a calm interval, marking them announced."""
+def pop_due_proactive_social_briefing(
+    min_interval_sec: float = 180.0,
+    force_on_conversation_start: bool = False,
+    active_recent: bool = False,
+) -> Optional[str]:
+    """Return a briefing only with consent and a recently active conversation."""
+    if not active_recent or not _notification_consent_enabled() or not _proactive_consent_enabled():
+        return None
     daemon = get_social_daemon()
     now = time.time()
     if not force_on_conversation_start and (now - daemon._last_proactive_ts) < min_interval_sec:
         return None
 
     unannounced = daemon.store.list_recent(unannounced_only=True, since_hours=24.0, limit=5)
-    if not unannounced:
+    if (
+        not active_recent
+        or not _notification_consent_enabled()
+        or not _proactive_consent_enabled()
+        or not unannounced
+    ):
         return None
 
     daemon._last_proactive_ts = now
@@ -535,9 +597,11 @@ def pop_due_proactive_social_briefing(min_interval_sec: float = 180.0, force_on_
 
 
 def format_social_memory_for_prompt(limit: int = 6) -> str:
-    """Compact prompt block injected into Sonu's system prompt so Sonu ALWAYS knows recent calls/messages."""
+    """Inject notification text only when both collection and proactive consent are ON."""
+    if not _notification_consent_enabled() or not _proactive_consent_enabled():
+        return ""
     rows = get_social_daemon().store.list_recent(since_hours=24.0, limit=limit)
-    if not rows:
+    if not _notification_consent_enabled() or not _proactive_consent_enabled() or not rows:
         return ""
     lines = ["[RECENT WHATSAPP / MESSENGER / CALL NOTIFICATIONS IN MEMORY]"]
     for r in rows:

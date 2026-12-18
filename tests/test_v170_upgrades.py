@@ -22,12 +22,28 @@ import sys
 import tempfile
 import threading
 import time
-import tkinter as tk
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
+
+try:
+    import tkinter as tk
+except ImportError:  # Tk is optional on headless Linux Python distributions.
+    tk = None
+
+
+def _require_tk_display(test_case):
+    if tk is None:
+        test_case.skipTest("Python Tcl/Tk bindings are not installed")
+    try:
+        probe = tk.Tk()
+        probe.withdraw()
+        probe.destroy()
+    except Exception as exc:
+        test_case.skipTest(f"Tk display is unavailable: {exc}")
+
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -211,6 +227,7 @@ class GPUStudioEngineV170Test(unittest.TestCase):
 
 class ScrollableProjectsViewV170Test(unittest.TestCase):
     def test_long_project_intro_scrolls_and_never_clips_bottom_buttons(self):
+        _require_tk_display(self)
         import projects
         from ui import SonuAIUI
 

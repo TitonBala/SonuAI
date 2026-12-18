@@ -1,4 +1,4 @@
-"""Sonu AI v2.1.2 — Chief Deep Researcher, Pre-Project Clarification Gate & Demo Blueprint Architect.
+"""Sonu AI Chief Deep Researcher, Pre-Project Clarification Gate & Demo Blueprint Architect.
 
 Enforces three strict engineering principles before ANY project begins:
   1. Understand-First Clarification Gate (`check_pre_project_clarification_needed`):
@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core.studio.animation_engine import (
+    first_explicit_video_size,
     is_animation_video_requested,
-    parse_video_size_and_platform,
 )
 from core.studio.unicode_text_renderer import render_shaped_text_rgba
 
@@ -56,42 +56,80 @@ def check_pre_project_clarification_needed(
     params: dict[str, Any],
     existing_match: Optional[dict[str, Any]] = None,
 ) -> Optional[str]:
-    """Inspect a `project_manager` creation request BEFORE dispatching agents.
-    Returns a `[CLARIFICATION_REQUIRED ...]` prompt string if critical info is missing, else `None`."""
-    if existing_match is not None:
-        # Updating/rebuilding an existing project already has established context
-        return None
-    if params.get("confirmed") or params.get("clarification_answered"):
-        return None
+    """Inspect a project request before dispatching agents.
 
+    The latest task/notes and the saved project brief are both considered. A
+    boolean "confirmed" flag must not stand in for an actual video size: the
+    selected ratio/platform has to be present in the request or saved context.
+    """
+    params = params or {}
     title = str(params.get("title") or params.get("name") or params.get("query") or "").strip()
-    intro = str(
-        params.get("intro")
-        or params.get("spec")
-        or params.get("description")
-        or params.get("notes")
-        or params.get("task")
-        or ""
-    ).strip()
-    p_kind = str(params.get("project_kind") or params.get("app_kind") or "").strip().lower()
     ref_arg = str(params.get("reference_path") or params.get("file") or "").strip()
-    full_text = f"{title}\n{intro}".strip()
 
-    # Check if this is a Video creation request
-    is_video_req = p_kind == "video_studio"
-    if not is_video_req and not p_kind:
+    # Keep request fields separate so a new task can override an older saved
+    # ratio (e.g. changing a saved Reel project to a 16:9 YouTube cut).
+    current_fields = [
+        params.get("task"), params.get("last_task"), params.get("notes"),
+        params.get("intro"), params.get("spec"), params.get("description"),
+        params.get("video_size"), params.get("aspect_ratio"),
+        params.get("target_platform"), params.get("platform"),
+        params.get("title"), params.get("name"), params.get("query"),
+    ]
+    current_texts = [str(v).strip() for v in current_fields if str(v or "").strip()]
+    existing_fields = [
+        (existing_match or {}).get("last_task"),
+        (existing_match or {}).get("intro"),
+        (existing_match or {}).get("title"),
+    ]
+    existing_texts = [str(v).strip() for v in existing_fields if str(v or "").strip()]
+    all_texts = list(dict.fromkeys(current_texts + existing_texts))
+    full_text = "\n".join(all_texts)
+
+    raw_kind = str(params.get("project_kind") or params.get("app_kind") or "").strip().lower()
+    if raw_kind in ("", "auto") and existing_match is not None:
+        raw_kind = str(existing_match.get("project_kind") or existing_match.get("app_kind") or "").strip().lower()
+
+    # Check whether this is a video creation request. Treat `auto` as
+    # unspecified; saved project context may help infer the intended domain.
+    is_video_req = raw_kind in ("video_studio", "video", "reel", "teaser", "animation")
+    if not is_video_req and raw_kind in ("", "auto"):
         try:
-            from core.studio.media_apk_engine import detect_project_modalities
-            mods = detect_project_modalities({"title": title, "intro": intro, "files": [ref_arg] if ref_arg else []})
-            is_video_req = (mods == {"video"})
+            from core.studio.domain_agents import infer_studio_project_kind
+            inferred = infer_studio_project_kind(
+                title=title,
+                brief=full_text,
+                files=[ref_arg] if ref_arg else [],
+            )
+            is_video_req = inferred == "video_studio"
         except Exception:
             is_video_req = False
 
-    # Editing an existing attached `.mp4`/`.mkv`/`.mov` preserves its existing resolution
-    editing_existing_video = ref_arg.lower().endswith((".mp4", ".mkv", ".mov", ".webm", ".avi"))
+    # Editing a specifically attached video preserves its source resolution.
+    # A saved/generated MP4 alone is not enough to suppress clarification for a
+    # new video; project attachments count only when the request says to edit them.
+    video_exts = (".mp4", ".mkv", ".mov", ".webm", ".avi")
+    editing_existing_video = ref_arg.lower().endswith(video_exts)
+    if not editing_existing_video and existing_match is not None:
+        attached_video_exists = any(
+            str(file_path).lower().endswith(video_exts) and Path(str(file_path)).is_file()
+            for file_path in (existing_match.get("files") or [])
+        )
+        edit_markers = (
+            "edit video", "edit this video", "edit the video", "edit this clip",
+            "trim video", "trim the video", "crop video", "merge clips",
+            "dub this video", "existing video", "source video",
+            "ভিডিও এডিট", "ভিডিওটি এডিট", "ভিডিও কাট", "ভিডিও ট্রিম",
+        )
+        request_text = "\n".join(current_texts).lower()
+        editing_existing_video = attached_video_exists and any(
+            marker in request_text for marker in edit_markers
+        )
 
-    if is_video_req and not editing_existing_video and not params.get("size_confirmed"):
-        size_info = parse_video_size_and_platform(full_text)
+    if is_video_req and not editing_existing_video:
+        # A fresh instruction takes precedence over the old brief. If it does not
+        # state a target, reuse a target already recorded on the same project.
+        size_candidates = current_texts + existing_texts
+        size_info = first_explicit_video_size(*size_candidates)
         if not size_info["specified"]:
             return (
                 "[CLARIFICATION_REQUIRED: VIDEO_SIZE_AND_PLATFORM]\n"
@@ -105,15 +143,17 @@ def check_pre_project_clarification_needed(
                 "Once the user answers, call `project_manager` again with their chosen size/platform in `intro`!"
             )
 
-    # Check for ultra-vague / empty brief with zero specific topic words and zero reference file/URL
-    if not ref_arg:
+    # Confirmation may settle a vague-brief question, but never replaces the
+    # required video sizing answer above.
+    has_reference = bool(ref_arg or (existing_match or {}).get("files"))
+    if not has_reference and not (params.get("confirmed") or params.get("clarification_answered")):
         tokens = [
             tok.lower()
             for tok in re.findall(r"[\w\u0980-\u09FF\u0900-\u097F]+", full_text)
             if len(tok) >= 2
         ]
         specific_tokens = [t for t in tokens if t not in _GENERIC_STOPWORDS]
-        if len(specific_tokens) == 0:
+        if not specific_tokens:
             return (
                 "[CLARIFICATION_REQUIRED: PROJECT_BRIEF_AMBIGUOUS]\n"
                 "STOP — The project request does not yet specify a clear topic, purpose, or key features. "
@@ -321,7 +361,7 @@ def run_chief_researcher_and_demo_architect(
 
     # ── v2.1.2 SINGLE-CALL UNIFIED RESEARCH + MASTER SPEC + QA AUDIT (~78% Token Savings!) ──
     research_sys = (
-        "You are the CHIEF RESEARCH ARCHITECT of Sonu AI Studio (v2.1.2). "
+        "You are the CHIEF RESEARCH ARCHITECT of Sonu AI Studio. "
         "Conduct deep domain, UX, architecture, and edge-case research in ONE unified pass. "
         "Respect exact `p_kind` strictly (NEVER turn `html_web` into server/PWA/APK; ZERO 'Lorem ipsum'). "
         "Return ONLY valid JSON with these keys:\n"

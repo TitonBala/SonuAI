@@ -3,15 +3,15 @@
    - `cloud_tunnel.py`: `--protocol http2` prioritized first (carrier UDP/QUIC firewall bypass).
    - `mobile_bridge.py`: `_BufferedWsSocket` preserves pipelined post-101 bytes without blocking handshake,
      RFC-6455 continuation fragmentation (`FIN=0` -> `opcode=0x00, FIN=1`) reassembly, PCM16 2-byte alignment,
-     instant WS device registration (`speaker_streaming=True` on first `0x01` mic packet), command-priority WS
-     writer, `9600B` (200ms) speaker frames, and `45.0s` active mobile speaker window.
+     audio remains disabled until local-state telemetry explicitly opts in, command-priority WS writer,
+     `9600B` (200ms) speaker frames, and `45.0s` active mobile speaker window.
    - `main.py`: `_on_mobile_mic_pcm` uses `self._loop.call_soon_threadsafe(...)` to wake Windows IOCP
      `asyncio.Queue` instantaneously + `_mic_ring` buffers speech during Gemini Live reconnects.
    - `SonuBridgeService.java`: Dedicated `wsOkClient` (`readTimeout(0)`, `pingInterval(12s)`), dual-mode
-     4G/5G + Hotspot parallel route race, and auto-`setSpeakerStreaming(true)` on incoming `0x02` audio.
-2. First-Run PC Calibration Engine (`core/device/pc_calibrator.py` + `actions/pc_calibration.py`):
-   - Automatically indexes installed apps, essential files/projects, and screen resolution into persistent
-     memory (`memory/pc_calibration.json`, `long_term.json`, `profile.json`) after Setup Wizard completion.
+     4G/5G + Hotspot parallel route race, and locally consent-gated incoming `0x02` speaker audio.
+2. Opted-In PC Inventory Engine (`core/device/pc_calibrator.py` + `actions/pc_calibration.py`):
+   - Indexes installed apps and selected file/workspace metadata only after the independent PC-inventory opt-in;
+     tests use isolated temporary data roots and never touch the real `.Sonu_AI` vault.
    - `open_app` and `file_controller` resolve calibrated apps & files immediately.
 3. Android Companion UI v2.5.8 (`versionCode 259`, `versionName "2.5.8"`):
    - Unique dark-rose luxury header (`headerCrownGlow`, `avatarHaloFrame` around `86dp` Avatar, glass capsules).
@@ -25,12 +25,14 @@ import asyncio
 import base64
 from collections import deque
 import hashlib
+import json
 import os
 import socket
 import struct
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,44 +55,61 @@ def _make_masked_ws_frame(opcode: int, payload: bytes, fin: bool = True) -> byte
     return bytes(hdr) + masked
 
 
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
+def _recv_exact(sock: socket.socket, n: int, buffered: bytearray | None = None) -> bytes:
+    buf = buffered if buffered is not None else bytearray()
     while len(buf) < n:
         chunk = sock.recv(n - len(buf))
         if not chunk:
             raise EOFError("socket closed")
         buf.extend(chunk)
-    return bytes(buf)
+    data = bytes(buf[:n])
+    del buf[:n]
+    return data
 
 
-def _read_server_ws_frame(sock: socket.socket) -> tuple[int, bytes]:
-    hdr = _recv_exact(sock, 2)
+def _read_server_ws_frame(
+    sock: socket.socket, buffered: bytearray | None = None
+) -> tuple[int, bytes]:
+    hdr = _recv_exact(sock, 2, buffered)
     opcode = hdr[0] & 0x0F
     ln = hdr[1] & 0x7F
     if ln == 126:
-        ln = struct.unpack("!H", _recv_exact(sock, 2))[0]
+        ln = struct.unpack("!H", _recv_exact(sock, 2, buffered))[0]
     elif ln == 127:
-        ln = struct.unpack("!Q", _recv_exact(sock, 8))[0]
-    return opcode, _recv_exact(sock, ln)
+        ln = struct.unpack("!Q", _recv_exact(sock, 8, buffered))[0]
+    return opcode, _recv_exact(sock, ln, buffered)
 
 
-def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_path):
-    """Simulate real Cloudflare/4G edge behavior:
-    1) Client connects to `/ws/mobile` WITHOUT prior HTTP `/api/mobile/telemetry` registration.
-    2) Client pipelines a fragmented RFC-6455 binary mic frame (`FIN=0` + `FIN=1`) in the SAME TCP send
-       immediately after the HTTP `Upgrade: websocket` request (testing `_BufferedWsSocket` + fragmentation),
-       AND intentionally sends an odd byte count (`3201` PCM bytes) to verify 2-byte PCM16 alignment!
-    3) Verify PC receives clean 2-byte-aligned PCM (`3200` bytes), auto-registers the mobile device with
-       `speaker_streaming=True`, and streams `0x02` speaker audio back over the same WebSocket!
+def test_v258_ws_pipelined_upgrade_fragmented_frames_and_audio_opt_in(tmp_path, monkeypatch):
+    """Verify pipelined mobile mic frames work but speaker output stays off until explicitly opted in.
+
+    The client sends a fragmented RFC-6455 mic frame in the same TCP write as the
+    WebSocket upgrade. PCM16 alignment is checked, and speaker delivery is checked
+    first while disabled, then after an explicit speaker-enabled telemetry update.
     """
-    from core.mobile.mobile_bridge import SonuMobileBridge
+    from core.mobile import mobile_bridge
 
+    # This transport test opts in to microphone ingestion; other capture controls stay off.
+    monkeypatch.setattr(
+        mobile_bridge, "_privacy_enabled", lambda control: control == "microphone"
+    )
+    SonuMobileBridge = mobile_bridge.SonuMobileBridge
     received_pcm: list[bytes] = []
     bridge = SonuMobileBridge(config_path=tmp_path / "mob_v258.json")
     bridge.set_callbacks(mic_pcm_cb=lambda pcm, sr: received_pcm.append(pcm))
     port = bridge.start(preferred_port=0)
     try:
         tok = bridge.pair_token
+        # Simulate stale persisted ON state from an earlier connection. A fresh
+        # WebSocket must reset it until the phone reasserts its local controls.
+        bridge.register_or_update_device({
+            "device_id": "cell_4g_phone",
+            "mic_streaming": True,
+            "speaker_streaming": True,
+        })
+        assert bridge._devices["cell_4g_phone"]["speaker_streaming"] is True
+        stale_speaker_pcm = b"\x50\x01" * 1200
+        assert bridge.push_speaker_pcm(stale_speaker_pcm) is True
         raw_key = base64.b64encode(os.urandom(16)).decode("ascii")
         expected_accept = base64.b64encode(
             hashlib.sha1((raw_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
@@ -112,7 +131,8 @@ def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_p
         ).encode("utf-8")
 
         with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
-            # Pipeline HTTP Upgrade + all 3 WebSocket continuation fragments in ONE TCP write!
+            # Pipeline HTTP Upgrade + microphone frames in ONE TCP write. They must be
+            # discarded because the phone has not sent local mic-enabled telemetry yet.
             s.sendall(upgrade_req + frag1 + frag2 + frag3)
 
             resp_buf = b""
@@ -121,29 +141,69 @@ def test_v258_ws_pipelined_upgrade_fragmented_frames_and_auto_device_voice(tmp_p
             hdr_part, extra = resp_buf.split(b"\r\n\r\n", 1)
             assert b"101 Switching Protocols" in hdr_part
             assert expected_accept.encode("ascii") in hdr_part
+            ws_buffer = bytearray(extra)
+            time.sleep(0.12)
+            assert received_pcm == []
+            assert bridge._devices["cell_4g_phone"]["mic_streaming"] is False
+            assert bridge._devices["cell_4g_phone"]["speaker_streaming"] is False
+            assert not bridge._speaker_queues["cell_4g_phone"]
 
+            # Local controls are represented by explicit telemetry, not inferred from
+            # the arrival of a microphone packet or a WebSocket connection.
+            hello = {
+                "type": "hello",
+                "device_id": "cell_4g_phone",
+                "mic_streaming": True,
+                "speaker_streaming": False,
+            }
+            s.sendall(_make_masked_ws_frame(0x1, json.dumps(hello).encode("utf-8")))
+            ack = None
+            ack_deadline = time.time() + 2.0
+            while ack is None and time.time() < ack_deadline:
+                op, payload = _read_server_ws_frame(s, ws_buffer)
+                if op == 0x1:
+                    msg = json.loads(payload.decode("utf-8"))
+                    if msg.get("type") == "telemetry_ack":
+                        ack = msg
+            assert ack is not None and ack["device"]["mic_streaming"] is True
+
+            # Replay the fragmented odd-length mic packet after explicit local opt-in.
+            s.sendall(frag1 + frag2 + frag3)
             deadline = time.time() + 3.0
             while not received_pcm and time.time() < deadline:
                 time.sleep(0.03)
-
             assert len(received_pcm) == 1
-            # Odd trailing byte must be stripped so PCM16 alignment never turns speech into static!
             assert len(received_pcm[0]) == 3200
             assert len(received_pcm[0]) % 2 == 0
-            assert bridge.should_mute_laptop_speaker() is True
+            assert bridge._devices["cell_4g_phone"]["mic_streaming"] is True
+            assert bridge._devices["cell_4g_phone"]["speaker_streaming"] is False
+            assert bridge.should_mute_laptop_speaker() is False
 
-            # Queue 24kHz speaker audio from PC -> verify mobile receives 0x02 binary WS frame!
+            # A WebSocket alone may not activate audio output. Only explicit local
+            # speaker-enabled telemetry permits the server to queue voice.
             spk_pcm = b"\x10\x02" * 2400  # 4800 bytes
+            assert bridge.push_speaker_pcm(spk_pcm) is False
+            speaker_on = dict(hello, type="telemetry", speaker_streaming=True)
+            s.sendall(_make_masked_ws_frame(0x1, json.dumps(speaker_on).encode("utf-8")))
+            ack = None
+            ack_deadline = time.time() + 2.0
+            while ack is None and time.time() < ack_deadline:
+                op, payload = _read_server_ws_frame(s, ws_buffer)
+                if op == 0x1:
+                    msg = json.loads(payload.decode("utf-8"))
+                    if msg.get("type") == "telemetry_ack":
+                        ack = msg
+            assert ack is not None and ack["device"]["speaker_streaming"] is True
+            assert bridge.should_mute_laptop_speaker() is True
             assert bridge.push_speaker_pcm(spk_pcm) is True
 
-            if extra:
-                op = extra[0] & 0x0F
-                assert op == 0x02
-            else:
-                op, payload = _read_server_ws_frame(s)
-                assert op == 0x02
-                assert payload[0] == 0x02
-                assert payload[1:] == spk_pcm
+            got_pcm = None
+            speaker_deadline = time.time() + 2.0
+            while got_pcm is None and time.time() < speaker_deadline:
+                op, payload = _read_server_ws_frame(s, ws_buffer)
+                if op == 0x02 and payload.startswith(b"\x02"):
+                    got_pcm = payload[1:]
+            assert got_pcm == spk_pcm
     finally:
         bridge.stop()
 
@@ -184,7 +244,8 @@ def test_v258_threadsafe_asyncio_mobile_mic_wakeup_and_ring_buffer():
         assert len(live._mic_ring) == 1
         assert live._mic_ring[0] == pcm_sample
 
-    asyncio.run(_exercise())
+    with patch("core.privacy.is_enabled", side_effect=lambda control: control == "microphone"):
+        asyncio.run(_exercise())
 
 
 def test_v258_cloud_tunnel_http2_priority_and_mobile_java_dual_route():
@@ -195,7 +256,8 @@ def test_v258_cloud_tunnel_http2_priority_and_mobile_java_dual_route():
     assert "private final OkHttpClient wsOkClient" in svc_java
     assert "wsOkClient.newWebSocket(" in svc_java
     assert "ensureWebSocketConnected();" in svc_java
-    assert "setSpeakerStreaming(true);" in svc_java
+    assert "prefAutoVoiceOnConnect" not in svc_java
+    assert "kind == 0x02 && agentMasterEnabled && speakerStreaming" in svc_java
     assert "privateUnreachableOnCellular" in svc_java
     assert "rec.setPreferredDevice(preferredInputDevice)" in svc_java
     assert "track.setPreferredDevice(preferredOutputDevice)" in svc_java
@@ -204,11 +266,13 @@ def test_v258_cloud_tunnel_http2_priority_and_mobile_java_dual_route():
 
 
 def test_v258_first_run_pc_calibration_and_smart_app_file_resolution(tmp_path, monkeypatch):
-    """Verify first-run PC calibration indexes apps + files into persistent memory and
-    enables instant calibrated resolution in `open_app`, `file_controller`, and `pc_calibration`.
-    """
+    """Verify opted-in PC inventory scanning/resolution uses only isolated test data."""
     from core.device import pc_calibrator
-    from actions.pc_calibration import pc_calibration
+    import actions.pc_calibration as pc_action
+
+    # This test exercises the opted-in scan path with isolated temporary data.
+    monkeypatch.setattr(pc_calibrator, "_pc_inventory_enabled", lambda: True)
+    monkeypatch.setattr(pc_action, "_pc_inventory_enabled", lambda: True)
 
     docs = tmp_path / "Documents"
     docs.mkdir()
@@ -254,7 +318,7 @@ def test_v258_first_run_pc_calibration_and_smart_app_file_resolution(tmp_path, m
     assert "SuperEditor Pro" in prompt_txt
     assert "Client_Invoice_2026.xlsx" in prompt_txt
 
-    st_out = pc_calibration({"action": "status"})
+    st_out = pc_action.pc_calibration({"action": "status"})
     assert "PC Calibration" in st_out or "apps" in st_out.lower()
 
 

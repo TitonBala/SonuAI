@@ -1,0 +1,112 @@
+name: Android companion build
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-companion:
+    name: Build SonuMobile Companion (debug validation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Install Android 34 SDK components
+        run: sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Compile the companion app
+        run: gradle --no-daemon --stacktrace -p mobile_app assembleDebug
+
+      - name: Verify debug APK structure
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+          import subprocess
+          import zipfile
+
+          from core.version import VERSION_CODE as expected_code, __version__ as source_version
+
+          output_dir = Path("mobile_app/build/outputs/apk/debug")
+          outputs = sorted(path for path in output_dir.glob("*.apk") if path.is_file())
+          if not outputs:
+              discovered = sorted(str(path) for path in Path("mobile_app/build/outputs").rglob("*.apk"))
+              raise SystemExit(f"Debug APK missing under {output_dir}; discovered APK outputs: {discovered}")
+          if len(outputs) != 1:
+              raise SystemExit(f"Expected one debug APK under {output_dir}; found: {outputs}")
+          apk = outputs[0]
+          size = apk.stat().st_size
+          print(f"Inspecting {apk} ({size} bytes)")
+          if size < 250_000:
+              raise SystemExit(f"Debug APK is unexpectedly small ({size} bytes): {apk}")
+          with zipfile.ZipFile(apk) as archive:
+              names = set(archive.namelist())
+          missing = []
+          if "AndroidManifest.xml" not in names:
+              missing.append("AndroidManifest.xml")
+          if not any(name.endswith(".dex") for name in names):
+              missing.append("DEX payload")
+          if missing:
+              raise SystemExit(f"The companion APK is missing required entries: {missing}")
+
+          sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+          if not sdk_root:
+              raise SystemExit("Android SDK root is not set; cannot verify compiled APK version metadata")
+          aapt = Path(sdk_root) / "build-tools" / "34.0.0" / "aapt"
+          if not aapt.is_file():
+              raise SystemExit(f"Android build-tools aapt was not found: {aapt}")
+          badging = subprocess.run(
+              [str(aapt), "dump", "badging", str(apk)],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          package = re.search(
+              r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'",
+              badging,
+              re.MULTILINE,
+          )
+          if not package:
+              raise SystemExit(f"Could not read package/version metadata from {apk}")
+          package_name, version_code, version_name = package.groups()
+          if package_name != "ai.sonu.mobile":
+              raise SystemExit(f"Unexpected companion package name: {package_name}")
+          if version_name != source_version or int(version_code) != expected_code:
+              raise SystemExit(
+                  f"APK version mismatch: built {version_name}/{version_code}; "
+                  f"source requires {source_version}/{expected_code}"
+              )
+          print(
+              f"Verified APK package={package_name}, versionName={version_name}, "
+              f"versionCode={version_code}; {size} bytes. Debug-signed validation artifact only."
+          )
+          PY
+
+      - name: Upload Android debug validation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonuMobile-Companion-v2.7.6-Debug-Validation
+          path: mobile_app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

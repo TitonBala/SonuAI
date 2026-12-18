@@ -41,8 +41,13 @@ class EventLogger:
         self._lock = threading.Lock()
 
     def log(self, event: str, **fields) -> None:
+        try:
+            from core.security.log_redaction import redact_fields
+            safe_fields = redact_fields(fields)
+        except Exception:
+            safe_fields = {"details": "[redacted]"}
         line = json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                           "event": event, **fields},
+                           "event": str(event)[:128], **safe_fields},
                           ensure_ascii=False, default=str)
         try:
             with self._lock:

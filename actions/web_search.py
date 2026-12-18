@@ -59,20 +59,21 @@ def _get_api_key() -> str:
 
 
 def _fetch_live_url_summary(url: str, max_chars: int = 5000) -> str:
-    """Fetch and summarize a live webpage directly when the query targets a URL."""
+    """Fetch and summarize a public webpage using the shared SSRF-safe client."""
     import re as _re
-    import urllib.request as _ureq
-    req = _ureq.Request(
-        url,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
-        },
+    from core.security.safe_http import fetch_public_url
+
+    match = _re.search(r"""https?://[^\s"'<>]+""", str(url or ""), _re.I)
+    if not match:
+        raise ValueError("A public HTTP or HTTPS URL is required")
+    target_url = match.group(0).rstrip(".,;:!?)]}")
+    response = fetch_public_url(
+        target_url,
+        timeout=12,
+        max_bytes=250_000,
+        headers={"User-Agent": "SonuAI/secure-web-search"},
     )
-    with _ureq.urlopen(req, timeout=12) as resp:
-        html = resp.read(250_000).decode("utf-8", errors="replace")
+    html = response.body.decode("utf-8", errors="replace")
     title_m = _re.search(r"<title[^>]*>(.*?)</title>", html, _re.I | _re.S)
     title = _re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
     headings = [
@@ -83,7 +84,7 @@ def _fetch_live_url_summary(url: str, max_chars: int = 5000) -> str:
     cleaned = _re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", html, flags=_re.I | _re.S)
     text = _re.sub(r"<[^>]+>", " ", cleaned)
     text = _re.sub(r"\s+", " ", text).strip()[:max_chars]
-    out = [f"Live Website Inspection: {url}"]
+    out = [f"Live Website Inspection: {target_url}"]
     if title:
         out.append(f"Title: {title}")
     if headings:
@@ -112,10 +113,9 @@ def _gemini_search(query: str) -> str:
         tried_keys: set[str] = set()
         max_attempts = max(1, min(len(all_keys), 3)) if all_keys else 1
         for _ in range(max_attempts):
-            try:
-                key = _ak.next_key(model=mdl)
-            except TypeError:
-                key = _get_api_key()
+            # Key rotation is global in api_keys.py; do not pass unsupported
+            # model parameters or silently fall back after a signature error.
+            key = _ak.next_key()
             if not key or key in tried_keys:
                 for cand_k in all_keys:
                     if cand_k not in tried_keys:
@@ -146,7 +146,7 @@ def _gemini_search(query: str) -> str:
                 if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
                     saw_429 = True
                     try:
-                        _ak.mark_exhausted(key, model=mdl)
+                        _ak.mark_exhausted(key)
                     except Exception:
                         pass
                 continue
@@ -218,12 +218,12 @@ def _ddg_search(query: str, max_results: int = 6) -> list:
                         "url":     r.get("href", ""),
                     })
         except Exception as e:
-            print(f"[WebSearch] ℹ️ ddgs package fallback ({e})")
+            print(f"[WebSearch] ℹ️ ddgs package fallback ({type(e).__name__})")
     if not results:
         try:
             results = _ddg_html_fallback(query, max_results=max_results)
         except Exception as e2:
-            print(f"[WebSearch] ⚠️ DDG HTML fallback failed: {e2}")
+            print(f"[WebSearch] ⚠️ DDG HTML fallback failed ({type(e2).__name__})")
     return results
 
 def _format_ddg(query: str, results: list) -> str:
@@ -243,19 +243,34 @@ def _compare(items: list, aspect: str) -> str:
     try:
         return _gemini_search(query)
     except Exception as e:
-        print(f"[WebSearch] ⚠️ Gemini compare failed: {e}")
+        print(f"[WebSearch] Gemini compare failed ({type(e).__name__})")
         all_results = {}
         for item in items:
             try:
                 all_results[item] = _ddg_search(f"{item} {aspect}", max_results=3)
             except Exception:
                 all_results[item] = []
-        lines = [f"Comparison — {aspect.upper()}\n{'─'*40}"]
+        if not any(all_results.get(item) for item in items):
+            return "Comparison could not be completed: no source results were available."
+        lines = [
+            f"Comparison research — {aspect.upper()}",
+            "Search snippets are unverified; review the cited sources before relying on claims.",
+        ]
         for item in items:
             lines.append(f"\n▸ {item}")
-            for r in all_results.get(item, [])[:2]:
-                if r.get("snippet"):
-                    lines.append(f"  • {r['snippet']}")
+            item_results = [r for r in all_results.get(item, [])[:3] if r.get("url") or r.get("snippet")]
+            if not item_results:
+                lines.append("  No source results found for this item.")
+                continue
+            for r in item_results:
+                title = str(r.get("title") or "Untitled source").strip()
+                snippet = str(r.get("snippet") or "").strip()
+                source_url = str(r.get("url") or "").strip()
+                lines.append(f"  • {title}")
+                if snippet:
+                    lines.append(f"    {snippet}")
+                if source_url:
+                    lines.append(f"    Source: {source_url}")
         return "\n".join(lines)
 
 
@@ -280,13 +295,14 @@ def web_search(
     if player:
         player.write_log(f"[Search] {query or ', '.join(items)}")
 
-    print(f"[WebSearch] 🔍 Query: {query!r}  Mode: {mode}")
+    # Never persist or echo the raw user query in diagnostic logs.
+    print(f"[WebSearch] Request received (mode={mode})")
 
     try:
         if mode == "compare" and items:
-            print(f"[WebSearch] 📊 Comparing: {items}")
+            print(f"[WebSearch] Comparing {len(items)} item(s)")
             result = _compare(items, aspect)
-            print("[WebSearch] ✅ Compare done.")
+            print("[WebSearch] Comparison research response prepared")
             return result
 
         import re as _re
@@ -296,10 +312,10 @@ def web_search(
             try:
                 live_info = _fetch_live_url_summary(target_url)
                 if live_info:
-                    print(f"[WebSearch] ✅ Fetched live URL directly: {target_url}")
+                    print("[WebSearch] Direct public URL fetch completed")
                     return live_info
             except Exception as ue:
-                print(f"[WebSearch] ℹ️ Direct URL fetch skipped ({ue})")
+                print(f"[WebSearch] Direct URL fetch skipped ({type(ue).__name__})")
 
         effective_q = _localize_near_me_query(query)
         print("[WebSearch] 🌐 Gemini search...")
@@ -308,12 +324,12 @@ def web_search(
             print("[WebSearch] ✅ Gemini OK.")
             return result
         except Exception as e:
-            print(f"[WebSearch] ⚠️ Gemini failed ({e}), trying DDG...")
+            print(f"[WebSearch] ⚠️ Gemini failed ({type(e).__name__}), trying DDG...")
             results = _ddg_search(effective_q)
             result  = _format_ddg(effective_q, results)
             print(f"[WebSearch] ✅ DDG: {len(results)} results.")
             return result
 
     except Exception as e:
-        print(f"[WebSearch] ❌ Failed: {e}")
+        print(f"[WebSearch] ❌ Failed ({type(e).__name__})")
         return f"Search failed, sir: {e}"

@@ -144,7 +144,14 @@ def test_v260_rich_app_specific_actions_dispatch_cleanly(monkeypatch):
 
 
 def test_v260_mobile_app_calibrator_and_lifelong_screen_memory(tmp_path, monkeypatch):
+    from core import privacy
     from core.mobile import mobile_memory_ingestor as mmi
+    monkeypatch.setattr(mmi, "_memory_consent_enabled", lambda: True)
+    monkeypatch.setattr(
+        privacy,
+        "is_frame_source_enabled",
+        lambda source: source == "mobile_screen",
+    )
 
     cal_path = tmp_path / "mobile_calibration.json"
     cal_vault = tmp_path / "vault_mobile_calibration.json"
@@ -189,13 +196,29 @@ def test_v260_mobile_app_calibrator_and_lifelong_screen_memory(tmp_path, monkeyp
 
     hits = mmi.search_mobile_memories("alex_design")
     assert len(hits) == 1
-    prompt_block = mmi.format_mobile_memory_for_prompt()
+    assert mmi.ingest_mobile_screen_or_vision_memory(
+        "WhatsApp buyer confirmed the invoice was received and approved",
+        app_name="WhatsApp",
+    )
+    prompt_block = mmi.format_mobile_memory_for_prompt(limit=5)
     assert "[PAIRED MOBILE ASSISTANT MEMORY" in prompt_block
     assert "alex_design" in prompt_block
+    assert "not a live screen view" in prompt_block
+
+    newest_only = mmi.format_mobile_memory_for_prompt(limit=1)
+    assert "WhatsApp" in newest_only
+    assert "alex_design" not in newest_only
 
 
-def test_v260_echo_shield_and_self_transcript_filter(tmp_path):
-    from core.mobile.mobile_bridge import SonuMobileBridge
+def test_v260_echo_shield_and_self_transcript_filter(tmp_path, monkeypatch):
+    from core.mobile import mobile_bridge
+    SonuMobileBridge = mobile_bridge.SonuMobileBridge
+    # The capture assertion requires an explicit source-level opt-in, matching
+    # the production consent gate (camera/screen are OFF by default).
+    monkeypatch.setattr(
+        "core.privacy.is_frame_source_enabled",
+        lambda source: source == "mobile_camera",
+    )
     import main as sonu_main
 
     assert sonu_main.APP_VERSION == "2.7.6"

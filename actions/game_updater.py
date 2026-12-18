@@ -14,6 +14,14 @@ from pathlib import Path
 from datetime import datetime
 
 
+def _screen_capture_allowed() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("screen")
+    except Exception:
+        return False
+
+
 def _find_steam_path() -> Path | None:
     registry_keys = [
         (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam"),
@@ -124,6 +132,8 @@ def _get_steam_window_rect() -> tuple[int, int, int, int] | None:
 
 
 def _click_first_profile_by_screenshot() -> bool:
+    if not _screen_capture_allowed():
+        return False
     try:
         import pyautogui
         import numpy as np
@@ -191,6 +201,8 @@ def _click_first_profile_by_screenshot() -> bool:
 
 
 def _handle_steam_profile_selection() -> bool:
+    if not _screen_capture_allowed():
+        return False
     print("[GameUpdater] 🔍 Checking for 'Who's playing?' dialog...")
 
     win = _get_steam_window_rect()

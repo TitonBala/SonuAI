@@ -70,13 +70,14 @@ class Inv3LiveScreenTest(unittest.TestCase):
         self.assertIn("_capture_screen_frame", MAIN_SRC)
 
     def test_screen_watch_pauses_while_reconnecting(self):
-        self.assertIn('if getattr(self, "_reconnecting", False):\n'
+        self.assertIn('if sess is None or getattr(self, "_reconnecting", False):\n'
                       '                    continue', MAIN_SRC)
 
     def test_gate_covers_agent_off_and_privacy(self):
         from core.vision.screen_feed import should_send_frame
         base = dict(agent_off=False, screen_visible=True,
-                    reconnecting=False, has_session=True)
+                    reconnecting=False, has_session=True,
+                    cloud_vision_enabled=True)
         self.assertTrue(should_send_frame(**base))
         self.assertFalse(should_send_frame(**{**base, "agent_off": True}))
         self.assertFalse(should_send_frame(**{**base, "screen_visible": False}))

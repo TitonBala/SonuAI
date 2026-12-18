@@ -59,6 +59,14 @@ def _get_mp():
 _PYAUTOGUI = None  # None=not checked yet, False=unavailable, True=available
 
 
+def _camera_consent_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("camera")
+    except Exception:
+        return False
+
+
 def _get_pyautogui():
     """Lazily import pyautogui; returns the module or None."""
     global _PYAUTOGUI
@@ -185,6 +193,8 @@ class VisionService:
 
     def start(self, mode: str = "gesture") -> str:
         mode = (mode or "gesture").lower().strip()
+        if not _camera_consent_enabled():
+            return "Camera capture is disabled in Privacy settings. Enable it before starting vision."
         if mode not in MODES:
             return f"Unknown vision mode: {mode}. Use: gesture, air_mouse, volume, motion, posture, objects, preview"
         if mode not in _MP_OPTIONAL_MODES and _get_mp() is None:
@@ -215,6 +225,10 @@ class VisionService:
         # it on exit — releasing here races with the loop's read()/release().
         with self._lock:
             self._running = False
+        try:
+            self._recorder.stop()
+        except Exception:
+            pass
         return "Vision stopped, sir."
 
     @property
@@ -287,6 +301,14 @@ class VisionService:
 
     # ── Main loop ─────────────────────────────────────────────────────────────
     def _loop(self):
+        # Recheck just before touching the hardware in case consent was revoked
+        # between the UI action and the worker startup.
+        if not _camera_consent_enabled():
+            with self._lock:
+                self._running = False
+            self._start_error = "camera-consent-disabled"
+            self._ready.set()
+            return
         # v1.9.8: try saved camera index first, then probe 0..4 with 10s hardware warmup
         cam = None
         probe_order: list[int] = []
@@ -367,7 +389,7 @@ class VisionService:
         except Exception:
             blur_preview = False
 
-        while self._running:
+        while self._running and _camera_consent_enabled():
             packet = self._camera.latest()
             if packet is None or packet.sequence <= self._ts:
                 time.sleep(0.02)
@@ -395,6 +417,10 @@ class VisionService:
                 print(f"[VisionGesture] ⚠️ {e}")
             time.sleep(0.02)
 
+        try:
+            self._recorder.stop()
+        except Exception:
+            pass
         if self._camera:
             self._camera.stop()
         self._camera = None
@@ -560,6 +586,8 @@ class VisionService:
 
     # ── One-shot actions ──────────────────────────────────────────────────────
     def _open_camera(self):
+        if not _camera_consent_enabled():
+            return None
         try:
             from core.vision.camera_broker import open_verified_capture
             cap, _frm, _idx = open_verified_capture(cv2)
@@ -587,6 +615,8 @@ class VisionService:
         return None
 
     def _capture_frames(self, count: int = 5):
+        if not _camera_consent_enabled():
+            return []
         # Reuse active background camera stream if running (avoids Win32 exclusive webcam lock!)
         if self._running and self._camera is not None:
             frames = []

@@ -145,13 +145,29 @@ def browser_gpu_flags() -> list[str]:
     ]
 
 
-def create_ort_session(model_path: str | os.PathLike, sess_options=None):
-    """Create an ONNX Runtime `InferenceSession` using `provider_chain()`,
-    automatically falling back to `['CPUExecutionProvider']` if a GPU provider fails."""
+def create_ort_session(model_path: str | os.PathLike, sess_options=None,
+                       preferred: str = "auto"):
+    """Create an ONNX session through the shared provider policy.
+
+    ``preferred`` can request CPU, DirectML, or CUDA when installed. Any
+    unavailable/failed GPU request degrades to CPU; automatic mode preserves
+    the existing DirectML/CUDA/CPU chain.
+    """
     import onnxruntime as ort
 
     mpath = str(model_path)
     chain = provider_chain()
+    request = str(preferred or "auto").strip().lower()
+    if request in {"cpu", "cpuexecutionprovider"}:
+        chain = ["CPUExecutionProvider"]
+    elif request in {"dml", "directml", "dmlexecutionprovider"}:
+        chain = (["DmlExecutionProvider", "CPUExecutionProvider"]
+                 if "DmlExecutionProvider" in chain else ["CPUExecutionProvider"])
+    elif request in {"cuda", "cudaexecutionprovider"} or (
+        request.startswith("cuda:") and request.partition(":")[2].isdigit()
+    ):
+        chain = (["CUDAExecutionProvider", "CPUExecutionProvider"]
+                 if "CUDAExecutionProvider" in chain else ["CPUExecutionProvider"])
     kwargs = {}
     if sess_options is not None:
         kwargs["sess_options"] = sess_options

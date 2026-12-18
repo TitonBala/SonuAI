@@ -8,7 +8,7 @@ Comprehensive v2.5.4 Verification Suite:
    - Real Android volume control (`FLAG_SHOW_UI`) + Wireless Debugging pairing (`/api/mobile/adb_pair`)
    - Minimal, clean Customize page
 3. Desktop Conversation UI cleanup (`Screenshot_571.png`) & runtime log bugfixes (`sonuai-2026-12-13_00-22-54.log`).
-4. 12 Studio Team Agents upgrade (12,288 coder tokens, Gold Skill Packs, `===FILE:` parser, `gemini-2.5-flash` primary).
+4. 12 Studio Team Agents upgrade (12,288 coder tokens, Gold Skill Packs, `===FILE:` parser, `gemini-3.8-flash` primary).
 5. Lightweight Hidden Logic (`ConversationContextTracker`, `verify_tool_outcome`).
 """
 from pathlib import Path

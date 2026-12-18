@@ -66,11 +66,38 @@ jobs:
             if (!(Test-Path $uninstaller)) { throw "Installer did not create Uninstall.exe" }
             $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SonuAI"
             $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
+            if ([string]$entry.DisplayVersion -ne $version) {
+              throw "Installed-app version is '$($entry.DisplayVersion)', expected '$version'"
+            }
             $actualIcon = [System.IO.Path]::GetFullPath(([string]$entry.DisplayIcon).Trim('"'))
             if ($actualIcon -ine [System.IO.Path]::GetFullPath($uninstaller)) {
               throw "Installed-app display icon does not point to the branded uninstaller: $actualIcon"
             }
             Write-Host "Installer created Uninstall.exe and registered it as the SonuAI display icon."
+
+            $sourceRoot = (Resolve-Path "dist\SonuAI").Path.TrimEnd('\')
+            $installedRoot = (Resolve-Path $installDir).Path.TrimEnd('\')
+            $expected = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | ForEach-Object {
+              $_.FullName.Substring($sourceRoot.Length + 1)
+            } | Sort-Object)
+            $actual = @(Get-ChildItem -LiteralPath $installedRoot -Recurse -File |
+              Where-Object { $_.Name -ne "Uninstall.exe" } | ForEach-Object {
+                $_.FullName.Substring($installedRoot.Length + 1)
+              } | Sort-Object)
+            $diff = @(Compare-Object -ReferenceObject $expected -DifferenceObject $actual)
+            if ($diff.Count -gt 0) {
+              throw "Installed payload file list differs from dist\SonuAI: $($diff | Out-String)"
+            }
+            foreach ($relative in $expected) {
+              $sourceFile = Join-Path $sourceRoot $relative
+              $installedFile = Join-Path $installedRoot $relative
+              $sourceHash = (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash
+              $installedHash = (Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash
+              if ($sourceHash -ne $installedHash) {
+                throw "Installed file hash mismatch: $relative"
+              }
+            }
+            Write-Host "Verified all $($expected.Count) bundled files were installed byte-for-byte."
 
             Write-Host "Silently uninstalling SonuAI"
             $remove = Start-Process -FilePath $uninstaller -ArgumentList @('/S', "/LOG=$env:RUNNER_TEMP\sonuai-uninstall.log") -Wait -PassThru

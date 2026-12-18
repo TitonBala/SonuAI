@@ -78,6 +78,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
@@ -145,6 +146,7 @@ public class SonuBridgeService extends Service {
 
     public volatile boolean micStreaming = false;
     public volatile boolean speakerStreaming = false;
+    private volatile long audioStateSeq = 0L;
     public volatile boolean screenSharing = false;
     public volatile boolean videoRecording = false;
     public volatile boolean callYieldActive = false;
@@ -186,11 +188,13 @@ public class SonuBridgeService extends Service {
     public volatile String prefJitterMode = "auto";          // auto | low | smooth
     public volatile String prefMicBoost = "clear";           // std | clear | max
     public volatile String prefVisQuality = "balanced";      // saver | balanced | hd
-    public volatile boolean prefAutoVoiceOnConnect = true;
 
     // Per-Socket-Attempt Auth & Nonce Interceptor (prevents false HTTP 401 when OkHttp retries!)
     private final Interceptor sonuAuthInterceptor = chain -> {
         Request orig = chain.request();
+        if (!BridgeUrlPolicy.isAllowed(orig.url().toString())) {
+            throw new IOException("SonuLink refuses non-private cleartext bridge URLs.");
+        }
         Request.Builder rb = orig.newBuilder();
         rb.header("X-Sonu-Token", pairToken != null ? pairToken : "");
         if (deviceId != null && !deviceId.isEmpty()) {
@@ -273,6 +277,8 @@ public class SonuBridgeService extends Service {
     private Thread micUploadThread;
     private Thread speakerFetchThread;
     private Thread speakerPlayoutThread;
+    private final AtomicInteger micStreamGeneration = new AtomicInteger(0);
+    private final AtomicInteger speakerStreamGeneration = new AtomicInteger(0);
 
     // Zero-Drop Lock-Free Mic & Jitter-Buffered Speaker Queues
     private final ConcurrentLinkedQueue<byte[]> micSendQueue = new ConcurrentLinkedQueue<>();
@@ -280,6 +286,7 @@ public class SonuBridgeService extends Service {
     private final Object micWakeLock = new Object();
 
     private final LinkedBlockingQueue<byte[]> speakerJitterQueue = new LinkedBlockingQueue<>(2048);
+    private final Object speakerQueueLock = new Object();
     private final AtomicInteger queuedSpeakerBytes = new AtomicInteger(0);
     private volatile int lastSeenClearSeq = -1;
 
@@ -300,12 +307,17 @@ public class SonuBridgeService extends Service {
     public void onCreate() {
         super.onCreate();
         INSTANCE = this;
+        boolean pairingSecretsReady = PairingSecretStore.migrateLegacyCredentials(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         bgThread = new HandlerThread("SonuMediaThread");
         bgThread.start();
         bgHandler = new Handler(bgThread.getLooper());
 
         SharedPreferences sp = getSharedPreferences("sonu_prefs", MODE_PRIVATE);
+        // Every process start is fail-closed: no previous in-memory stream survives
+        // a service restart, so publish a newer explicit OFF epoch to reject late packets.
+        audioStateSeq = Math.max(0L, sp.getLong("audio_state_seq", 0L));
+        bumpAudioStateSequence();
         deviceId = sp.getString("device_id", "");
         if (deviceId.isEmpty()) {
             deviceId = "and-" + UUID.randomUUID().toString().substring(0, 8);
@@ -314,9 +326,16 @@ public class SonuBridgeService extends Service {
         baseUrl = sp.getString("base_url", "");
         lanUrl = sp.getString("lan_url", "");
         publicUrl = sp.getString("public_url", "");
-        pairToken = sp.getString("pair_token", "");
-        pairId = sp.getString("pair_id", "");
-        secretKeyHex = sp.getString("secret_key_hex", "");
+        PairingSecretStore.clearLegacyPairingUrl(this);
+        if (pairingSecretsReady) {
+            pairToken = PairingSecretStore.get(this, "pair_token");
+            pairId = PairingSecretStore.get(this, "pair_id");
+            secretKeyHex = PairingSecretStore.get(this, "secret_key_hex");
+        } else {
+            pairToken = "";
+            pairId = "";
+            secretKeyHex = "";
+        }
         String savedExtraLans = sp.getString("extra_lan_urls", "");
         if (!savedExtraLans.isEmpty()) {
             for (String item : savedExtraLans.split(",")) {
@@ -385,7 +404,7 @@ public class SonuBridgeService extends Service {
                 if (voiceCpuWakeLock != null && !voiceCpuWakeLock.isHeld()) {
                     voiceCpuWakeLock.acquire(4 * 60 * 60 * 1000L);
                 }
-                // v2.6.0 Zero-Interference Coexistence:
+                // Zero-Interference Coexistence:
                 // Intentionally DO NOT request `AUDIOFOCUS_GAIN` (`AudioFocusRequest` kept null)
                 // so Spotify, YouTube, TikTok, Reels, Games, and Music NEVER pause while SONU AI
                 // is open in foreground or running in background!
@@ -411,13 +430,40 @@ public class SonuBridgeService extends Service {
         forceImmediateFailover = false;
     }
 
+    private synchronized void bumpAudioStateSequence() {
+        if (audioStateSeq < Long.MAX_VALUE) audioStateSeq++;
+        getSharedPreferences("sonu_prefs", MODE_PRIVATE).edit()
+                .putLong("audio_state_seq", audioStateSeq)
+                .apply();
+    }
+
+    private void publishAudioStateAsync() {
+        Handler handler = bgHandler;
+        if (handler == null) return;
+        handler.post(() -> {
+            try {
+                JSONObject telemetry = buildTelemetryJson();
+                telemetry.put("type", "telemetry");
+                WebSocket ws = activeWebSocket;
+                if (wsConnected && ws != null && ws.send(telemetry.toString())) return;
+                if (baseUrl != null && !baseUrl.isEmpty()) {
+                    httpPostJson("/api/mobile/telemetry", telemetry);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
     public synchronized void reloadCustomizationPrefs() {
         SharedPreferences sp = getSharedPreferences("sonu_prefs", MODE_PRIVATE);
         prefAudioTarget = sp.getString("pref_audio_target", "auto_headset");
         prefJitterMode = sp.getString("pref_jitter_mode", "auto");
         prefMicBoost = sp.getString("pref_mic_boost", "clear");
         prefVisQuality = sp.getString("pref_vis_quality", "balanced");
-        prefAutoVoiceOnConnect = sp.getBoolean("pref_auto_voice", true);
+        // Older builds defaulted this hidden option to true and could re-enable
+        // speaker output on a delayed packet or reconnect. Disable the legacy key.
+        if (sp.getBoolean("pref_auto_voice", false)) {
+            sp.edit().putBoolean("pref_auto_voice", false).apply();
+        }
         if (agentMasterEnabled) {
             refreshAudioRoute(prefAudioTarget);
         }
@@ -541,14 +587,23 @@ public class SonuBridgeService extends Service {
                 if (purl != null && !purl.isEmpty()) publicUrl = purl;
                 else if (u.startsWith("https://")) publicUrl = u;
                 closeActiveWebSocket();
+                boolean secretsSaved = PairingSecretStore.put(this, "pair_token", pairToken)
+                        && PairingSecretStore.put(this, "pair_id", pairId)
+                        && PairingSecretStore.put(this, "secret_key_hex", secretKeyHex);
+                if (!secretsSaved) {
+                    PairingSecretStore.clear(this);
+                    pairToken = "";
+                    pairId = "";
+                    secretKeyHex = "";
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
                 getSharedPreferences("sonu_prefs", MODE_PRIVATE).edit()
                         .putString("base_url", baseUrl)
                         .putString("lan_url", lanUrl)
                         .putString("public_url", publicUrl)
                         .putString("extra_lan_urls", joinExtraLanUrls())
-                        .putString("pair_token", pairToken)
-                        .putString("pair_id", pairId)
-                        .putString("secret_key_hex", secretKeyHex)
+                        .remove("last_pair_raw")
                         .apply();
                 forceImmediateFailover = true;
             }
@@ -783,29 +838,36 @@ public class SonuBridgeService extends Service {
         if (!agentMasterEnabled && enable) return;
         if (enable == micStreaming) return;
         micStreaming = enable;
+        bumpAudioStateSequence();
+        int generation = micStreamGeneration.incrementAndGet();
         if (running && agentMasterEnabled) {
             updateLocalizedNotification();
         }
         if (enable) {
             micSendQueue.clear();
             micQueuedChunks.set(0);
-            if (!speakerStreaming) {
-                setSpeakerStreaming(true);
-            } else {
-                refreshAudioRoute(prefAudioTarget);
-            }
+            // Microphone input must never implicitly enable phone speaker output.
+            refreshAudioRoute(prefAudioTarget);
             updateVoiceWakeAndFocusLocks();
             ensureWebSocketConnected();
-            micCaptureThread = new Thread(this::runMicCaptureLoop, "SonuMicCapture");
-            micUploadThread = new Thread(this::runMicUploadLoop, "SonuMicUpload");
+            publishAudioStateAsync();
+            micCaptureThread = new Thread(() -> runMicCaptureLoop(generation), "SonuMicCapture");
+            micUploadThread = new Thread(() -> runMicUploadLoop(generation), "SonuMicUpload");
             micCaptureThread.start();
             micUploadThread.start();
         } else {
+            micSendQueue.clear();
+            micQueuedChunks.set(0);
+            AudioRecord rec = activeAudioRecord;
+            if (rec != null) {
+                try { rec.stop(); } catch (Exception ignored) {}
+            }
             synchronized (micWakeLock) {
                 micWakeLock.notifyAll();
             }
             refreshAudioRoute(prefAudioTarget);
             updateVoiceWakeAndFocusLocks();
+            publishAudioStateAsync();
         }
     }
 
@@ -842,7 +904,21 @@ public class SonuBridgeService extends Service {
         return Math.sqrt((double) sumSq / (double) samples);
     }
 
-    private void runMicCaptureLoop() {
+    private synchronized void stopMicStreamIfCurrent(int generation) {
+        if (generation != micStreamGeneration.get()) return;
+        if (micStreaming) {
+            micStreaming = false;
+            bumpAudioStateSequence();
+        }
+        micStreamGeneration.incrementAndGet();
+        micSendQueue.clear();
+        micQueuedChunks.set(0);
+        if (running && agentMasterEnabled) updateLocalizedNotification();
+        updateVoiceWakeAndFocusLocks();
+        publishAudioStateAsync();
+    }
+
+    private void runMicCaptureLoop(int generation) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         } catch (Exception ignored) {}
@@ -861,7 +937,7 @@ public class SonuBridgeService extends Service {
                     AudioFormat.ENCODING_PCM_16BIT,
                     bufSize);
             if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                micStreaming = false;
+                stopMicStreamIfCurrent(generation);
                 return;
             }
             activeAudioRecord = rec;
@@ -884,13 +960,15 @@ public class SonuBridgeService extends Service {
             rec.startRecording();
             byte[] frame = new byte[1600]; // 50ms @ 16kHz PCM16
             int humanBargeStreak = 0;
-            while (running && agentMasterEnabled && micStreaming) {
+            while (running && agentMasterEnabled && micStreaming
+                    && generation == micStreamGeneration.get()) {
                 if (isExternalCallActive()) {
                     // Yield 100% cleanly during regular phone calls or WhatsApp/Messenger calls!
                     Thread.sleep(280);
                     continue;
                 }
                 int n = rec.read(frame, 0, frame.length);
+                if (generation != micStreamGeneration.get() || !micStreaming) break;
                 if (n > 0) {
                     byte[] copy = new byte[n];
                     System.arraycopy(frame, 0, copy, 0, n);
@@ -900,7 +978,7 @@ public class SonuBridgeService extends Service {
                     boolean spkActiveOrTail = speakerStreaming
                             && (remPlayMs > 0L || nowMs < (speakerPlayoutUntilMs + 200L));
 
-                    // v2.6.0 Hardware Playhead + Pure Digital Zero-Mute Shield:
+                    // Hardware Playhead + Pure Digital Zero-Mute Shield:
                     // On `phone_speaker` (loudspeaker 2 cm from mic), strictly transmit pure digital
                     // zeros while Sonu's voice + 820ms room reverb + 200ms ring-buffer drain is active
                     // so Sonu NEVER hears, interrupts, or replies to her own voice!
@@ -945,8 +1023,8 @@ public class SonuBridgeService extends Service {
             }
         } catch (Exception ignored) {
         } finally {
-            activeAudioRecord = null;
-            micStreaming = false;
+            if (activeAudioRecord == rec) activeAudioRecord = null;
+            stopMicStreamIfCurrent(generation);
             synchronized (micWakeLock) {
                 micWakeLock.notifyAll();
             }
@@ -957,9 +1035,10 @@ public class SonuBridgeService extends Service {
         }
     }
 
-    private void runMicUploadLoop() {
+    private void runMicUploadLoop(int generation) {
         ByteArrayOutputStream batchBos = new ByteArrayOutputStream(16384);
-        while (running && agentMasterEnabled && micStreaming) {
+        while (running && agentMasterEnabled && micStreaming
+                && generation == micStreamGeneration.get()) {
             try {
                 if (baseUrl.isEmpty() || !connected) {
                     Thread.sleep(100);
@@ -1008,6 +1087,7 @@ public class SonuBridgeService extends Service {
                 }
 
                 if (batchBos.size() > 0) {
+                    if (!micStreaming || generation != micStreamGeneration.get()) break;
                     byte[] payload = batchBos.toByteArray();
                     WebSocket ws = activeWebSocket;
                     if (wsConnected && ws != null && ws.queueSize() < 80000L) {
@@ -1035,21 +1115,63 @@ public class SonuBridgeService extends Service {
         if (!agentMasterEnabled && enable) return;
         if (enable == speakerStreaming) return;
         speakerStreaming = enable;
+        bumpAudioStateSequence();
+        int generation = speakerStreamGeneration.incrementAndGet();
+        clearSpeakerJitterQueue();
+        speakerPlayoutUntilMs = 0L;
+        totalSpeakerFramesWritten = 0L;
         refreshAudioRoute(prefAudioTarget);
         updateVoiceWakeAndFocusLocks();
         if (enable) {
-            speakerJitterQueue.clear();
-            queuedSpeakerBytes.set(0);
-            speakerPlayoutUntilMs = 0L;
-            speakerFetchThread = new Thread(this::runSpeakerFetchLoop, "SonuSpeakerFetch");
-            speakerPlayoutThread = new Thread(this::runSpeakerPlayoutLoop, "SonuSpeakerPlay");
+            publishAudioStateAsync();
+            speakerFetchThread = new Thread(() -> runSpeakerFetchLoop(generation), "SonuSpeakerFetch");
+            speakerPlayoutThread = new Thread(() -> runSpeakerPlayoutLoop(generation), "SonuSpeakerPlay");
             speakerFetchThread.start();
             speakerPlayoutThread.start();
         } else {
+            stopSpeakerOutputImmediately();
+            publishAudioStateAsync();
+        }
+    }
+
+    private void clearSpeakerJitterQueue() {
+        synchronized (speakerQueueLock) {
             speakerJitterQueue.clear();
             queuedSpeakerBytes.set(0);
-            speakerPlayoutUntilMs = 0L;
         }
+    }
+
+    private boolean enqueueSpeakerPcmIfCurrent(byte[] pcm, int generation) {
+        if (pcm == null || pcm.length == 0) return false;
+        synchronized (speakerQueueLock) {
+            if (!agentMasterEnabled || !speakerStreaming
+                    || generation != speakerStreamGeneration.get()) return false;
+            if (!speakerJitterQueue.offer(pcm)) return false;
+            queuedSpeakerBytes.addAndGet(pcm.length);
+            return true;
+        }
+    }
+
+    private void stopSpeakerOutputImmediately() {
+        AudioTrack track = activeAudioTrack;
+        if (track == null) return;
+        try { track.pause(); } catch (Exception ignored) {}
+        try { track.flush(); } catch (Exception ignored) {}
+        try { track.stop(); } catch (Exception ignored) {}
+    }
+
+    private synchronized void stopSpeakerStreamIfCurrent(int generation) {
+        if (generation != speakerStreamGeneration.get()) return;
+        if (speakerStreaming) {
+            speakerStreaming = false;
+            bumpAudioStateSequence();
+        }
+        speakerStreamGeneration.incrementAndGet();
+        clearSpeakerJitterQueue();
+        speakerPlayoutUntilMs = 0L;
+        stopSpeakerOutputImmediately();
+        updateVoiceWakeAndFocusLocks();
+        publishAudioStateAsync();
     }
 
     private int computePreRollTargetBytes() {
@@ -1105,8 +1227,7 @@ public class SonuBridgeService extends Service {
     }
 
     public void flushLocalSpeakerBuffer() {
-        speakerJitterQueue.clear();
-        queuedSpeakerBytes.set(0);
+        clearSpeakerJitterQueue();
         speakerPlayoutUntilMs = 0L;
         totalSpeakerFramesWritten = 0L;
         AudioTrack trk = activeAudioTrack;
@@ -1119,8 +1240,9 @@ public class SonuBridgeService extends Service {
         }
     }
 
-    private void runSpeakerFetchLoop() {
-        while (running && agentMasterEnabled && speakerStreaming) {
+    private void runSpeakerFetchLoop(int generation) {
+        while (running && agentMasterEnabled && speakerStreaming
+                && generation == speakerStreamGeneration.get()) {
             try {
                 if (baseUrl.isEmpty() || !connected) {
                     Thread.sleep(180);
@@ -1139,6 +1261,7 @@ public class SonuBridgeService extends Service {
                     Thread.sleep(120);
                     continue;
                 }
+                if (!speakerStreaming || generation != speakerStreamGeneration.get()) break;
                 int serverSeq = resp.optInt("clear_seq", -1);
                 if (serverSeq >= 0) {
                     if (lastSeenClearSeq >= 0 && serverSeq != lastSeenClearSeq) {
@@ -1151,14 +1274,15 @@ public class SonuBridgeService extends Service {
                 if (!b64.isEmpty()) {
                     byte[] pcm = Base64.decode(b64, Base64.DEFAULT);
                     if (pcm.length > 0) {
-                        if (speakerJitterQueue.offer(pcm, 500, TimeUnit.MILLISECONDS)) {
-                            queuedSpeakerBytes.addAndGet(pcm.length);
-                        }
+                        enqueueSpeakerPcmIfCurrent(pcm, generation);
                     }
                     // When more audio is waiting on PC, fetch immediately with ZERO sleep!
                     if (!hasMore) {
                         Thread.sleep(12);
                     }
+                } else {
+                    // Disabled/empty queues should not turn the HTTP fallback into a hot poll loop.
+                    Thread.sleep(45);
                 }
             } catch (Exception ignored) {
                 try { Thread.sleep(100); } catch (Exception ignored2) {}
@@ -1187,7 +1311,7 @@ public class SonuBridgeService extends Service {
         return track;
     }
 
-    private void runSpeakerPlayoutLoop() {
+    private void runSpeakerPlayoutLoop(int generation) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         } catch (Exception ignored) {}
@@ -1208,10 +1332,10 @@ public class SonuBridgeService extends Service {
             long firstPacketWaitStartMs = 0L;
             int lastUnderrunCount = Build.VERSION.SDK_INT >= 24 ? track.getUnderrunCount() : 0;
 
-            while (running && agentMasterEnabled && speakerStreaming) {
+            while (running && agentMasterEnabled && speakerStreaming
+                    && generation == speakerStreamGeneration.get()) {
                 if (isExternalCallActive()) {
-                    speakerJitterQueue.clear();
-                    queuedSpeakerBytes.set(0);
+                    clearSpeakerJitterQueue();
                     speakerPlayoutUntilMs = 0L;
                     Thread.sleep(300);
                     continue;
@@ -1253,6 +1377,7 @@ public class SonuBridgeService extends Service {
                         lastUnderrunCount = curUnderruns;
                         long recStart = System.currentTimeMillis();
                         while (running && speakerStreaming
+                                && generation == speakerStreamGeneration.get()
                                 && queuedSpeakerBytes.get() < 8640
                                 && (System.currentTimeMillis() - recStart) < 185L) {
                             Thread.sleep(14);
@@ -1262,6 +1387,7 @@ public class SonuBridgeService extends Service {
 
                 // 680ms inter-word patience so natural breath pauses never stall mid-sentence!
                 byte[] pcm = speakerJitterQueue.poll(680, TimeUnit.MILLISECONDS);
+                if (!speakerStreaming || generation != speakerStreamGeneration.get()) break;
                 if (pcm != null) {
                     queuedSpeakerBytes.addAndGet(-pcm.length);
                     if (queuedSpeakerBytes.get() < 0) queuedSpeakerBytes.set(0);
@@ -1301,14 +1427,12 @@ public class SonuBridgeService extends Service {
             }
         } catch (Exception ignored) {
         } finally {
-            activeAudioTrack = null;
-            speakerStreaming = false;
-            speakerPlayoutUntilMs = 0L;
+            if (activeAudioTrack == track) activeAudioTrack = null;
             if (track != null) {
                 try { track.stop(); } catch (Exception ignored) {}
                 try { track.release(); } catch (Exception ignored) {}
             }
-            updateVoiceWakeAndFocusLocks();
+            stopSpeakerStreamIfCurrent(generation);
         }
     }
 
@@ -1477,7 +1601,7 @@ public class SonuBridgeService extends Service {
     }
 
     /**
-     * Pro Mobile Camera Photo Capture (`v2.6.0`):
+     * Pro Mobile Camera Photo Capture:
      * Captures a high-resolution `1280x960` photo from Front or Back Camera2, saves it directly
      * to Phone Gallery (`DCIM/SonuAI`), and returns `[galleryPath, base64Jpeg]` for PC Vision & Memory!
      */
@@ -1629,7 +1753,10 @@ public class SonuBridgeService extends Service {
             MediaRecorder mr = new MediaRecorder();
             boolean hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED;
-            if (hasMicPerm && !micStreaming && !isExternalCallActive()) {
+            // Never open the microphone as a side effect of video recording while
+            // the user's independent local mic control is OFF.
+            boolean includeMicAudio = hasMicPerm && micStreaming && !isExternalCallActive();
+            if (includeMicAudio) {
                 mr.setAudioSource(MediaRecorder.AudioSource.MIC);
             }
             mr.setVideoSource(MediaRecorder.VideoSource.SURFACE);
@@ -1639,7 +1766,7 @@ public class SonuBridgeService extends Service {
             mr.setVideoFrameRate(30);
             mr.setVideoSize(1280, 720);
             mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-            if (hasMicPerm && !micStreaming && !isExternalCallActive()) {
+            if (includeMicAudio) {
                 mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
                 mr.setAudioEncodingBitRate(128_000);
                 mr.setAudioSamplingRate(44100);
@@ -2108,12 +2235,13 @@ public class SonuBridgeService extends Service {
         activeWebSocket = wsOkClient.newWebSocket(req, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
-                wsConnected = true;
                 try {
                     JSONObject hello = buildTelemetryJson();
                     hello.put("type", "hello");
                     webSocket.send(hello.toString());
                 } catch (Exception ignored) {}
+                // Publish local opt-in state before microphone uploads can use this socket.
+                wsConnected = true;
                 syncInstalledAppsToDesktopAsync(false);
             }
 
@@ -2121,18 +2249,9 @@ public class SonuBridgeService extends Service {
             public void onMessage(WebSocket webSocket, ByteString bytes) {
                 if (bytes == null || bytes.size() <= 1) return;
                 byte kind = bytes.getByte(0);
-                if (kind == 0x02 && agentMasterEnabled) {
-                    if (!speakerStreaming && prefAutoVoiceOnConnect) {
-                        setSpeakerStreaming(true);
-                    }
-                    if (speakerStreaming) {
-                        byte[] pcm = bytes.substring(1).toByteArray();
-                        if (pcm.length > 0) {
-                            if (speakerJitterQueue.offer(pcm)) {
-                                queuedSpeakerBytes.addAndGet(pcm.length);
-                            }
-                        }
-                    }
+                if (kind == 0x02 && agentMasterEnabled && speakerStreaming) {
+                    byte[] pcm = bytes.substring(1).toByteArray();
+                    enqueueSpeakerPcmIfCurrent(pcm, speakerStreamGeneration.get());
                 }
             }
 
@@ -2257,9 +2376,6 @@ public class SonuBridgeService extends Service {
         }
         ensureWebSocketConnected();
         syncServerCapabilitiesAsync();
-        if (prefAutoVoiceOnConnect && !speakerStreaming && agentMasterEnabled) {
-            setSpeakerStreaming(true);
-        }
         return true;
     }
 
@@ -2437,7 +2553,6 @@ public class SonuBridgeService extends Service {
                                 && !(!connected && "4g_5g".equals(networkType) && HybridEdgeCrypto.isPrivateLanUrl(baseUrl));
                         JSONObject pairResp = canDialCurrent ? httpPostJson("/api/mobile/telemetry", tel) : null;
                         if (pairResp != null && pairResp.optBoolean("ok", false)) {
-                            boolean wasConnected = connected;
                             connected = true;
                             laptopName = pairResp.optString("laptop_name", "Sonu AI PC");
                             absorbLanUrlCandidates(pairResp);
@@ -2462,9 +2577,6 @@ public class SonuBridgeService extends Service {
                             activeRouteLabel = baseUrl.startsWith("https://") ? "4G/Cloud" : "Wi-Fi LAN";
                             lastTelemetryMs = now;
                             ensureWebSocketConnected();
-                            if (!wasConnected && prefAutoVoiceOnConnect && !speakerStreaming && agentMasterEnabled) {
-                                setSpeakerStreaming(true);
-                            }
                         } else {
                             connected = false;
                             if (now - lastDeadDropAttemptMs > 3000L) {
@@ -2524,6 +2636,7 @@ public class SonuBridgeService extends Service {
             j.put("headset_name", headsetName);
             j.put("mic_streaming", micStreaming);
             j.put("speaker_streaming", speakerStreaming);
+            j.put("audio_state_seq", audioStateSeq);
             j.put("camera_facing", cameraFacing);
             j.put("screen_sharing", screenSharing);
             j.put("video_recording", videoRecording);
@@ -2820,12 +2933,18 @@ public class SonuBridgeService extends Service {
             } else if ("route_audio".equals(action)) {
                 refreshAudioRoute(params.optString("route", prefAudioTarget));
                 detail = "Audio routed to " + audioRoute;
-            } else if ("mic_on".equals(action) || "mic_off".equals(action)) {
-                setMicStreaming("mic_on".equals(action));
-                detail = "Phone mic " + (micStreaming ? "ON" : "OFF");
-            } else if ("speaker_on".equals(action) || "speaker_off".equals(action) || "enable_speaker_stream".equals(action)) {
-                setSpeakerStreaming(!"speaker_off".equals(action));
-                detail = "Phone audio output " + (speakerStreaming ? "ON" : "OFF");
+            } else if ("mic_on".equals(action)) {
+                ok = false;
+                detail = "For privacy, enable the phone microphone with its local microphone control.";
+            } else if ("mic_off".equals(action)) {
+                setMicStreaming(false);
+                detail = "Phone mic OFF";
+            } else if ("speaker_on".equals(action) || "enable_speaker_stream".equals(action)) {
+                ok = false;
+                detail = "Phone audio output must be enabled with its local speaker control.";
+            } else if ("speaker_off".equals(action)) {
+                setSpeakerStreaming(false);
+                detail = "Phone audio output OFF";
             } else if ("dial_number".equals(action)) {
                 Intent di = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + params.optString("number", "")));
                 ok = startIntentEverywhere(di);
@@ -3334,10 +3453,18 @@ public class SonuBridgeService extends Service {
 
     public byte[] fetchPcScreenFrameBytes() {
         long now = System.currentTimeMillis();
+        refreshNetworkType();
         boolean voiceBusy = micStreaming || speakerStreaming;
+        boolean fastWifi = "wifi".equals(networkType) && !weakNetworkDetected && !voiceBusy;
+        boolean constrained = weakNetworkDetected || voiceBusy;
+        // 1280px/quality 78 is crisp enough for HD text and pinch-zoom on Wi-Fi.
+        // Cellular, congestion, or active voice uses a smaller, compressed frame.
+        int screenWidth = fastWifi ? 1280 : (constrained ? 960 : 1120);
+        int screenQuality = fastWifi ? 78 : (constrained ? 66 : 72);
         // 1. Primary: isolated low-priority binary JPEG over screenOkClient (NEVER blocks audioOkClient!)
         if (baseUrl != null && !baseUrl.isEmpty()) {
-            byte[] bin = httpGetBytes("/api/mobile/pc_screen_frame?ts=" + now);
+            byte[] bin = httpGetBytes("/api/mobile/pc_screen_frame?ts=" + now
+                    + "&w=" + screenWidth + "&q=" + screenQuality);
             if (bin != null && bin.length > 120) {
                 return bin;
             }
@@ -3347,8 +3474,10 @@ public class SonuBridgeService extends Service {
             // Skip heavy Base64 JSON fallback while voice is actively streaming on weak networks!
             if (!voiceBusy || !weakNetworkDetected) {
                 Request req = buildSignedRequest(
-                        baseUrl + "/api/mobile/pc_screen_frame?fmt=json&ts=" + now,
-                        "/api/mobile/pc_screen_frame?fmt=json&ts=" + now)
+                        baseUrl + "/api/mobile/pc_screen_frame?fmt=json&ts=" + now
+                                + "&w=" + screenWidth + "&q=" + screenQuality,
+                        "/api/mobile/pc_screen_frame?fmt=json&ts=" + now
+                                + "&w=" + screenWidth + "&q=" + screenQuality)
                         .header("Cache-Control", "no-cache")
                         .get()
                         .build();
@@ -3374,7 +3503,11 @@ public class SonuBridgeService extends Service {
         WebSocket ws = activeWebSocket;
         if (!voiceBusy && ws != null && wsConnected && ws.queueSize() < 8192L) {
             try {
-                ws.send("{\"type\":\"req_pc_screen\"}");
+                JSONObject request = new JSONObject();
+                request.put("type", "req_pc_screen");
+                request.put("max_width", screenWidth);
+                request.put("quality", screenQuality);
+                ws.send(request.toString());
             } catch (Exception ignored) {}
             if (latestWsPcScreenBytes != null && (now - latestWsPcScreenTs) < 5000L) {
                 return latestWsPcScreenBytes;

@@ -32,7 +32,7 @@ def _get_system() -> str:
 def _get_memory() -> str:
     try:
         from memory.memory_manager import format_memory_for_prompt, load_memory
-        mem = format_memory_for_prompt(load_memory())
+        mem = format_memory_for_prompt(load_memory(), for_provider=True)
         if not mem:
             return ""
         lines = []
@@ -61,6 +61,9 @@ def daily_briefing(
 
     if not city:
         try:
+            from core.privacy import is_enabled
+            if not is_enabled("cloud_memory"):
+                raise PermissionError("cloud memory is not enabled")
             from memory.memory_manager import load_memory
             mem = load_memory()
             identity = mem.get("identity", {})

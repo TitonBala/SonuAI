@@ -18,7 +18,6 @@ import sys
 import tempfile
 import threading
 import time
-import tkinter as tk
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -130,7 +129,11 @@ class SpeakerBiometricVoiceIdentityV172Test(unittest.TestCase):
             riya_1 = _synth_human_voice(216.0, [755.0, 2110.0, 3110.0], seed=3, amp=0.50)
             impostor_same_pitch = _synth_human_voice(124.0, [715.0, 2040.0, 3040.0], seed=7, amp=0.45)
 
-            with mock.patch("actions.voice_identity.get_voice_tracker", return_value=tracker):
+            with (
+                mock.patch("vision.voice_identity._microphone_capture_enabled", return_value=True),
+                mock.patch("actions.voice_identity._microphone_capture_enabled", return_value=True),
+                mock.patch("actions.voice_identity.get_voice_tracker", return_value=tracker),
+            ):
                 tracker.feed_pcm16(titon_1)
                 enr_msg = vi_act.voice_identity_action({"action": "enroll", "name": "Titon"})
                 self.assertIn("Titon", enr_msg)

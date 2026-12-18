@@ -76,20 +76,12 @@ class VersionAndLiveBugfixesV161Test(unittest.TestCase):
             b"<body><h1>Welcome to Freelancer Titon</h1><p>Modern web apps & AI tools.</p></body></html>"
         )
 
-        class _FakeResp:
-            headers = {"Content-Type": "text/html; charset=utf-8"}
-
-            def read(self, _n=None):
-                return fake_html
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return False
-
-        with mock.patch("urllib.request.urlopen", return_value=_FakeResp()):
+        fake_result = mock.Mock(body=fake_html)
+        with mock.patch(
+            "core.security.safe_http.fetch_public_url", return_value=fake_result
+        ) as safe_fetch:
             summary = ws._fetch_live_url_summary("Check https://example.com right now")
+        self.assertEqual(safe_fetch.call_args.args[0], "https://example.com")
         self.assertIn("Titon Portfolio", summary)
         self.assertIn("Welcome to Freelancer Titon", summary)
 

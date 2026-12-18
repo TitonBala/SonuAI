@@ -150,12 +150,20 @@ class CameraAndVisionFixesTest(unittest.TestCase):
             def latest(self):
                 return fake_frame, 1.0
 
+        from core.privacy import consent
+        profile = {
+            "privacy_camera_enabled": True,
+            "privacy_cloud_vision_enabled": True,
+        }
         old_running = vg._service._running
         old_cam = vg._service._camera
         try:
             vg._service._running = True
             vg._service._camera = FakeCam()
-            raw = sp._capture_camera()
+            # This regression exercises reuse of an already-running camera; grant
+            # only the camera and provider consents required by that path.
+            with mock.patch.object(consent, "_load_profile", return_value=profile):
+                raw = sp._capture_camera()
             self.assertTrue(raw.startswith(b"\xff\xd8"))
         finally:
             vg._service._running = old_running

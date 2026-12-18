@@ -19,7 +19,7 @@ try:
 except ImportError:
     _PIL = False
 
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-3.8-flash"
 
 
 def get_base_dir() -> Path:
@@ -37,9 +37,15 @@ def _get_api_key() -> str:
 
 
 def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, int]:
-    """Capture the active monitor (under cursor) as JPEG and return
-    `(jpeg_bytes, mon_left, mon_top, target_w, target_h, img_w, img_h)` so
-    Gemini's coordinates in `(img_w, img_h)` scale 1:1 back to real screen pixels!"""
+    """Capture a screen frame for visual targeting only with screen + cloud consent."""
+    try:
+        from core.privacy import is_capability_enabled
+        if not is_capability_enabled("screen_process"):
+            raise PermissionError("Enable screen capture and Cloud vision in Settings → Privacy.")
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError("Screen/cloud-vision consent could not be verified.") from exc
     if not _MSS:
         raise RuntimeError("mss is not installed.")
     cx, cy = None, None
@@ -122,7 +128,8 @@ def _find_coordinates(image_bytes: bytes, target: str) -> tuple[int, int] | None
                 gtypes.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
                 prompt,
             ],
-            fallback_model="gemini-2.5-flash-lite",
+            fallback_model="gemini-3.6-flash",
+            source="screen",
         )
     except Exception as e:
         raise RuntimeError(f"Vision call failed: {e}")
@@ -150,6 +157,12 @@ def vision_click_action(
     if not target:
         return ("Tell me what to click on the screen, sir — e.g. 'the Send "
                 "button', 'the search box'.")
+    try:
+        from core.privacy import is_enabled
+        if not is_enabled("screen"):
+            return "Screen access is disabled in Settings → Privacy."
+    except Exception:
+        return "Screen permission could not be verified; no screen inspection was performed."
 
     try:
         # v2.2.0 Tier-1 Zero-Token Windows UIAutomation / Win32 Control Tree (<55ms, 0 API tokens)

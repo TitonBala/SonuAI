@@ -29,6 +29,28 @@ BASE_DIR         = DEFAULT_BASE_DIR
 MEMORY_PATH      = get_memory_dir() / "long_term.json"
 _lock            = Lock()
 MAX_VALUE_LENGTH = 400
+_PC_INVENTORY_MEMORY_KEYS = frozenset({
+    "pc_calibration_status",
+    "pc_installed_apps",
+    "pc_key_workspaces",
+})
+
+
+def _pc_inventory_memory_enabled() -> bool:
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("pc_inventory")
+    except Exception:
+        return False
+
+
+def _cloud_memory_enabled() -> bool:
+    """Require a separate explicit opt-in for memory text sent to providers."""
+    try:
+        from core.privacy import is_enabled
+        return is_enabled("cloud_memory")
+    except Exception:
+        return False
 
 
 def _active_scope_name() -> str:
@@ -56,14 +78,86 @@ def _lifelong_paths() -> tuple[Path, Path | None]:
     return db_path, backup_dir
 
 
+def backup_lifelong_memory() -> dict:
+    """Create a forced, verified local memory snapshot without changing or deleting memory.
+
+    Production backups stay in the existing `.Sonu_AI/backups` vault. Test/temporary
+    storage deliberately returns `backup unavailable` rather than escaping its isolation.
+    """
+    from memory.lifelong_engine import (
+        MAX_ROLLING_BACKUPS,
+        _LAST_BACKUP_ERROR,
+        create_rolling_backup,
+    )
+    db_path, backup_dir = _lifelong_paths()
+    if backup_dir is None:
+        return {"ok": False, "error": "Local backup storage is disabled for this temporary/test data root."}
+    if not db_path.is_file():
+        return {"ok": False, "error": "No saved lifelong-memory database exists yet."}
+
+    snapshot = create_rolling_backup(db_path, backup_dir, force=True)
+    if snapshot is None:
+        return {
+            "ok": False,
+            "error": _LAST_BACKUP_ERROR.get(str(db_path), "Snapshot could not be created."),
+        }
+    try:
+        snapshots = sorted(
+            Path(backup_dir).glob("lifelong_backup_*.db.gz"),
+            key=lambda p: (p.stat().st_mtime, p.name),
+            reverse=True,
+        )
+        return {
+            "ok": True,
+            "path": str(snapshot),
+            "name": snapshot.name,
+            "bytes": snapshot.stat().st_size,
+            "count": len(snapshots),
+            "max_backups": MAX_ROLLING_BACKUPS,
+            "verified": True,
+        }
+    except OSError as exc:
+        return {"ok": False, "error": f"Snapshot was written but status could not be read: {exc}"}
+
+
+def lifelong_memory_backup_status() -> dict:
+    """Return metadata for the current rolling-backup set; never restore or delete files."""
+    from memory.lifelong_engine import MAX_ROLLING_BACKUPS
+    db_path, backup_dir = _lifelong_paths()
+    if backup_dir is None:
+        return {"ok": False, "error": "Local backup storage is disabled for this temporary/test data root."}
+    snapshots = sorted(
+        Path(backup_dir).glob("lifelong_backup_*.db.gz"),
+        key=lambda p: (p.stat().st_mtime, p.name),
+        reverse=True,
+    )
+    if not snapshots:
+        return {"ok": True, "count": 0, "max_backups": MAX_ROLLING_BACKUPS, "latest": ""}
+    latest = snapshots[0]
+    return {
+        "ok": True,
+        "count": len(snapshots),
+        "max_backups": MAX_ROLLING_BACKUPS,
+        "latest": latest.name,
+        "bytes": latest.stat().st_size,
+        "db_exists": db_path.is_file(),
+    }
+
+
 def force_lifelong_backup_and_gc() -> dict:
-    """Run self-cleaning garbage collection + create a verified `.db.gz` snapshot inside
-    the hidden `C:\\Users\\<User>\\.Sonu_AI\\backups` vault (pruning old backups > 3)."""
+    """Snapshot the current vault, run maintenance, and snapshot again if GC changes rows."""
     from memory.lifelong_engine import create_rolling_backup, run_lifelong_gc
     db_path, backup_dir = _lifelong_paths()
-    stats = run_lifelong_gc(db_path, backup_dir)
     snap = create_rolling_backup(db_path, backup_dir, force=True)
+    stats = run_lifelong_gc(db_path, backup_dir)
+    if any(int(stats.get(k, 0) or 0) for k in (
+        "expired_deleted", "stale_notes_deleted", "distilled_into_chapters"
+    )):
+        post_gc_snap = create_rolling_backup(db_path, backup_dir, force=True)
+        if post_gc_snap is not None:
+            snap = post_gc_snap
     stats["backup_path"] = str(snap) if snap else ""
+    stats["backup_ok"] = bool(snap)
     return stats
 
 # ── Per-character memory scope ───────────────────────────────────────────────
@@ -161,17 +255,27 @@ def load_memory() -> dict:
             return _empty_memory()
 
 
-def save_memory(memory: dict) -> None:
+def save_memory(memory: dict) -> bool:
+    """Atomically persist the local JSON mirror and report write failure."""
     if not isinstance(memory, dict):
-        return
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _lock:
-        tmp = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".tmp")
-        tmp.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8"
-        )
-        os.replace(tmp, MEMORY_PATH)
+        return False
+    tmp = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".tmp")
+    try:
+        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with _lock:
+            tmp.write_text(
+                json.dumps(memory, indent=2, ensure_ascii=False),
+                encoding="utf-8"
+            )
+            os.replace(tmp, MEMORY_PATH)
+        return True
+    except Exception as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        print(f"[Memory] ⚠️ local persistence failed ({type(exc).__name__})")
+        return False
 
 
 def _truncate_value(val: str, key: str = "") -> str:
@@ -326,6 +430,8 @@ def should_extract_memory(user_text: str, assistant_text: str, api_key: str) -> 
     Stage 1: Hızlı YES/NO kontrolü.
     Öncekinden daha geniş kriterler — favori şeyler, projeler, arkadaşlar da dahil.
     """
+    if not _cloud_memory_enabled():
+        return False
     try:
         if _looks_like_pure_command(user_text):
             return False
@@ -346,6 +452,8 @@ def should_extract_memory(user_text: str, assistant_text: str, api_key: str) -> 
                     "- Any other fact worth remembering long-term\n\n"
                     "Reply only YES or NO.\n\nConversation:\n" + _combined0
                 )
+                if not _cloud_memory_enabled():
+                    return False
                 _r = grok_chat(_prompt0, timeout=30.0)
                 return "YES" in (_r.text or "").upper()
         except Exception:
@@ -367,6 +475,8 @@ def should_extract_memory(user_text: str, assistant_text: str, api_key: str) -> 
             "Reply only YES or NO.\n\nConversation:\n"
             f"{combined}"
         )
+        if not _cloud_memory_enabled():
+            return False
         check = generate_with_retry("gemini-2.5-flash-lite", prompt)
         return "YES" in (check.text or "").upper()
     except Exception:
@@ -377,6 +487,8 @@ def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
     """
     Stage 2: Detaylı çıkarım. Her iki tarafı da analiz eder.
     """
+    if not _cloud_memory_enabled():
+        return {}
     try:
         # Dual-provider: Grok first when routed; any failure → Google path.
         try:
@@ -391,6 +503,8 @@ def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
                     "wishes, notes. Use concise English values.\n\nConversation:\n"
                     + _combined1
                 )
+                if not _cloud_memory_enabled():
+                    return {}
                 _r1 = grok_chat(_prompt1, timeout=45.0)
                 import json as _json
                 try:
@@ -438,6 +552,8 @@ def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
             f"Conversation:\n{combined}\n\nJSON:"
         )
 
+        if not _cloud_memory_enabled():
+            return {}
         resp = generate_with_retry("gemini-2.5-flash-lite", prompt)
         raw = (resp.text or "").strip()
 
@@ -456,7 +572,14 @@ def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
         return {}
 
 
-def format_memory_for_prompt(memory: dict | None) -> str:
+def format_memory_for_prompt(
+    memory: dict | None,
+    *,
+    for_provider: bool = False,
+) -> str:
+    """Format local facts; require the separate cloud opt-in for provider prompts."""
+    if for_provider and not _cloud_memory_enabled():
+        return ""
     if not memory:
         return ""
 
@@ -514,6 +637,11 @@ def format_memory_for_prompt(memory: dict | None) -> str:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
 
     notes = memory.get("notes", {})
+    if notes and not _pc_inventory_memory_enabled():
+        notes = {
+            key: entry for key, entry in notes.items()
+            if str(key) not in _PC_INVENTORY_MEMORY_KEYS
+        }
     if notes:
         lines.append("")
         lines.append("Other notes:")
@@ -544,6 +672,8 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if len(result) > 2400:
         result = result[:2397] + "…"
 
+    if for_provider and not _cloud_memory_enabled():
+        return ""
     return result + "\n"
 
 
@@ -558,20 +688,56 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 
 def forget(key: str, category: str = "notes") -> str:
+    """Forget a fact across local stores without claiming success on partial failure."""
+    key = str(key or "").strip()
+    category = str(category or "notes").strip().lower() or "notes"
+    if not key:
+        return "Please specify the memory key to forget."
+
     removed_db = 0
+    removed_mobile = 0
+    mobile_delete_failed = False
+    database_delete_failed = False
+    if category == "notes":
+        try:
+            from core.mobile.mobile_memory_ingestor import forget_mobile_memory
+            removed_mobile = forget_mobile_memory(key)
+        except Exception:
+            mobile_delete_failed = True
     try:
         from memory.lifelong_engine import delete_fact_from_db
         db_path, backup_dir = _lifelong_paths()
         removed_db = delete_fact_from_db(db_path, _active_scope_name(), category, key, backup_dir)
     except Exception:
-        removed_db = 0
+        database_delete_failed = True
 
     memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat or removed_db > 0:
+    json_category_key = next(
+        (name for name in memory if str(name).strip().lower() == category), None
+    )
+    cat = memory.get(json_category_key, {}) if json_category_key is not None else {}
+    json_changed = isinstance(cat, dict) and key in cat
+    json_delete_failed = False
+    if json_changed:
         cat.pop(key, None)
-        memory[category] = cat
-        save_memory(memory)
+        memory[json_category_key] = cat
+        json_delete_failed = not save_memory(memory)
+
+    failures = []
+    if mobile_delete_failed:
+        failures.append("the local mobile-observation store")
+    if database_delete_failed:
+        failures.append("the lifelong-memory database or its recovery snapshots")
+    if json_delete_failed:
+        failures.append("the local memory file")
+    if failures:
+        stores = ", ".join(failures)
+        return (
+            f"Could not confirm deletion of {category}/{key} from {stores}; "
+            "some local copies may remain. Please retry."
+        )
+
+    if json_changed or removed_db > 0 or removed_mobile > 0:
         return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 
@@ -638,6 +804,7 @@ def search_memory(query: str, category: str = "") -> str:
         return ""
     q = query.lower().strip()
     search_terms = list(dict.fromkeys([q, *_MEMORY_QUERY_ALIASES.get(q, ())]))
+    pc_inventory_enabled = _pc_inventory_memory_enabled()
 
     findings: list[str] = []
     seen_pairs: set[str] = set()
@@ -654,8 +821,13 @@ def search_memory(query: str, category: str = "") -> str:
             category=category,
             backup_dir=backup_dir,
             top_k=8,
-            use_cloud_embedding=bool(backup_dir is not None),
+            use_cloud_embedding=_cloud_memory_enabled(),
         )
+        if not pc_inventory_enabled:
+            db_hits = [
+                hit for hit in db_hits
+                if not any(f"notes/{key}" in str(hit) for key in _PC_INVENTORY_MEMORY_KEYS)
+            ]
         for hit in db_hits:
             norm_h = re.sub(r"\s*\[Earlier on [^\]]+\]|\s*\(\d{4}-\d{2}-\d{2}\)", "", hit).lower().strip()
             if norm_h not in seen_pairs:
@@ -683,6 +855,12 @@ def search_memory(query: str, category: str = "") -> str:
             if not isinstance(cat, dict):
                 continue
             for key, entry in cat.items():
+                if (
+                    not pc_inventory_enabled
+                    and cat_name == "notes"
+                    and str(key) in _PC_INVENTORY_MEMORY_KEYS
+                ):
+                    continue
                 val = entry.get("value") if isinstance(entry, dict) else entry
                 if val is None or str(val).strip() == "":
                     continue
@@ -706,21 +884,83 @@ forget_memory = forget
 
 
 def clear_memory(category: str = "") -> str:
-    """Clear all long-term memory, or just one category (across both JSON & Lifelong SQLite DB)."""
+    """Clear all long-term memory, or just one category across local stores."""
     memory = load_memory()
-    cat = category.strip().lower()
+    cat = str(category or "").strip().lower()
+    json_category_key = next(
+        (name for name in memory if str(name).strip().lower() == cat), None
+    ) if cat else None
+    mobile_counts = {"observations": 0, "apps": 0, "persisted": True}
+    if not cat or cat == "notes":
+        try:
+            from core.mobile.mobile_memory_ingestor import clear_mobile_memory
+            mobile_counts = clear_mobile_memory(include_installed_apps=not cat)
+        except Exception:
+            mobile_counts = {"observations": 0, "apps": 0, "persisted": False}
+    mobile_clear_failed = not bool(mobile_counts.get("persisted", True))
+
+    database_clear_failed = False
+    removed_db = 0
+    should_clear_category = not cat or json_category_key is not None
     try:
-        from memory.lifelong_engine import clear_scope_in_db
+        from memory.lifelong_engine import clear_scope_in_db, has_category_in_db
         db_path, backup_dir = _lifelong_paths()
-        if not cat or cat in memory:
-            clear_scope_in_db(db_path, _active_scope_name(), category=cat, backup_dir=backup_dir)
+        if cat and not should_clear_category:
+            should_clear_category = has_category_in_db(
+                db_path, _active_scope_name(), cat, backup_dir
+            )
+        if should_clear_category:
+            removed_db = clear_scope_in_db(
+                db_path, _active_scope_name(), category=cat, backup_dir=backup_dir
+            )
     except Exception:
-        pass
+        database_clear_failed = True
     if cat:
-        if cat in memory:
-            memory[cat] = {}
-            save_memory(memory)
-            return f"Cleared '{cat}' memory."
-        return f"Category '{cat}' not found. Categories: " + ", ".join(memory.keys())
-    save_memory(_empty_memory())
-    return "All memory cleared."
+        if not should_clear_category:
+            if database_clear_failed:
+                return (
+                    f"Could not verify whether category '{cat}' exists in the lifelong-memory database; "
+                    "no deletion was confirmed. Please retry."
+                )
+            return f"Category '{cat}' not found. Categories: " + ", ".join(memory.keys())
+        json_clear_failed = False
+        if json_category_key is not None:
+            memory[json_category_key] = {}
+            json_clear_failed = not save_memory(memory)
+        failures = []
+        if mobile_clear_failed:
+            failures.append("the local mobile-observation store")
+        if database_clear_failed:
+            failures.append("the lifelong-memory database or its recovery snapshots")
+        if json_clear_failed:
+            failures.append("the local memory file")
+        if failures:
+            return (
+                f"Could not confirm clearing '{cat}' from {', '.join(failures)}; "
+                "some local copies may remain. Please retry."
+            )
+        if mobile_counts["observations"]:
+            return f"Cleared '{cat}' memory and {mobile_counts['observations']} mobile observation(s)."
+        if removed_db and json_category_key is None:
+            return f"Cleared '{cat}' memory from the lifelong-memory database."
+        return f"Cleared '{cat}' memory."
+    json_clear_failed = not save_memory(_empty_memory())
+    details = []
+    if mobile_counts["observations"]:
+        details.append(f"{mobile_counts['observations']} mobile observation(s)")
+    if mobile_counts["apps"]:
+        details.append(f"{mobile_counts['apps']} cached phone app(s)")
+    suffix = f" Removed {', '.join(details)}." if details else ""
+    failures = []
+    if mobile_clear_failed:
+        failures.append("the local mobile-observation/app store")
+    if database_clear_failed:
+        failures.append("the lifelong-memory database or its recovery snapshots")
+    if json_clear_failed:
+        failures.append("the local memory file")
+    if failures:
+        return (
+            f"Could not confirm complete memory deletion from {', '.join(failures)}; "
+            "some local copies may remain. Please retry."
+        )
+    return "All memory cleared." + suffix

@@ -22,6 +22,37 @@ _METADATA_ONLY_NAMES = {
     "deliverables_manifest.json",
     "sonuai_brief.md",
 }
+_DOMAIN_EXTENSIONS = {
+    "image": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"},
+    "image_studio": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"},
+    "video": {".mp4", ".mov", ".mkv", ".webm", ".avi"},
+    "video_studio": {".mp4", ".mov", ".mkv", ".webm", ".avi"},
+    "office": {".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".csv"},
+    "office_specialist": {".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".csv"},
+    "social_draft": {".txt", ".md", ".html", ".json"},
+    "code": {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".json", ".md"},
+    "android_apk": {".apk"},
+}
+
+
+def _domain_extensions(domain: str) -> set[str] | None:
+    """Return the allowed suffixes for one or more ``+``/comma-separated domains."""
+    labels = [
+        label.strip().lower()
+        for label in str(domain or "").replace(",", "+").split("+")
+        if label.strip()
+    ]
+    if not labels:
+        return None
+    groups = [_DOMAIN_EXTENSIONS[label] for label in labels if label in _DOMAIN_EXTENSIONS]
+    if not groups:
+        return None
+    return set().union(*groups)
+
+
+def _domain_accepts(domain: str, path: Path) -> bool:
+    allowed = _domain_extensions(domain)
+    return allowed is None or path.suffix.lower() in allowed
 
 
 def validate_deliverables(
@@ -30,13 +61,19 @@ def validate_deliverables(
     min_bytes: int = 32,
     expected_domain: str = "",
 ) -> list[str]:
-    """Return the subset of `artifacts` (relative or absolute paths) that physically
-    exist on disk, are regular files, are not metadata-only stubs, and have size >= `min_bytes`."""
+    """Return non-empty files contained within ``workspace`` and matching the expected domain.
+
+    Absolute paths are accepted only when their resolved target remains inside
+    the workspace; symlinks that escape the task root are rejected.
+    """
     ws = Path(workspace).resolve()
     verified: list[str] = []
     seen: set[str] = set()
+    minimum = max(1, int(min_bytes))
+    domain = str(expected_domain or "").strip().lower()
+    raw_artifacts = list(artifacts or [])
 
-    for raw in (artifacts or []):
+    for raw in raw_artifacts:
         rel_or_abs = str(raw or "").strip()
         if not rel_or_abs:
             continue
@@ -44,32 +81,45 @@ def validate_deliverables(
         try:
             if not cand.exists() or not cand.is_file():
                 continue
-            if cand.name.lower() in _METADATA_ONLY_NAMES:
+            resolved = cand.resolve(strict=True)
+            try:
+                rel_path = resolved.relative_to(ws)
+            except ValueError:
+                # Absolute paths and symlinks may not escape the task workspace.
                 continue
-            if cand.stat().st_size < max(1, int(min_bytes)):
+            if resolved.name.lower() in _METADATA_ONLY_NAMES:
                 continue
-            norm_key = str(cand.resolve()).lower()
+            if not _domain_accepts(domain, resolved):
+                continue
+            if resolved.stat().st_size < minimum:
+                continue
+            norm_key = str(resolved).casefold()
             if norm_key not in seen:
                 seen.add(norm_key)
-                try:
-                    verified.append(cand.resolve().relative_to(ws).as_posix())
-                except ValueError:
-                    verified.append(str(cand.resolve()))
+                verified.append(rel_path.as_posix())
         except Exception:
             continue
 
-    # Fallback scan if caller passed empty list after writing real deliverables into `ws`
-    if not verified and ws.exists() and ws.is_dir():
-        for ext in ("*.png", "*.jpg", "*.mp4", "*.docx", "*.xlsx", "*.pptx", "*.apk", "POST_PREVIEW.txt", "*.txt", "*.md", "*.html", "*.py"):
-            for fp in sorted(ws.glob(ext)):
-                if fp.is_file() and fp.name.lower() not in _METADATA_ONLY_NAMES:
-                    try:
-                        if fp.stat().st_size >= max(1, int(min_bytes)):
-                            verified.append(fp.name)
-                    except Exception:
-                        pass
-            if verified:
-                break
+    # Fallback scan stays inside the workspace and applies the same domain filter.
+    if not verified and not raw_artifacts and ws.exists() and ws.is_dir():
+        default_exts = {".png", ".jpg", ".jpeg", ".mp4", ".docx", ".xlsx", ".pptx",
+                        ".apk", ".txt", ".md", ".html", ".py"}
+        allowed_exts = _domain_extensions(domain) or default_exts
+        try:
+            for fp in sorted(ws.iterdir()):
+                if not fp.is_file() or fp.name.lower() in _METADATA_ONLY_NAMES:
+                    continue
+                resolved = fp.resolve(strict=True)
+                try:
+                    rel_path = resolved.relative_to(ws)
+                except ValueError:
+                    continue
+                if resolved.suffix.lower() not in allowed_exts:
+                    continue
+                if resolved.stat().st_size >= minimum:
+                    verified.append(rel_path.as_posix())
+        except OSError:
+            pass
 
     return verified
 

@@ -33,6 +33,7 @@ class ObjectDetector:
         self._names: dict[int, str] | None = None
         self._input_name: str = ""
         self._backend = "unavailable"
+        self._active_providers: tuple[str, ...] = ()
         self._error: str | None = None
         self._loaded = False
         self._last_events: list[VisionEvent] = []
@@ -50,10 +51,22 @@ class ObjectDetector:
         return self._error
 
     def status(self) -> dict[str, Any]:
+        model_path = Path(self.config.model_path) if self.config.model_path else None
+        if model_path is None or not model_path.exists():
+            state = "model_missing"
+        elif self._error:
+            state = "degraded" if "not installed" in self._error.lower() else "error"
+        elif self.is_ready:
+            state = "ready"
+        else:
+            state = "degraded"
         return {
+            "state": state,
             "ready": self.is_ready,
             "backend": self._backend,
-            "model": str(self.config.model_path or ""),
+            "active_provider": self._active_providers[0] if self._active_providers else None,
+            "providers": list(self._active_providers),
+            "model": model_path.name if model_path else None,
             "error": self._error,
             "detections": len(self._last_events),
         }
@@ -75,22 +88,22 @@ class ObjectDetector:
         # keeps ~200 MB out of the packaged EXE).
         if model_path.suffix.lower() == ".onnx":
             try:
-                import onnxruntime as ort
-                # v1.5.6 (Phase-C): GPU when present (AMD→DirectML,
-                # NVIDIA→CUDA), CPU otherwise — chain always ends in CPU
-                # so a GPU hiccup can never crash vision.
-                from core.device.hardware import provider_chain
-                _chain = provider_chain()
-                try:
-                    self._model = ort.InferenceSession(
-                        str(model_path), providers=provider_chain())
-                except Exception:
-                    self._model = ort.InferenceSession(
-                        str(model_path), providers=_chain[-1:])
+                # Reuse the shared hardware owner for GPU selection and CPU
+                # fallback; model sessions remain lazy and are not redownloaded.
+                from core.device.hardware import create_ort_session
+
+                self._model = create_ort_session(
+                    model_path, preferred=self.config.device
+                )
                 self._names = self._names_from_session(self._model)
                 self._input_name = self._model.get_inputs()[0].name
-                active = getattr(self._model, "get_providers", lambda: [])()
-                self._backend = "onnxruntime-gpu" if any(p != "CPUExecutionProvider" for p in active) else "onnxruntime"
+                active = tuple(getattr(self._model, "get_providers", lambda: [])() or ())
+                self._active_providers = active
+                self._backend = (
+                    "onnxruntime-gpu"
+                    if any(provider != "CPUExecutionProvider" for provider in active)
+                    else "onnxruntime"
+                )
                 self._error = None
                 return True
             except ImportError:
