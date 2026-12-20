@@ -30,7 +30,14 @@ _DOMAIN_EXTENSIONS = {
     "office": {".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".csv"},
     "office_specialist": {".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".csv"},
     "social_draft": {".txt", ".md", ".html", ".json"},
-    "code": {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".json", ".md"},
+    "code": {
+        ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx",
+        ".html", ".htm", ".css", ".scss", ".sass", ".json", ".md", ".txt",
+        ".csv", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".sql",
+        ".php", ".java", ".kt", ".kts", ".dart", ".go", ".rs", ".c", ".h",
+        ".cpp", ".hpp", ".cs", ".sh", ".bat", ".cmd", ".ps1", ".gradle",
+        ".properties", ".swift", ".rb", ".lua", ".ipynb", ".dockerfile",
+    },
     "android_apk": {".apk"},
 }
 
@@ -60,6 +67,7 @@ def validate_deliverables(
     artifacts: Iterable[str] | None,
     min_bytes: int = 32,
     expected_domain: str = "",
+    allowed_extensions: Iterable[str] | None = None,
 ) -> list[str]:
     """Return non-empty files contained within ``workspace`` and matching the expected domain.
 
@@ -71,7 +79,18 @@ def validate_deliverables(
     seen: set[str] = set()
     minimum = max(1, int(min_bytes))
     domain = str(expected_domain or "").strip().lower()
+    explicit_exts = {
+        (str(ext or "").strip().lower() if str(ext or "").strip().startswith(".")
+         else "." + str(ext or "").strip().lower())
+        for ext in (allowed_extensions or ())
+        if str(ext or "").strip()
+    }
     raw_artifacts = list(artifacts or [])
+
+    def _accepted(path: Path) -> bool:
+        return _domain_accepts(domain, path) and (
+            not explicit_exts or path.suffix.lower() in explicit_exts
+        )
 
     for raw in raw_artifacts:
         rel_or_abs = str(raw or "").strip()
@@ -89,7 +108,7 @@ def validate_deliverables(
                 continue
             if resolved.name.lower() in _METADATA_ONLY_NAMES:
                 continue
-            if not _domain_accepts(domain, resolved):
+            if not _accepted(resolved):
                 continue
             if resolved.stat().st_size < minimum:
                 continue
@@ -104,7 +123,8 @@ def validate_deliverables(
     if not verified and not raw_artifacts and ws.exists() and ws.is_dir():
         default_exts = {".png", ".jpg", ".jpeg", ".mp4", ".docx", ".xlsx", ".pptx",
                         ".apk", ".txt", ".md", ".html", ".py"}
-        allowed_exts = _domain_extensions(domain) or default_exts
+        domain_exts = _domain_extensions(domain) or default_exts
+        allowed_exts = domain_exts.intersection(explicit_exts) if explicit_exts else domain_exts
         try:
             for fp in sorted(ws.iterdir()):
                 if not fp.is_file() or fp.name.lower() in _METADATA_ONLY_NAMES:
@@ -136,6 +156,7 @@ class AgentTaskResult:
     safe_mode_used: bool = False
     isolated_process: bool = False
     worker_pid: int = 0
+    task_contract_id: str = ""
     message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -150,6 +171,7 @@ class AgentTaskResult:
             "safe_mode_used": bool(self.safe_mode_used),
             "isolated_process": bool(self.isolated_process),
             "worker_pid": int(self.worker_pid),
+            "task_contract_id": self.task_contract_id,
             "message": self.message,
             "error": self.error_reason,  # backward-compatible alias
         }
@@ -171,9 +193,19 @@ def make_agent_result(
     isolated_process: bool = False,
     worker_pid: int = 0,
     min_bytes: int = 16,
+    expected_domain: str = "",
+    allowed_extensions: Iterable[str] | None = None,
+    task_contract_id: str = "",
 ) -> dict[str, Any]:
     raw_list = [str(x) for x in (artifacts or []) if str(x or "").strip()]
-    verified = validate_deliverables(workspace, raw_list, min_bytes=min_bytes)
+    validation_domain = str(expected_domain or domain or "").strip()
+    verified = validate_deliverables(
+        workspace,
+        raw_list,
+        min_bytes=min_bytes,
+        expected_domain=validation_domain,
+        allowed_extensions=allowed_extensions,
+    )
     ok = bool(verified) and not error_reason
     if not ok and not error_reason and not verified:
         error_reason = f"zero_verified_deliverables_in_{domain}"
@@ -188,4 +220,5 @@ def make_agent_result(
         safe_mode_used=safe_mode_used,
         isolated_process=isolated_process,
         worker_pid=worker_pid,
+        task_contract_id=str(task_contract_id or ""),
     ).to_dict()

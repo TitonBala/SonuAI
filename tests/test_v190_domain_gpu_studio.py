@@ -72,12 +72,17 @@ def test_pure_image_project_zero_html_and_zero_coder(tmp_path):
         runner = ProjectRunner(proj, log=logs.append, include_builder=True)
         res = runner.run()
 
-    assert res["ok"] is True
+    # Binary media is structurally verified but remains pending until a human or
+    # explicitly consented vision reviewer confirms the subject/topic.
+    assert res["ok"] is False
+    assert res["pending_step"] == "manual_topic_review"
+    assert res["acceptance"]["topic_check"]["state"] == "manual_review_required"
+    assert "missing_required_deliverables" not in res["acceptance"]["errors"]
     assert res["auto_published"] is False
     assert res["modalities"] == ["image"]
     # Coder MUST NEVER run on an image project!
     stage_names = [s["stage"] for s in res["steps"]]
-    assert stage_names == ["pure_image_agent"]
+    assert stage_names == ["pure_image_agent", "contract_acceptance"]
 
     # Root-level 1920x1080 PNG & 1080x1080 PNG must exist directly in workspace!
     root_pngs = sorted(ws.glob("*.png"))
@@ -110,10 +115,16 @@ def test_pure_video_project_zero_html_and_audio_master(tmp_path):
         runner = ProjectRunner(proj, include_builder=True)
         res = runner.run()
 
-    assert res["ok"] is True
+    # A valid MP4 is not a claim that its story matches the user topic; without
+    # explicit vision review it must remain pending rather than report READY.
+    assert res["ok"] is False
+    assert res["pending_step"] == "manual_topic_review"
+    assert res["acceptance"]["topic_check"]["state"] == "manual_review_required"
+    assert "missing_required_deliverables" not in res["acceptance"]["errors"]
+    assert "unrequested_or_wrong_domain_artifacts" not in res["acceptance"]["errors"]
     assert res["auto_published"] is False
     assert res["modalities"] == ["video"]
-    assert [s["stage"] for s in res["steps"]] == ["pure_video_agent"]
+    assert [s["stage"] for s in res["steps"]] == ["pure_video_agent", "contract_acceptance"]
 
     assert (ws / "video" / "soundtrack_voiceover.wav").exists()
     assert (ws / "video" / "soundtrack_voiceover.wav").stat().st_size > 10_000

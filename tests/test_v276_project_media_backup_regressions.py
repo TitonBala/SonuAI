@@ -216,7 +216,27 @@ def test_vision_fallback_chain_skips_legacy_flash_models():
     assert "gemini-2.5-flash-lite" not in chain
 
 
-def test_live_save_memory_tool_surfaces_backup_failure(monkeypatch):
+def test_automatic_memory_only_reports_persisted_after_a_store_confirms(monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "_memory_consent_epoch", 913)
+    monkeypatch.setattr(main, "_automatic_memory_enabled", lambda: True)
+    monkeypatch.setattr(main, "_cloud_memory_enabled", lambda: True)
+
+    def _update_without_persistence(*_args, **kwargs):
+        kwargs["persist_status"].update({"persisted": False})
+
+    monkeypatch.setattr(main, "update_memory", _update_without_persistence)
+    assert not main._persist_automatic_memory({"notes": {"fact": "value"}}, "ctx", 913)
+
+    def _update_with_persistence(*_args, **kwargs):
+        kwargs["persist_status"].update({"persisted": True})
+
+    monkeypatch.setattr(main, "update_memory", _update_with_persistence)
+    assert main._persist_automatic_memory({"notes": {"fact": "value"}}, "ctx", 913)
+
+
+def test_live_save_memory_tool_surfaces_backup_failure(monkeypatch, capsys):
     import main
 
     from memory import memory_manager as mm
@@ -230,7 +250,11 @@ def test_live_save_memory_tool_surfaces_backup_failure(monkeypatch):
         def write_log(self, *_args):
             pass
 
-    monkeypatch.setattr(main, "update_memory", lambda *_args, **_kwargs: {})
+    def _persist_save(*_args, **kwargs):
+        kwargs["persist_status"].update({"persisted": True})
+        return {}
+
+    monkeypatch.setattr(main, "update_memory", _persist_save)
     monkeypatch.setattr(
         mm, "backup_lifelong_memory",
         lambda: {"ok": False, "error": "test backup permission failure"},
@@ -244,6 +268,7 @@ def test_live_save_memory_tool_surfaces_backup_failure(monkeypatch):
     )))
 
     assert "Saved, but no verified local backup was created" in response.response["result"]
+    assert "isolated" not in capsys.readouterr().out
     assert "test backup permission failure" in response.response["result"]
 
 

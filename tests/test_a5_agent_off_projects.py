@@ -383,8 +383,8 @@ class ProjectRunnerTest(unittest.TestCase):
                         "# Plan\n1. module"}}]}
             if "CODER" in sys_msg:
                 return {"choices": [{"message": {"content": json.dumps(
-                    {"files": [{"path": "src/app.py",
-                                "content": "print('hi')\n"}]})}}]}
+                    {"files": [{"path": "index.html",
+                                "content": "<!doctype html><title>Demo</title><h1>Demo tiny app</h1>"}]})}}]}
             if "REVIEWER" in sys_msg:
                 return {"choices": [{"message": {"content": "APPROVED"}}]}
             if "FIXER" in sys_msg:
@@ -408,12 +408,12 @@ class ProjectRunnerTest(unittest.TestCase):
         self.assertTrue(res["ok"])
         stages = [s["stage"] for s in res["steps"]]
         self.assertEqual(stages, ["planner", "coder", "reviewer",
-                                  "fixer", "reporter"])
+                                  "fixer", "reporter", "contract_acceptance"])
         self.assertEqual(res["files_written"], 1)
         self.assertTrue((ws / "sonuai_plan.md").exists())
         self.assertTrue((ws / "sonuai_review.md").exists())
         self.assertTrue((ws / "sonuai_summary.md").exists())
-        self.assertTrue((ws / "src" / "app.py").exists())
+        self.assertTrue((ws / "index.html").exists())
         self.assertIn("🤖 [planner] thinking…", logs[0])
         self.assertTrue(calls and all("chat/completions" in u
                                       for u, _ in calls))

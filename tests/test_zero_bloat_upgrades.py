@@ -110,7 +110,11 @@ def test_controlled_dag_trilingual_social_handoff_and_zero_auto_publish(tmp_path
     }
     runner = projects.ProjectRunner(proj, log=lambda _m: None)
     out = runner.run()
-    assert out["ok"] is True
+    assert out["ok"] is False
+    assert out["pending_step"] == "manual_topic_review"
+    assert out["acceptance"]["topic_check"]["state"] == "manual_review_required"
+    assert "missing_required_deliverables" not in out["acceptance"]["errors"]
+    assert "unrequested_or_wrong_domain_artifacts" not in out["acceptance"]["errors"]
     assert out["auto_published"] is False
     # Must contain BOTH the pure root PNG banner AND the local POST_PREVIEW.txt / SOCIAL_POST_READY.json, ZERO .html!
     assert any(a.endswith(".png") and "/" not in a for a in out["studio_artifacts"])

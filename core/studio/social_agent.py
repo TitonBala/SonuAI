@@ -702,8 +702,13 @@ def call_social_google_groq_llm(
     Folder-File Captions, Contextual Smart Replies, Messaging, and Email Drafting (`v2.0.0`)."""
     mpath = Path(media_path) if media_path else None
     has_image = bool(mpath and mpath.is_file() and mpath.suffix.lower() in _IMAGE_EXTS)
+    try:
+        from core.privacy import is_enabled
+        cloud_vision_allowed = is_enabled("cloud_vision")
+    except Exception:
+        cloud_vision_allowed = False
 
-    if has_image and mpath is not None:
+    if has_image and mpath is not None and cloud_vision_allowed:
         try:
             import api_keys
 
@@ -733,6 +738,14 @@ def call_social_google_groq_llm(
                     "Analyze the attached image carefully and craft a concise, authentic response "
                     "with fitting emojis and zero repetition."
                 )
+                try:
+                    from core.privacy import is_enabled
+                    if not is_enabled("cloud_vision"):
+                        raise PermissionError("cloud_vision consent was revoked")
+                except PermissionError:
+                    raise
+                except Exception:
+                    raise PermissionError("cloud_vision consent is unavailable")
                 v_resp = api_keys.vision_generate(
                     "gemini-3.8-flash",
                     [part_img, full_q],
@@ -867,6 +880,7 @@ def _generate_social_copy(
     title: str,
     brief: str,
     media_path: str = "",
+    contract_context: str = "",
 ) -> dict[str, str]:
     """Use Google Gemini (Primary + Folder Image Vision) <-> Groq API to craft
     concise, non-repetitive, emoji-rich Bangla, Hindi, or English social copy + hashtags."""
@@ -897,6 +911,7 @@ def _generate_social_copy(
         f"Platform: {plat_clean}\n"
         f"Topic / Title: {title}\n"
         f"Details / Brief: {brief}\n"
+        f"{contract_context}\n"
         f"Attached Folder Media: {Path(media_path).name if media_path else 'None'}\n"
         f"Instruction: {lang_hint}. Keep it vivid, concise, non-repetitive, and emoji-enriched."
     )
@@ -953,6 +968,17 @@ def prepare_social_campaign(
     ws.mkdir(parents=True, exist_ok=True)
     title = str(project.get("title") or "Social Post").strip()
     intro = str(project.get("intro") or "").strip()
+    latest_instruction = str(project.get("last_task") or project.get("task") or "").strip()
+    if latest_instruction and latest_instruction not in intro:
+        intro = f"{intro}\n\nLatest user instruction (verbatim):\n{latest_instruction}".strip()
+    contract_context = ""
+    task_contract = project.get("_task_contract")
+    if isinstance(task_contract, dict):
+        try:
+            from core.studio.task_contract import format_contract_prompt
+            contract_context = format_contract_prompt(task_contract)
+        except Exception:
+            contract_context = ""
     plat = (platform or str(project.get("target_platform") or "facebook")).strip().lower()
 
     media_abs = ""
@@ -974,7 +1000,13 @@ def prepare_social_campaign(
                 break
 
     log(f"📣 [Social Media Agent · Google Gemini + Groq] Crafting {plat.title()} post copy & hashtags…")
-    copy_data = _generate_social_copy(plat, title, intro, media_path=media_abs)
+    copy_data = _generate_social_copy(
+        plat,
+        title,
+        intro,
+        media_path=media_abs,
+        contract_context=contract_context,
+    )
     full_post_text = f"{copy_data['caption']}\n\n{copy_data['hashtags']}".strip()
 
     pkg = {

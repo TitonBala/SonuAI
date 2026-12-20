@@ -241,15 +241,41 @@ public class MainActivity extends AppCompatActivity {
                                                 }
                                             });
                                         }
-                                    } else if (s.pcScreenEndpointMissing) {
+                                    } else {
+                                        final String screenError = s.pcScreenError;
+                                        final boolean missingEndpoint = s.pcScreenEndpointMissing;
                                         uiHandler.post(() -> {
-                                            if (pcScreenHintView != null && pcLiveScreenEnabled) {
-                                                pcScreenHintView.setVisibility(View.VISIBLE);
-                                                pcScreenHintView.setText("⚠️ Update PC Sonu AI to a compatible version\nfor Live Desktop Screen support.");
-                                                pcScreenHintView.setTextColor(Color.parseColor("#FDE68A"));
+                                            if (pcScreenHintView == null || !pcLiveScreenEnabled) return;
+                                            pcScreenHintView.setVisibility(View.VISIBLE);
+                                            String hint;
+                                            if (missingEndpoint || "endpoint_missing".equals(screenError)) {
+                                                hint = "⚠️ Update PC Sonu AI to a compatible version\nfor Live Desktop Screen support.";
+                                            } else if ("screen_consent_required".equals(screenError)) {
+                                                hint = "Allow screen capture in PC Sonu AI privacy settings, then retry.";
+                                            } else if ("screen_capture_unavailable".equals(screenError)) {
+                                                hint = "PC screen capture is unavailable. Check display/session and screen-sharing consent.";
+                                            } else if ("invalid_pairing_credentials".equals(screenError)) {
+                                                hint = "Pairing was rejected. Re-pair the phone with PC Sonu AI.";
+                                            } else if ("device_locked".equals(screenError)) {
+                                                hint = "Unlock the PC and retry live screen sharing.";
+                                            } else if ("network_error".equals(screenError)) {
+                                                hint = "Can't reach the PC. Check that both devices are online and paired.";
+                                            } else if (screenError != null && screenError.startsWith("http_")) {
+                                                hint = "PC screen request failed (" + screenError + "). Check connection and retry.";
+                                            } else {
+                                                hint = "No PC screen frame received. Check that the PC is awake, paired, and screen sharing is allowed.";
                                             }
+                                            pcScreenHintView.setText(hint);
+                                            pcScreenHintView.setTextColor(Color.parseColor("#FDE68A"));
                                         });
                                     }
+                                } else if (pcLiveScreenEnabled) {
+                                    uiHandler.post(() -> {
+                                        if (pcScreenHintView == null || !pcLiveScreenEnabled) return;
+                                        pcScreenHintView.setVisibility(View.VISIBLE);
+                                        pcScreenHintView.setText("Can't reach the PC yet. Confirm Sonu AI is open and the phone is paired.");
+                                        pcScreenHintView.setTextColor(Color.parseColor("#FDE68A"));
+                                    });
                                 }
                             } catch (Exception ignored) {
                             } finally {
@@ -2120,6 +2146,15 @@ public class MainActivity extends AppCompatActivity {
             if (!ensureAgentMasterActive()) return;
             vibrateGentle();
             pcLiveScreenEnabled = !pcLiveScreenEnabled;
+            if (pcLiveScreenEnabled) {
+                SonuBridgeService service = SonuBridgeService.INSTANCE;
+                if (service != null) {
+                    service.pcScreenError = "";
+                    service.pcScreenEndpointMissing = false;
+                    service.latestWsPcScreenBytes = null;
+                    service.latestWsPcScreenTs = 0L;
+                }
+            }
             updatePcLiveScreenToggleVisuals();
         });
         LinearLayout.LayoutParams tglLp = new LinearLayout.LayoutParams(

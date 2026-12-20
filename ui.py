@@ -5492,10 +5492,102 @@ class SonuAIUI:
 
         tk.Label(
             c_mob,
-            text="1-Time QR Pairing (Wi-Fi or 4G/5G Mobile Data) \u2014 Screen, Camera, Control & Headphones:",
+            text="One-time pairing. For a phone on cellular or another network, first enable Anywhere Internet Mode and wait for the HTTPS tunnel; LAN-only pairing needs the same local network. This does not enable screen, camera, or microphone capture.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 4))
+
+        mob_remote_mode = bool(mob_snap.get("anywhere_internet_mode", False))
+        mob_tunnel_provider = str(mob_snap.get("tunnel_provider") or "standby")
+        if mob_remote_mode and mob_tun_on:
+            mob_remote_status = "HTTPS remote route READY · phone may use mobile data or another internet connection."
+            mob_remote_status_fg = col["green"]
+        elif mob_remote_mode and mob_tunnel_provider == "lan_and_stun":
+            mob_remote_status = "Internet Mode is ON, but no HTTPS tunnel is available; currently LAN-only. Check PC internet / tunnel setup."
+            mob_remote_status_fg = col["red"]
+        elif mob_remote_mode:
+            mob_remote_status = "Internet Mode is ON · establishing the HTTPS tunnel. Wait for READY before scanning remotely."
+            mob_remote_status_fg = col["acc2"]
+        else:
+            mob_remote_status = "Anywhere Internet Mode is OFF · pairing and reconnect are LAN-only."
+            mob_remote_status_fg = col["dim"]
+        tk.Label(
+            c_mob, text=mob_remote_status,
+            bg=col["panel"], fg=mob_remote_status_fg,
+            font=("Segoe UI", 8, "bold"), wraplength=400, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 5))
+
+        mob_net_row = tk.Frame(c_mob, bg=col["panel"])
+        mob_net_row.pack(fill="x", padx=12, pady=(0, 6))
+        mob_mode_button = tk.Button(
+            mob_net_row,
+            text=("Disable Anywhere Internet" if mob_remote_mode else "Enable Anywhere Internet"),
+            command=lambda: _toggle_mobile_internet_mode(),
+            bg=("#7F1D1D" if mob_remote_mode else "#0F766E"),
+            fg="#FFFFFF", activebackground=("#991B1B" if mob_remote_mode else "#0D9488"),
+            activeforeground="#FFFFFF", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
+        )
+        mob_mode_button.pack(side="right")
+
+        def _toggle_mobile_internet_mode():
+            next_enabled = not mob_remote_mode
+            if next_enabled:
+                try:
+                    from tkinter import messagebox
+                    confirmed = messagebox.askyesno(
+                        "Enable Anywhere Internet Mode",
+                        "This starts an outbound Cloudflare HTTPS tunnel so the paired phone can connect when it is not on the same Wi-Fi/LAN. It exposes the paired bridge for remote access using the existing pairing/authentication checks. It does not enable screen, camera, or microphone capture. Enable it?",
+                        parent=self.root,
+                    )
+                except Exception:
+                    confirmed = False
+                if not confirmed:
+                    return
+
+            try:
+                mob_mode_button.configure(state="disabled")
+            except Exception:
+                pass
+
+            def _change_mode_worker():
+                result = {}
+                error_kind = ""
+                try:
+                    from core.mobile.mobile_bridge import get_mobile_bridge
+                    result = get_mobile_bridge().set_anywhere_internet_mode(next_enabled)
+                except Exception as exc:
+                    error_kind = type(exc).__name__
+
+                def _finish_mode_change():
+                    try:
+                        if mob_mode_button.winfo_exists():
+                            mob_mode_button.configure(state="normal")
+                    except Exception:
+                        pass
+                    if error_kind:
+                        _set_app_feedback(
+                            f"Could not update Anywhere Internet Mode ({error_kind}).",
+                            col["red"],
+                        )
+                    elif next_enabled:
+                        if result.get("tunnel_active"):
+                            feedback = "Anywhere Internet is ON · HTTPS route is ready."
+                            feedback_color = col["green"]
+                        else:
+                            feedback = "Anywhere Internet is ON · tunnel is starting. Wait for HTTPS READY before remote pairing."
+                            feedback_color = col["acc2"]
+                        _set_app_feedback(feedback, feedback_color)
+                    else:
+                        _set_app_feedback(
+                            "Anywhere Internet is OFF · remote route stopped; local LAN pairing remains available.",
+                            col["acc2"],
+                        )
+                    _refresh_apps_tab()
+
+                self._safe_ui(_finish_mode_change)
+
+            threading.Thread(target=_change_mode_worker, daemon=True, name="SonuMobileInternetMode").start()
 
         mob_btn_row = tk.Frame(c_mob, bg=col["panel"])
         mob_btn_row.pack(fill="x", padx=12, pady=(0, 8))
@@ -5512,7 +5604,7 @@ class SonuAIUI:
                 import shutil as _sh
                 from core.mobile.mobile_bridge import find_bundled_companion_apk, get_mobile_bridge
                 apk_src = find_bundled_companion_apk()
-                url_dl = get_mobile_bridge().get_pairing_url().replace("/pair?", "/download/SonuMobile-Companion.apk?")
+                bridge = get_mobile_bridge()
                 if apk_src is not None and apk_src.is_file():
                     dl_dir = Path.home() / "Downloads"
                     dl_dir.mkdir(parents=True, exist_ok=True)
@@ -5520,9 +5612,10 @@ class SonuAIUI:
                     _sh.copy2(apk_src, dst)
                     _set_app_feedback(f"\u2713 Saved {dst.name} to Downloads (& Wi-Fi download active)!", col["green"])
                 else:
+                    url_dl = bridge.get_pairing_url().replace("/pair?", "/download/SonuMobile-Companion.apk?")
                     self.root.clipboard_clear()
                     self.root.clipboard_append(url_dl)
-                    _set_app_feedback("\u2713 Copied Mobile Companion Wi-Fi URL to clipboard!", col["green"])
+                    _set_app_feedback("\u2713 Copied Mobile Companion download URL to clipboard!", col["green"])
             except Exception as _ae:
                 _set_app_feedback(f"APK export note: {_ae}", col["red"])
 
@@ -5959,8 +6052,8 @@ class SonuAIUI:
         tk.Label(
             qwin,
             text=(
-                "Scan QR once to permanently bind your phone (Wi-Fi + 4G/5G Mobile Data).\n"
-                "Once bound, NO second device can connect and your phone auto-reconnects forever!"
+                "Scan once to pair your phone. A cellular/remote scan requires Anywhere Internet Mode and an HTTPS route marked READY; LAN-only pairing needs the same local network.\n"
+                "Reconnect works while the PC, internet connection, and selected route are available. Capture permissions stay separate."
             ),
             bg=col["bg"], fg=col["text"], font=("Segoe UI", 9),
             wraplength=435, justify="center",
@@ -5987,15 +6080,31 @@ class SonuAIUI:
         )
         st_lbl.pack(pady=(4, 6))
 
-        last_qr_wan = {"wan": ""}
+        last_qr_wan = {"wan": "", "internet_mode": False}
 
         def _render_current_qr():
             try:
                 import io as _io
                 from core.mobile.mobile_bridge import get_mobile_bridge
                 mb = get_mobile_bridge()
+                mb.start()
                 snap_now = mb.get_status_snapshot()
-                last_qr_wan["wan"] = str(snap_now.get("wan_url") or "")
+                wan_now = str(snap_now.get("wan_url") or "")
+                internet_mode_now = bool(snap_now.get("anywhere_internet_mode", False))
+                last_qr_wan["wan"] = wan_now
+                last_qr_wan["internet_mode"] = internet_mode_now
+                if internet_mode_now and not wan_now:
+                    self._mob_qr_photo = None
+                    qr_box.configure(
+                        image="", text="Waiting for HTTPS tunnel…", width=36, height=14,
+                        fg=col["acc2"],
+                    )
+                    url_lbl.configure(text="")
+                    st_lbl.configure(
+                        text="Internet Mode is enabled, but the secure remote route is not ready yet. This window will show the remote QR when it is live.",
+                        fg=col["acc2"],
+                    )
+                    return
                 pair_url = mb.get_pairing_url()
                 png_b = mb.get_pairing_qr_png(box_size=7)
                 _nearest = getattr(getattr(Image, "Resampling", Image), "NEAREST", 0)
@@ -6004,8 +6113,18 @@ class SonuAIUI:
                 self._mob_qr_photo = ph
                 qr_box.configure(image=ph, text="", width=270, height=270)
                 url_lbl.configure(text=pair_url)
+                if wan_now:
+                    st_lbl.configure(
+                        text="HTTPS remote route READY · scan from Wi-Fi or mobile data.",
+                        fg=col["green"],
+                    )
+                else:
+                    st_lbl.configure(
+                        text="LAN QR ready · the phone must be on the same local network. Enable Anywhere Internet Mode for cellular pairing.",
+                        fg=col["acc2"],
+                    )
             except Exception as _qe:
-                st_lbl.configure(text=f"QR error: {_qe}", fg=col["red"])
+                st_lbl.configure(text=f"QR is not ready: {_qe}", fg=col["red"])
 
         _render_current_qr()
 
@@ -6018,7 +6137,9 @@ class SonuAIUI:
                 from core.mobile.mobile_bridge import get_mobile_bridge
                 snap = get_mobile_bridge().get_status_snapshot()
                 cur_wan = str(snap.get("wan_url") or "")
-                if cur_wan != last_qr_wan["wan"]:
+                cur_remote_mode = bool(snap.get("anywhere_internet_mode", False))
+                if (cur_wan != last_qr_wan["wan"]
+                        or cur_remote_mode != last_qr_wan["internet_mode"]):
                     _render_current_qr()
                 if snap.get("connected") and snap.get("primary_device"):
                     d = snap["primary_device"]
@@ -6045,13 +6166,16 @@ class SonuAIUI:
                         fg="#38BDF8",
                     )
                 else:
-                    tun_txt = (
-                        f" + Free Cloud WSS ({snap.get('tunnel_provider')})"
-                        if snap.get("tunnel_active")
-                        else " + STUN/Dead-Drop Active"
-                    )
+                    if snap.get("tunnel_active"):
+                        route_hint = " · HTTPS remote route READY (Wi-Fi / mobile data)"
+                    elif snap.get("anywhere_internet_mode") and str(snap.get("tunnel_provider") or "") == "lan_and_stun":
+                        route_hint = " · Internet tunnel unavailable; LAN only"
+                    elif snap.get("anywhere_internet_mode"):
+                        route_hint = " · secure internet tunnel starting"
+                    else:
+                        route_hint = " · LAN only (same local network)"
                     st_lbl.configure(
-                        text=f"Ready on LAN {snap.get('lan_ip')}:{snap.get('port')}{tun_txt} \u2014 Scan QR Code once!",
+                        text=f"Bridge {snap.get('lan_ip')}:{snap.get('port')}{route_hint}",
                         fg=col["acc2"],
                     )
             except Exception:
@@ -6079,9 +6203,9 @@ class SonuAIUI:
                 u = get_mobile_bridge().get_pairing_url()
                 self.root.clipboard_clear()
                 self.root.clipboard_append(u)
-                st_lbl.configure(text="\u2713 Copied Pairing Link to clipboard!", fg=col["green"])
-            except Exception:
-                pass
+                st_lbl.configure(text="Pairing Link copied. Keep it private.", fg=col["green"])
+            except Exception as exc:
+                st_lbl.configure(text=f"Pairing link unavailable yet: {exc}", fg=col["acc2"])
 
         def _regen_qr():
             try:
