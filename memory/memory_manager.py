@@ -255,19 +255,20 @@ def load_memory() -> dict:
             return _empty_memory()
 
 
-def save_memory(memory: dict) -> bool:
-    """Atomically persist the local JSON mirror and report write failure."""
+def _save_memory_file(memory: dict, path: Path) -> bool:
+    """Atomically persist one local JSON memory file and report write failure."""
     if not isinstance(memory, dict):
         return False
-    tmp = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".tmp")
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
     try:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         with _lock:
             tmp.write_text(
                 json.dumps(memory, indent=2, ensure_ascii=False),
                 encoding="utf-8"
             )
-            os.replace(tmp, MEMORY_PATH)
+            os.replace(tmp, path)
         return True
     except Exception as exc:
         try:
@@ -276,6 +277,69 @@ def save_memory(memory: dict) -> bool:
             pass
         print(f"[Memory] ⚠️ local persistence failed ({type(exc).__name__})")
         return False
+
+
+def save_memory(memory: dict) -> bool:
+    """Atomically persist the active local JSON mirror and report write failure."""
+    return _save_memory_file(memory, MEMORY_PATH)
+
+
+def _active_and_shared_memory_scopes() -> list[str]:
+    """Scopes searched for the active character, including its shared global facts."""
+    scopes = [_active_scope_name()]
+    if _SCOPE:
+        scopes.append("global")
+    return list(dict.fromkeys(scopes))
+
+
+def _active_and_shared_memory_paths() -> list[Path]:
+    """JSON mirrors that participate in the active character's memory searches."""
+    paths = [Path(MEMORY_PATH)]
+    if _SCOPE:
+        try:
+            memory_root = get_memory_dir()
+            expected_active = memory_root / "characters" / str(_SCOPE) / "long_term.json"
+            if Path(MEMORY_PATH).resolve(strict=False) == expected_active.resolve(strict=False):
+                paths.append(memory_root / "long_term.json")
+        except Exception:
+            pass
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        try:
+            key = str(Path(path).resolve(strict=False))
+        except Exception:
+            key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(Path(path))
+    return unique
+
+
+def _save_memory_path(memory: dict, path: Path) -> bool:
+    """Use the public active-file writer when targeting MEMORY_PATH."""
+    try:
+        if Path(path).resolve(strict=False) == Path(MEMORY_PATH).resolve(strict=False):
+            return save_memory(memory)
+    except Exception:
+        pass
+    return _save_memory_file(memory, path)
+
+
+def _read_memory_file(path: Path) -> tuple[dict, bool]:
+    """Read an existing JSON mirror without falling back to SQLite; report corruption."""
+    path = Path(path)
+    if not path.exists():
+        return _empty_memory(), True
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return _empty_memory(), False
+        for category in _empty_memory():
+            data.setdefault(category, {})
+        return data, True
+    except Exception:
+        return _empty_memory(), False
 
 
 def _truncate_value(val: str, key: str = "") -> str:
@@ -338,32 +402,63 @@ def _extract_sanitized_nested(updates: dict) -> dict[str, dict[str, dict]]:
     return out
 
 
-def update_memory(memory_update: dict, context_snippet: str = "") -> dict:
+def update_memory(
+    memory_update: dict,
+    context_snippet: str = "",
+    *,
+    persist_status: dict | None = None,
+) -> dict:
+    """Update memory mirrors and optionally report whether durable storage succeeded.
+
+    Existing callers keep receiving the active memory dict. A caller that must
+    report a save result (notably the user-facing `save_memory` tool) can pass a
+    mutable `persist_status` mapping; success means a valid fact reached either
+    the local JSON mirror or the lifelong SQLite store.
+    """
+    if persist_status is not None:
+        persist_status.clear()
+        persist_status.update({
+            "local_json": False,
+            "lifelong_database": False,
+            "persisted": False,
+        })
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
 
     memory = load_memory()
-    # v2.2.0 Contradiction Resolver on JSON layer: remove conflicting synonymous slot keys
+    clean_nested = _extract_sanitized_nested(memory_update)
+    # v2.2.0 Contradiction Resolver on JSON layer: remove conflicting synonymous slot keys.
+    # Only clean/accepted incoming facts may evict an older alias; otherwise a
+    # secret or malformed update could erase a valid fact before being rejected.
+    alias_cleanup_changed = False
     try:
         from memory.lifelong_engine import canonicalize_fact_slot
         for cat_k, cat_v in (memory_update or {}).items():
+            safe_keys = set(clean_nested.get(str(cat_k), {}))
             if isinstance(cat_v, dict) and isinstance(memory.get(cat_k), dict):
                 for new_k in list(cat_v.keys()):
+                    if str(new_k) not in safe_keys:
+                        continue
                     _, aliases = canonicalize_fact_slot(str(cat_k), str(new_k))
                     if len(aliases) > 1:
                         for old_k in list(memory[cat_k].keys()):
-                            if old_k != new_k and str(old_k).strip().lower() in aliases:
+                            old_norm = re.sub(r"[\s\-]+", "_", str(old_k).strip().lower())
+                            if old_k != new_k and old_norm in aliases:
                                 memory[cat_k].pop(old_k, None)
+                                alias_cleanup_changed = True
     except Exception:
         pass
-    if _recursive_update(memory, memory_update):
+    changed = _recursive_update(memory, memory_update) or alias_cleanup_changed
+    json_persisted = bool(MEMORY_PATH.is_file())
+    if changed:
         prune_memory(memory)
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+        json_persisted = save_memory(memory)
+        if json_persisted:
+            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
 
-    # Persist into 4-Layer Lifelong SQLite Engine (with Temporal Versioning + Auto-GC + C:\.Sonu_AI Backup)
+    # Persist into the lifelong SQLite engine as a second durable local store.
+    database_persisted = False
     try:
-        clean_nested = _extract_sanitized_nested(memory_update)
         if clean_nested:
             from memory.lifelong_engine import upsert_facts_batch
             db_path, backup_dir = _lifelong_paths()
@@ -374,8 +469,20 @@ def update_memory(memory_update: dict, context_snippet: str = "") -> dict:
                 backup_dir=backup_dir,
                 context_snippet=context_snippet,
             )
+            database_persisted = True
     except Exception as e:
         print(f"[Memory] ⚠️ Lifelong DB sync warning: {e}")
+
+    # A filtered secret/malformed update is not a successful save even if an
+    # older JSON file already exists. For a valid duplicate, either existing
+    # JSON or a successful SQLite upsert is enough to confirm persistence.
+    accepted_update = bool(changed or clean_nested)
+    if persist_status is not None:
+        persist_status.update({
+            "local_json": bool(json_persisted),
+            "lifelong_database": bool(database_persisted),
+            "persisted": bool(accepted_update and (json_persisted or database_persisted)),
+        })
 
     return memory
 
@@ -679,16 +786,24 @@ def format_memory_for_prompt(
 
 def remember(key: str, value: str, category: str = "notes") -> str:
     valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
+    category = str(category or "notes").strip().lower()
     if category not in valid:
         category = "notes"
-    if _SECRET_KEY_RE.search(key) or _SECRET_VAL_RE.search(str(value)):
+    key = str(key or "").strip()
+    value = str(value or "").strip()
+    if not key or not value:
+        return "Please provide both a memory key and value."
+    if _SECRET_KEY_RE.search(key) or _SECRET_VAL_RE.search(value):
         return "I can't store that — it looks like a secret (password or key)."
-    update_memory({category: {key: {"value": value}}})
+    persistence: dict[str, bool] = {}
+    update_memory({category: {key: {"value": value}}}, persist_status=persistence)
+    if not persistence.get("persisted"):
+        return "I couldn't confirm that memory was saved locally; please check storage and retry."
     return f"Remembered: {category}/{key} = {value}"
 
 
 def forget(key: str, category: str = "notes") -> str:
-    """Forget a fact across local stores without claiming success on partial failure."""
+    """Forget a fact from the active character and shared global memory stores."""
     key = str(key or "").strip()
     category = str(category or "notes").strip().lower() or "notes"
     if not key:
@@ -696,32 +811,45 @@ def forget(key: str, category: str = "notes") -> str:
 
     removed_db = 0
     removed_mobile = 0
+    json_changed = False
     mobile_delete_failed = False
     database_delete_failed = False
+    json_delete_failed = False
     if category == "notes":
         try:
             from core.mobile.mobile_memory_ingestor import forget_mobile_memory
             removed_mobile = forget_mobile_memory(key)
         except Exception:
             mobile_delete_failed = True
+
     try:
         from memory.lifelong_engine import delete_fact_from_db
         db_path, backup_dir = _lifelong_paths()
-        removed_db = delete_fact_from_db(db_path, _active_scope_name(), category, key, backup_dir)
+        for scope in _active_and_shared_memory_scopes():
+            try:
+                removed_db += delete_fact_from_db(db_path, scope, category, key, backup_dir)
+            except Exception:
+                database_delete_failed = True
     except Exception:
         database_delete_failed = True
 
-    memory = load_memory()
-    json_category_key = next(
-        (name for name in memory if str(name).strip().lower() == category), None
-    )
-    cat = memory.get(json_category_key, {}) if json_category_key is not None else {}
-    json_changed = isinstance(cat, dict) and key in cat
-    json_delete_failed = False
-    if json_changed:
-        cat.pop(key, None)
-        memory[json_category_key] = cat
-        json_delete_failed = not save_memory(memory)
+    for path in _active_and_shared_memory_paths():
+        if not path.exists():
+            continue
+        file_memory, readable = _read_memory_file(path)
+        if not readable:
+            json_delete_failed = True
+            continue
+        json_category_key = next(
+            (name for name in file_memory if str(name).strip().lower() == category), None
+        )
+        cat = file_memory.get(json_category_key, {}) if json_category_key is not None else {}
+        if isinstance(cat, dict) and key in cat:
+            cat.pop(key, None)
+            file_memory[json_category_key] = cat
+            json_changed = True
+            if not _save_memory_path(file_memory, path):
+                json_delete_failed = True
 
     failures = []
     if mobile_delete_failed:
@@ -729,7 +857,7 @@ def forget(key: str, category: str = "notes") -> str:
     if database_delete_failed:
         failures.append("the lifelong-memory database or its recovery snapshots")
     if json_delete_failed:
-        failures.append("the local memory file")
+        failures.append("a local memory file")
     if failures:
         stores = ", ".join(failures)
         return (
@@ -884,12 +1012,21 @@ forget_memory = forget
 
 
 def clear_memory(category: str = "") -> str:
-    """Clear all long-term memory, or just one category across local stores."""
+    """Clear the active character's and shared global memory across local stores."""
     memory = load_memory()
     cat = str(category or "").strip().lower()
-    json_category_key = next(
-        (name for name in memory if str(name).strip().lower() == cat), None
-    ) if cat else None
+    json_paths = _active_and_shared_memory_paths()
+    file_memories: dict[Path, dict] = {}
+    json_read_failed = False
+    for path in json_paths:
+        if not path.exists():
+            continue
+        data, readable = _read_memory_file(path)
+        if not readable:
+            json_read_failed = True
+        else:
+            file_memories[path] = data
+
     mobile_counts = {"observations": 0, "apps": 0, "persisted": True}
     if not cat or cat == "notes":
         try:
@@ -899,41 +1036,70 @@ def clear_memory(category: str = "") -> str:
             mobile_counts = {"observations": 0, "apps": 0, "persisted": False}
     mobile_clear_failed = not bool(mobile_counts.get("persisted", True))
 
+    scopes = _active_and_shared_memory_scopes()
     database_clear_failed = False
     removed_db = 0
-    should_clear_category = not cat or json_category_key is not None
+    should_clear_category = not cat or bool(mobile_counts.get("observations", 0)) or any(
+        any(str(name).strip().lower() == cat for name in data)
+        for data in file_memories.values()
+    )
     try:
         from memory.lifelong_engine import clear_scope_in_db, has_category_in_db
         db_path, backup_dir = _lifelong_paths()
-        if cat and not should_clear_category:
-            should_clear_category = has_category_in_db(
-                db_path, _active_scope_name(), cat, backup_dir
-            )
-        if should_clear_category:
-            removed_db = clear_scope_in_db(
-                db_path, _active_scope_name(), category=cat, backup_dir=backup_dir
-            )
+        for scope in scopes:
+            if cat and not should_clear_category:
+                try:
+                    should_clear_category = has_category_in_db(
+                        db_path, scope, cat, backup_dir
+                    )
+                except Exception:
+                    database_clear_failed = True
+            if should_clear_category:
+                try:
+                    removed_db += clear_scope_in_db(
+                        db_path, scope, category=cat, backup_dir=backup_dir
+                    )
+                except Exception:
+                    database_clear_failed = True
     except Exception:
         database_clear_failed = True
+
     if cat:
         if not should_clear_category:
-            if database_clear_failed:
+            if database_clear_failed or json_read_failed:
+                stores = []
+                if database_clear_failed:
+                    stores.append("the lifelong-memory database")
+                if json_read_failed:
+                    stores.append("a local memory file")
                 return (
-                    f"Could not verify whether category '{cat}' exists in the lifelong-memory database; "
-                    "no deletion was confirmed. Please retry."
+                    f"Could not verify whether category '{cat}' exists in {', '.join(stores)}; "
+                    "no complete deletion was confirmed. Please retry."
                 )
-            return f"Category '{cat}' not found. Categories: " + ", ".join(memory.keys())
-        json_clear_failed = False
-        if json_category_key is not None:
-            memory[json_category_key] = {}
-            json_clear_failed = not save_memory(memory)
+            categories = set(memory)
+            for data in file_memories.values():
+                categories.update(data)
+            return f"Category '{cat}' not found. Categories: " + ", ".join(sorted(categories))
+
+        json_changed = False
+        json_clear_failed = json_read_failed
+        for path, data in file_memories.items():
+            json_category_key = next(
+                (name for name in data if str(name).strip().lower() == cat), None
+            )
+            if json_category_key is None:
+                continue
+            data[json_category_key] = {}
+            json_changed = True
+            if not _save_memory_path(data, path):
+                json_clear_failed = True
         failures = []
         if mobile_clear_failed:
             failures.append("the local mobile-observation store")
         if database_clear_failed:
             failures.append("the lifelong-memory database or its recovery snapshots")
         if json_clear_failed:
-            failures.append("the local memory file")
+            failures.append("a local memory file")
         if failures:
             return (
                 f"Could not confirm clearing '{cat}' from {', '.join(failures)}; "
@@ -941,10 +1107,18 @@ def clear_memory(category: str = "") -> str:
             )
         if mobile_counts["observations"]:
             return f"Cleared '{cat}' memory and {mobile_counts['observations']} mobile observation(s)."
-        if removed_db and json_category_key is None:
+        if removed_db and not json_changed:
             return f"Cleared '{cat}' memory from the lifelong-memory database."
         return f"Cleared '{cat}' memory."
-    json_clear_failed = not save_memory(_empty_memory())
+
+    json_clear_failed = False
+    for path in json_paths:
+        # Preserve the existing behavior of creating the active memory file,
+        # but don't create an unused shared file that never existed.
+        if not path.exists() and path != Path(MEMORY_PATH):
+            continue
+        if not _save_memory_path(_empty_memory(), path):
+            json_clear_failed = True
     details = []
     if mobile_counts["observations"]:
         details.append(f"{mobile_counts['observations']} mobile observation(s)")
@@ -957,7 +1131,7 @@ def clear_memory(category: str = "") -> str:
     if database_clear_failed:
         failures.append("the lifelong-memory database or its recovery snapshots")
     if json_clear_failed:
-        failures.append("the local memory file")
+        failures.append("a local memory file")
     if failures:
         return (
             f"Could not confirm complete memory deletion from {', '.join(failures)}; "

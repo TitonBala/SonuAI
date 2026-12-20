@@ -37,15 +37,26 @@ def test_v210_proactive_completion_listener_and_reconnect_safe_speak(tmp_path):
     ws_dir = tmp_path / "my_html_site"
 
     def _fake_transport(_url, _payload, _headers, timeout=30):
-        return {
-            "choices": [{
-                "message": {
-                    "content": json.dumps({
-                        "files": [{"path": "index.html", "content": "<!doctype html><h1>Ready</h1>"}]
-                    })
-                }
-            }]
-        }
+        messages = (_payload or {}).get("messages") or []
+        stage_prompt = str(messages[0].get("content") or "") if messages else ""
+        if "PLANNER" in stage_prompt:
+            content = "# Demo Site 210 plan\nStatic HTML landing page."
+        elif "REVIEWER" in stage_prompt:
+            content = "APPROVED\nThe requested Demo Site 210 landing page is present."
+        elif "BUILDER" in stage_prompt:
+            content = json.dumps({"commands": [], "notes": "No commands required; checks pass."})
+        elif "FIXER" in stage_prompt:
+            content = json.dumps({"files": []})
+        elif "REPORTER" in stage_prompt:
+            content = "# Demo Site 210\nBuild complete."
+        else:
+            content = json.dumps({
+                "files": [{
+                    "path": "index.html",
+                    "content": "<!doctype html><h1>Demo Site 210</h1>",
+                }]
+            })
+        return {"choices": [{"message": {"content": content}}]}
 
     p_rec = {
         "id": "demo-site-210",

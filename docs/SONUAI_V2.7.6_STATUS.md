@@ -21,14 +21,17 @@
 
 ## Validation evidence ও সীমা
 
-- Version audit, generated-notebook label, hybrid runtime, vision, provider, mobile audio/screen ও privacy focused selection: **106 passed**। Zero Local LLM / Zero Offline TTS guard-ও এই selection-এ pass করেছে।
-- `compileall` ও `git diff --check`: pass।
-- পুরোনো headless full run-এর **761 passed, 8 skipped** ফল এই source revision-এর full-suite ফল নয়; full suite এখানে দাবি করা হচ্ছে না।
-- ব্যবহারকারীর জন্য সংরক্ষিত 7টি Tk/display check এবং optional signed-APK binary check চালানো হয়নি; এগুলো complete বলা যাবে না।
+- Current workspace full regression run: **806 passed, 8 skipped, 2 subtests passed** (`pytest -q`, 2026-12-16 UTC). The run includes task-contract/latest-instruction propagation, exact-format/PDF output, visual-consent, domain/contract acceptance, and mobile pairing regressions.
+- Latest focused privacy/vision/contract/mobile selection: **48 passed**; standalone pairing regression after the final HTTPS/opt-in adjustment: **2 passed**.
+- `compileall`, `py_compile sonu_ai.spec`, and `git diff --check`: pass.
+- The successful Windows and Android artifacts from commit `5a60433c374e5d39e0ff9eac8a4665286140e866` predate the reconciled workspace changes and are **not evidence for this source revision**. Re-run the branch CI and verify its `headSha` before using its artifacts.
+- Eight tests remain skipped; the applicable Tk/display checks and physical-device workflows are not replaced by headless pytest.
 
 ## Release artifacts ও খোলা acceptance
 
+- Local environment does not have Java/Gradle/ADB, PyInstaller, Wine, or a Windows cross-compiler. A fresh Windows installer and Android debug APK must be produced by current-head CI; no local executable/APK build is claimed.
 - Windows workflow NSIS `SonuAI-Setup-2.7.6.exe` বানায়, silent install/uninstall smoke ও file verification চালায়। CI success interactive first launch, standard-user upgrade/data preservation, SmartScreen/AV behavior বা ব্যবহারকারীর machine-এ acceptance নয়।
-- Android deliverable হলো `mobile_app`-এর SonuMobile companion—PC assistant-এর offline Android port নয়। বর্তমান automated workflow **debug-signed validation APK** দেয়; production release APK নয়। Release signing-এর জন্য Gradle-এ সমর্থিত চারটি `SONUAI_RELEASE_*` value protected build environment-এ থাকা দরকার; signing secret chat-এ দেবেন না। Real Android device-এ pairing, reconnect, audio OFF persistence ও screen-share acceptance বাকি।
-- `VisionPipeline` এখনও production `main.py` capture path-এ wired নয়; existing live capture/consent owners-কে integration-এর আগে map করতে হবে। কোনো FPS/token savings, performance বা uninterrupted uptime দাবি নেই।
-- Manual Windows interactive acceptance, physical Android acceptance, skipped Tk/display/APK checks, production vision integration এবং release signing/tag এখনও খোলা gate। PR #2 open; GitHub Release/tag তৈরি হয়নি।
+- Android deliverable হলো `mobile_app`-এর SonuMobile companion—PC assistant-এর offline Android port নয়। বর্তমান automated workflow **debug-signed validation APK** দেয়; production release APK নয়। Release signing-এর জন্য Gradle-এ সমর্থিত চারটি `SONUAI_RELEASE_*` value protected build environment-এ থাকা দরকার; signing secret chat-এ দেবেন না। Real Android device-এ pairing over Wi-Fi and cellular/mobile data, reconnect, audio OFF persistence ও screen-share acceptance বাকি।
+- Live screen transfer requires the separate `screen` consent; sending an image to a cloud vision provider additionally requires `cloud_vision`. Social-image upload tests cover missing and revoked consent. `VisionPipeline` এখনও production `main.py` capture path-এ wired নয়; existing live capture/consent owners-কে integration-এর আগে map করতে হবে। কোনো FPS/token savings, performance বা uninterrupted uptime দাবি নেই।
+- Bengali/Hindi PDF output requires an installed shaping-capable Unicode font; rendering fails closed if none is available. Target OS visual rendering still needs acceptance.
+- Manual Windows interactive acceptance, physical Android acceptance, skipped Tk/display checks, production vision integration and release signing/tag এখনও খোলা gate। PR #2 open; GitHub Release/tag তৈরি হয়নি।

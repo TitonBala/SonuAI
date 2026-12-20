@@ -49,9 +49,11 @@ def test_v255_mobile_header_large_avatar_and_live_screen_transport():
     assert "data-saving on mobile data" in main_java
 
 
-def test_v255_pc_screen_frame_binary_and_json_endpoints(tmp_path):
+def test_v255_pc_screen_frame_binary_and_json_endpoints(tmp_path, monkeypatch):
+    from core.mobile import mobile_bridge
     from core.mobile.mobile_bridge import SonuMobileBridge
 
+    monkeypatch.setattr(mobile_bridge, "_privacy_enabled", lambda _control: True)
     cfg_path = tmp_path / "mob_cfg.json"
     bridge = SonuMobileBridge(config_path=cfg_path)
     fake_jpg = b"\xff\xd8\xff\xe0" + (b"\x11" * 240) + b"\xff\xd9"
