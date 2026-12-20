@@ -1,7 +1,7 @@
 # SonuAI v2.7.6 — বর্তমান status ও acceptance gates
 
 **সর্বশেষ পর্যালোচনা:** 2026-12-16 (UTC)
-**Branch:** `arena/b9dad407-sonuai` — active · **PR:** [#2](https://github.com/TitonBala/SonuAI/pull/2) — open
+**Branch:** `arena/b9dad407-sonuai` — active · **PR:** [#3](https://github.com/TitonBala/SonuAI/pull/3) — open (follow-up after PR #2 merged at `5a60433c`)
 **Version source of truth:** `core/version.py` → `2.7.6`; Android `VERSION_CODE=20706`
 **সর্বশেষ build/check:** প্রতিটি PR head-এর Windows ও Android status [`Actions`](https://github.com/TitonBala/SonuAI/actions?query=branch%3Aarena%2Fb9dad407-sonuai)-এ দেখুন। Artifact নেওয়ার আগে run-এর `headSha`-কে বর্তমান branch head-এর সঙ্গে মিলিয়ে নিন; পুরোনো run বর্তমান build-এর প্রমাণ নয়।
 
@@ -34,4 +34,4 @@
 - Android deliverable হলো `mobile_app`-এর SonuMobile companion—PC assistant-এর offline Android port নয়। বর্তমান automated workflow **debug-signed validation APK** দেয়; production release APK নয়। Release signing-এর জন্য Gradle-এ সমর্থিত চারটি `SONUAI_RELEASE_*` value protected build environment-এ থাকা দরকার; signing secret chat-এ দেবেন না। Real Android device-এ pairing over Wi-Fi and cellular/mobile data, reconnect, audio OFF persistence ও screen-share acceptance বাকি।
 - Live screen transfer requires the separate `screen` consent; sending an image to a cloud vision provider additionally requires `cloud_vision`. Social-image upload tests cover missing and revoked consent. `VisionPipeline` এখনও production `main.py` capture path-এ wired নয়; existing live capture/consent owners-কে integration-এর আগে map করতে হবে। কোনো FPS/token savings, performance বা uninterrupted uptime দাবি নেই।
 - Bengali/Hindi PDF output requires an installed shaping-capable Unicode font; rendering fails closed if none is available. Target OS visual rendering still needs acceptance.
-- Manual Windows interactive acceptance, physical Android acceptance, skipped Tk/display checks, production vision integration and release signing/tag এখনও খোলা gate। PR #2 open; GitHub Release/tag তৈরি হয়নি।
+- Manual Windows interactive acceptance, physical Android acceptance, skipped Tk/display checks, production vision integration and release signing/tag এখনও খোলা gate। Follow-up PR #3 is open; GitHub Release/tag তৈরি হয়নি।
