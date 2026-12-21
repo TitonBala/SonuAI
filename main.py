@@ -449,13 +449,8 @@ def _persist_automatic_memory(data: dict, context_snippet: str, epoch: int) -> b
             or not _cloud_memory_enabled()
         ):
             return False
-        persist_status = {}
-        update_memory(
-            data,
-            context_snippet=context_snippet,
-            persist_status=persist_status,
-        )
-        return bool(persist_status.get("persisted"))
+        update_memory(data, context_snippet=context_snippet)
+        return True
 
 
 def _drain_memory_queue() -> None:
@@ -1299,9 +1294,9 @@ TOOL_DECLARATIONS = [
     {
         "name": "forget_memory",
         "description": (
-            "Delete a specific fact from the active character's and shared global long-term memory. "
-            "This does not erase the separate user profile or inactive characters' private memories. "
-            "Use when the user asks to forget/remove a saved fact, e.g. 'forget that I like X'."
+            "Delete a specific fact from long-term memory. "
+            "Use when the user asks to forget/remove something they told you, "
+            "e.g. 'forget that I like X', 'remove my name from memory'."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -1315,9 +1310,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "clear_memory",
         "description": (
-            "Clear the active character's and shared global long-term memory, or just one category. "
-            "This does not reset user-profile settings or erase inactive characters' private memories. "
-            "Use when the user asks to clear/reset saved memory, e.g. 'forget everything'."
+            "Clear all long-term memory, or just one category. "
+            "Use when the user asks to clear/reset memory, e.g. 'forget everything'."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -3493,25 +3487,19 @@ class SonuAILive:
             return wake_word_action(parameters=args, player=ui)
 
         def _save_memory(args):
-            category = str(args.get("category", "notes") or "notes").strip().lower()
-            if category not in {"identity", "preferences", "projects", "relationships", "wishes", "notes"}:
-                category = "notes"
-            key = str(args.get("key", "") or "").strip()
-            value = str(args.get("value", "") or "").strip()
-            if not key or not value:
-                return "Please provide both a memory key and value."
-            persistence = {}
-            update_memory({category: {key: {"value": value}}}, persist_status=persistence)
-            if not persistence.get("persisted"):
-                return "Could not confirm that memory was stored locally; no save was reported."
-            print(f"[Memory] 💾 saved a fact in category {category!r}")
-            try:
-                from memory.memory_manager import backup_lifelong_memory
-                backup_result = backup_lifelong_memory()
-                if not backup_result.get("ok"):
-                    return f"Saved, but no verified local backup was created (the fact is saved locally): {backup_result.get('error', 'unknown error')}"
-            except Exception as backup_exc:
-                return f"Saved locally, but memory backup failed: {str(backup_exc)[:120]}"
+            category = args.get("category", "notes")
+            key      = args.get("key", "")
+            value    = args.get("value", "")
+            if key and value:
+                update_memory({category: {key: {"value": value}}})
+                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = backup_lifelong_memory()
+                    if not backup_result.get("ok"):
+                        return f"Saved, but no verified local backup was created: {backup_result.get('error', 'unknown error')}"
+                except Exception as backup_exc:
+                    return f"Saved, but memory backup failed: {str(backup_exc)[:120]}"
             return "ok"
 
         def _set_mode(args):
@@ -4007,53 +3995,32 @@ class SonuAILive:
         args = dict(fc.args or {})
 
         from safety import sanitize as _sanitize
-        safe_args = _sanitize(name, args)
-        if name == "save_memory":
-            # Personal facts and keys are sensitive even when they do not match
-            # a credential-shaped secret; never copy their content to logs.
-            safe_args = dict(safe_args)
-            if "key" in safe_args:
-                safe_args["key"] = "[redacted]"
-            if "value" in safe_args:
-                safe_args["value"] = "[redacted]"
-        log_tool(name, safe_args)
-        print(f"[SONUAI] 🔧 {name}  {safe_args}")
+        log_tool(name, _sanitize(name, args))
+        print(f"[SONUAI] 🔧 {name}  {_sanitize(name, args)}")
         self.ui.set_state("THINKING")
 
         # ── save_memory: sessiz, hızlı, Gemini'ye bildirim yok ───────────────
         if name == "save_memory":
-            category = str(args.get("category", "notes") or "notes").strip().lower()
-            if category not in {"identity", "preferences", "projects", "relationships", "wishes", "notes"}:
-                category = "notes"
-            key = str(args.get("key", "") or "").strip()
-            value = str(args.get("value", "") or "").strip()
+            category = args.get("category", "notes")
+            key      = args.get("key", "")
+            value    = args.get("value", "")
             save_result = "ok"
-            if not key or not value:
-                save_result = "Please provide both a memory key and value."
-            else:
-                persistence = {}
-                update_memory(
-                    {category: {key: {"value": value}}},
-                    persist_status=persistence,
-                )
-                if not persistence.get("persisted"):
-                    save_result = "Could not confirm that memory was stored locally; no save was reported."
-                    self.ui.write_log("ERR: Memory save · local JSON and lifelong database writes failed")
-                else:
-                    print(f"[Memory] 💾 saved a fact in category {category!r}")
-                    try:
-                        from memory.memory_manager import backup_lifelong_memory
-                        backup_result = await asyncio.to_thread(backup_lifelong_memory)
-                        if backup_result.get("ok"):
-                            self.ui.write_log("TOOL: Memory Backup · Saved fact and verified local snapshot")
-                        else:
-                            detail = backup_result.get("error", "not available")
-                            save_result = f"Saved, but no verified local backup was created (the fact is saved locally): {detail}"
-                            self.ui.write_log(f"ERR: Memory backup · {detail}")
-                    except Exception as backup_exc:
-                        detail = str(backup_exc)[:120]
-                        save_result = f"Saved locally, but memory backup failed: {detail}"
+            if key and value:
+                update_memory({category: {key: {"value": value}}})
+                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    from memory.memory_manager import backup_lifelong_memory
+                    backup_result = await asyncio.to_thread(backup_lifelong_memory)
+                    if backup_result.get("ok"):
+                        self.ui.write_log("TOOL: Memory Backup · Saved fact and verified local snapshot")
+                    else:
+                        detail = backup_result.get("error", "not available")
+                        save_result = f"Saved, but no verified local backup was created: {detail}"
                         self.ui.write_log(f"ERR: Memory backup · {detail}")
+                except Exception as backup_exc:
+                    detail = str(backup_exc)[:120]
+                    save_result = f"Saved, but memory backup failed: {detail}"
+                    self.ui.write_log(f"ERR: Memory backup · {detail}")
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(

@@ -156,7 +156,6 @@ public class SonuBridgeService extends Service {
     public volatile String headsetName = "";
     public volatile String desktopVersion = BuildConfig.SONUAI_VERSION;
     public volatile boolean pcScreenEndpointMissing = false;
-    public volatile String pcScreenError = "";
     public volatile byte[] latestWsPcScreenBytes = null;
     public volatile long latestWsPcScreenTs = 0L;
     public volatile long recentCongestionMs = 0L;
@@ -2276,7 +2275,6 @@ public class SonuBridgeService extends Service {
                                 latestWsPcScreenBytes = rawJpg;
                                 latestWsPcScreenTs = System.currentTimeMillis();
                                 pcScreenEndpointMissing = false;
-                                pcScreenError = "";
                             }
                         }
                     } else if ("endpoint_update".equals(tp)) {
@@ -3431,57 +3429,24 @@ public class SonuBridgeService extends Service {
         }
     }
 
-    private void recordPcScreenHttpError(Response resp) {
-        if (resp == null) return;
-        int code = resp.code();
-        String bodyText = "";
-        try {
-            if (resp.body() != null) bodyText = resp.body().string();
-        } catch (Exception ignored) {}
-        String apiError = "";
-        try {
-            apiError = new JSONObject(bodyText).optString("error", "").trim();
-        } catch (Exception ignored) {}
-
-        pcScreenEndpointMissing = code == 404;
-        if (code == 404) {
-            pcScreenError = "endpoint_missing";
-        } else if ("screen_consent_required".equalsIgnoreCase(apiError)) {
-            pcScreenError = "screen_consent_required";
-        } else if ("screen_capture_unavailable".equalsIgnoreCase(apiError)) {
-            pcScreenError = "screen_capture_unavailable";
-        } else if ("device_locked".equalsIgnoreCase(apiError)) {
-            pcScreenError = "device_locked";
-        } else if (code == 401) {
-            pcScreenError = "invalid_pairing_credentials";
-        } else {
-            pcScreenError = "http_" + code;
-        }
-    }
-
     public byte[] httpGetBytes(String pathWithQuery) {
         if (baseUrl == null || baseUrl.isEmpty()) return null;
         Request req = buildSignedRequest(baseUrl + pathWithQuery, pathWithQuery)
                 .header("Cache-Control", "no-cache")
                 .get()
                 .build();
-        boolean screenRequest = pathWithQuery != null && pathWithQuery.contains("pc_screen_frame");
-        OkHttpClient targetClient = screenRequest ? screenOkClient : okClient;
+        OkHttpClient targetClient = (pathWithQuery != null && pathWithQuery.contains("pc_screen_frame"))
+                ? screenOkClient
+                : okClient;
         try (Response resp = targetClient.newCall(req).execute()) {
-            if (!resp.isSuccessful() || resp.body() == null) {
-                if (screenRequest) recordPcScreenHttpError(resp);
+            if (resp.code() == 404 && pathWithQuery != null && pathWithQuery.contains("pc_screen_frame")) {
+                pcScreenEndpointMissing = true;
                 return null;
             }
-            if (screenRequest) {
-                pcScreenEndpointMissing = false;
-                pcScreenError = "";
-            }
+            if (!resp.isSuccessful() || resp.body() == null) return null;
+            pcScreenEndpointMissing = false;
             return resp.body().bytes();
         } catch (Exception e) {
-            if (screenRequest) {
-                pcScreenEndpointMissing = false;
-                pcScreenError = "network_error";
-            }
             return null;
         }
     }
@@ -3503,12 +3468,7 @@ public class SonuBridgeService extends Service {
             if (bin != null && bin.length > 120) {
                 return bin;
             }
-            // These server-side failures cannot be repaired by retrying the JSON transport.
-            // A 404 is different: older desktop builds may still support the WebSocket route.
-            if ("screen_consent_required".equals(pcScreenError)
-                    || "screen_capture_unavailable".equals(pcScreenError)
-                    || "invalid_pairing_credentials".equals(pcScreenError)
-                    || "device_locked".equals(pcScreenError)) {
+            if (pcScreenEndpointMissing) {
                 return null;
             }
             // Skip heavy Base64 JSON fallback while voice is actively streaming on weak networks!
@@ -3530,17 +3490,12 @@ public class SonuBridgeService extends Service {
                                 byte[] decoded = Base64.decode(b64, Base64.DEFAULT);
                                 if (decoded != null && decoded.length > 120) {
                                     pcScreenEndpointMissing = false;
-                                    pcScreenError = "";
                                     return decoded;
                                 }
                             }
                         }
-                    } else {
-                        recordPcScreenHttpError(resp);
                     }
-                } catch (Exception ignored) {
-                    if (pcScreenError.isEmpty()) pcScreenError = "network_error";
-                }
+                } catch (Exception ignored) {}
             }
         }
         // 3. Fallback: Request frame over WebSocket ONLY when Voice is NOT streaming

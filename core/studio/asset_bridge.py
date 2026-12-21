@@ -148,10 +148,7 @@ def project_needs_visual_assets(project: dict[str, Any], team_contract: dict[str
     app_type = str(tc.get("app_type") or p_kind or "auto").strip().lower()
     entry = str(tc.get("entry_point") or "").strip().lower()
     req_files = [str(f).lower() for f in (tc.get("required_files") or [])]
-    text = (
-        f"{project.get('title', '')} {project.get('intro', '')} "
-        f"{project.get('last_task') or project.get('task') or ''}"
-    ).lower()
+    text = f"{project.get('title', '')} {project.get('intro', '')}".lower()
 
     # Explicit visual request inside brief always enables bridge
     if any(k in text for k in ("logo", "favicon", "icon", "banner", "hero image", "লোগো", "আইকন", "ব্যানার", "लोगो", "बैनर")):
@@ -195,60 +192,16 @@ def infer_default_visual_assets(
     normalized: list[dict[str, str]] = []
     seen: set[str] = set()
 
-    task_contract = project.get("_task_contract") if isinstance(project, dict) else None
-    if isinstance(task_contract, dict) and not task_contract.get("visual_assets_allowed", False):
-        return []
-    request_text = " ".join(str(project.get(key) or "") for key in ("title", "intro", "last_task", "task")).lower()
-    required_paths = {
-        _safe_rel_asset_path(item)
-        for item in (
-            list(task_contract.get("required_deliverables") or [])
-            + list(task_contract.get("visual_asset_paths") or [])
-        )
-        if isinstance(item, str)
-        and not re.fullmatch(r"\.[a-z0-9]+", item.strip().lower())
-        and Path(item).name != Path(item).suffix
-        and Path(item).suffix.lower() in _VISUAL_EXTENSIONS
-    } if isinstance(task_contract, dict) else set()
-    requested_groups: set[str] = set()
-    if any(term in request_text for term in ("logo", "brand mark", "লোগো")):
-        requested_groups.add("logo")
-    if any(term in request_text for term in ("favicon",)):
-        requested_groups.add("favicon")
-    if any(term in request_text for term in ("icon", "launcher icon", "অ্যাপ আইকন", "আইকন")):
-        requested_groups.add("icon")
-    if any(term in request_text for term in ("banner", "hero", "background image", "ব্যানার")):
-        requested_groups.add("hero")
-    if any(term in request_text for term in ("image", "photo", "picture", "illustration", "visual asset", "poster", "ছবি", "পোস্টার")):
-        requested_groups.add("hero")
-
-    def _path_requested(rel_path: str) -> bool:
-        rel = _safe_rel_asset_path(rel_path)
-        if required_paths:
-            return rel in required_paths
-        low = rel.lower()
-        if not requested_groups:
-            return False
-        if "logo" in requested_groups and any(word in low for word in ("logo", "brand")):
-            return True
-        if "favicon" in requested_groups and "favicon" in low:
-            return True
-        if "icon" in requested_groups and any(word in low for word in ("icon", "favicon", ".ico")):
-            return True
-        if "hero" in requested_groups and any(word in low for word in ("hero", "banner", "illustration", "visual")):
-            return True
-        return False
-
     if isinstance(raw_list, list):
         for item in raw_list[:10]:
             if isinstance(item, str):
                 rp = _safe_rel_asset_path(item)
-                if rp and _path_requested(rp) and rp.lower() not in seen:
+                if rp and rp.lower() not in seen:
                     seen.add(rp.lower())
                     normalized.append({"path": rp, "kind": _classify_asset_kind(rp), "prompt": str(project.get("title") or "")})
             elif isinstance(item, dict):
                 rp = _safe_rel_asset_path(item.get("path") or "")
-                if rp and _path_requested(rp) and rp.lower() not in seen:
+                if rp and rp.lower() not in seen:
                     seen.add(rp.lower())
                     normalized.append({
                         "path": rp,
@@ -268,32 +221,21 @@ def infer_default_visual_assets(
             seen.add(rel_p.lower())
             normalized.append({"path": rel_p, "kind": kind, "prompt": prompt_txt})
 
-    if required_paths:
-        for rel_path in sorted(required_paths):
-            _ensure(rel_path, _classify_asset_kind(rel_path), f"User-requested visual asset for {title}: {rel_path}")
+    # Every UI/Web/Desktop/APK project gets a crisp vector logo + transparent PNG logo
+    _ensure("assets/logo.svg", "logo_svg", f"Clean modern vector brand logo for {title}")
+    _ensure("assets/logo.png", "logo_png", f"Transparent HD brand emblem for {title}")
+
+    if app_type in ("desktop_app", "desktop_gui", "desktop_py"):
+        _ensure("assets/app.ico", "icon_ico", f"Multi-resolution Windows desktop icon for {title}")
     else:
-        # Projects created through Project Studio carry the immutable request
-        # contract. Generate only the explicitly requested visual categories.
-        # Legacy direct callers without a contract keep their historical defaults.
-        if not isinstance(task_contract, dict):
-            requested_groups.update({"logo", "favicon", "icon", "hero"})
-        if "logo" in requested_groups:
-            _ensure("assets/logo.svg", "logo_svg", f"Clean modern vector brand logo for {title}")
-            _ensure("assets/logo.png", "logo_png", f"Transparent HD brand emblem for {title}")
-        if "favicon" in requested_groups:
-            _ensure("assets/favicon.ico", "icon_ico", f"Browser favicon explicitly requested for {title}")
-        if "icon" in requested_groups:
-            if app_type in ("desktop_app", "desktop_gui", "desktop_py"):
-                _ensure("assets/app.ico", "icon_ico", f"Windows desktop icon explicitly requested for {title}")
-            else:
-                _ensure("assets/icon-192.png", "icon_png", f"App launcher icon 192x192 explicitly requested for {title}")
-                _ensure("assets/icon-512.png", "icon_png", f"App launcher icon 512x512 explicitly requested for {title}")
-        if "hero" in requested_groups:
-            _ensure(
-                "assets/hero.png",
-                "hero_banner",
-                f"User-requested visual for {title}. {intro[:180]}",
-            )
+        _ensure("assets/favicon.ico", "icon_ico", f"Multi-resolution browser favicon for {title}")
+        _ensure("assets/icon-192.png", "icon_png", f"App launcher icon 192x192 for {title}")
+        _ensure("assets/icon-512.png", "icon_png", f"App launcher icon 512x512 for {title}")
+        _ensure(
+            "assets/hero.png",
+            "hero_banner",
+            f"Photorealistic clean studio hero visual for {title}. {intro[:180]}",
+        )
 
     return normalized[:10]
 
@@ -730,16 +672,6 @@ def heal_missing_code_visual_assets(
     or 0-byte on disk, and synthesizes valid visual files at those exact paths immediately!"""
     ws = Path(ws).resolve()
     brand_theme = infer_brand_theme(project, team_contract)
-    task_contract = project.get("_task_contract") if isinstance(project, dict) else None
-    permitted_visual_paths: set[str] | None = None
-    if isinstance(task_contract, dict):
-        if not task_contract.get("visual_assets_allowed", False):
-            return []
-        permitted_visual_paths = {
-            _safe_rel_asset_path(str(item)).casefold()
-            for item in (task_contract.get("visual_asset_paths") or [])
-            if _safe_rel_asset_path(str(item))
-        }
     missing_targets: list[tuple[Path, str]] = []
     seen_abs: set[str] = set()
 
@@ -754,8 +686,6 @@ def heal_missing_code_visual_assets(
             return
         rel_ws = _safe_rel_asset_path(clean)
         if not rel_ws:
-            return
-        if permitted_visual_paths is not None and rel_ws.casefold() not in permitted_visual_paths:
             return
         cand_local = (base_dir / clean).resolve()
         cand_root = (ws / rel_ws).resolve()

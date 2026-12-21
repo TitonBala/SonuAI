@@ -164,10 +164,7 @@ def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, m
     bridge.set_callbacks(mic_pcm_cb=lambda pcm, _sr: received_mic.append(pcm))
     port = bridge.start(preferred_port=0)
     try:
-        bridge.set_anywhere_internet_mode(
-            True,
-            custom_wan_url="https://sonu-v252-edge.trycloudflare.com",
-        )
+        bridge._edge.set_custom_wan_url("https://sonu-v252-edge.trycloudflare.com", sync_network=False)
         pair_url = bridge.get_pairing_url()
         # Compact QR check: WAN URL must NOT be duplicated in `&wan=`!
         assert pair_url.startswith("https://sonu-v252-edge.trycloudflare.com/pair?")

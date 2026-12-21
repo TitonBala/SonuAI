@@ -93,10 +93,7 @@ def detect_project_modalities(project: dict) -> set[str]:
 
     # `auto` mode: check ONLY explicit per-domain deliverables so a video prompt never
     # accidentally triggers the Image agent unless an image/poster/edit is ALSO explicitly asked!
-    text = (
-        f"{project.get('title', '')} {project.get('intro', '')} "
-        f"{project.get('last_task') or project.get('task') or ''}"
-    ).lower()
+    text = f"{project.get('title', '')} {project.get('intro', '')}".lower()
     files = [str(f).lower() for f in (project.get("files") or [])]
     explicit_mods: set[str] = set()
 
@@ -2850,7 +2847,6 @@ def _write_executive_xlsx(
     intro: str,
     slug: str,
     log: Callable[[str], None] = lambda _m: None,
-    contract_context: str = "",
 ) -> list[str]:
     """v1.9.7 Excel Workbook Specialist: builds a styled `.xlsx` spreadsheet with live `=SUM(...)` formulas."""
     import openpyxl
@@ -2874,11 +2870,7 @@ def _write_executive_xlsx(
                 '{"columns":["Col1","Col2","Amount"],"rows":[["Text","Detail",1200],["Text2","Detail2",850]]}. '
                 "Include at least 1 numeric column and 4-10 realistic rows in the user's requested language."
             ),
-            user=(
-                f"Workbook Title: {title}\n"
-                f"Latest user instruction (verbatim): {project.get('last_task') or ''}\n"
-                f"Brief:\n{intro}\n\n{contract_context}"
-            ),
+            user=f"Workbook Title: {title}\nBrief:\n{intro}",
             project=project,
             stage="office_xlsx",
             temperature=0.25,
@@ -3002,7 +2994,6 @@ def _write_executive_pptx(
     intro: str,
     slug: str,
     log: Callable[[str], None] = lambda _m: None,
-    contract_context: str = "",
 ) -> list[str]:
     """v1.9.7 PowerPoint Specialist: builds a widescreen 16:9 `.pptx` presentation deck."""
     from pptx import Presentation
@@ -3057,11 +3048,7 @@ def _write_executive_pptx(
                 '{"slides":[{"heading":"Slide Title","bullets":["Point 1","Point 2","Point 3"],"notes":"Speaker note"}]} '
                 "with 4 to 6 concise, high-impact slides in the user's requested language."
             ),
-            user=(
-                f"Presentation Title: {title}\n"
-                f"Latest user instruction (verbatim): {project.get('last_task') or ''}\n"
-                f"Brief:\n{intro}\n\n{contract_context}"
-            ),
+            user=f"Presentation Title: {title}\nBrief:\n{intro}",
             project=project,
             stage="office_pptx",
             temperature=0.3,
@@ -3183,19 +3170,10 @@ def run_office_and_draft_bundler(
     created: list[str] = []
     title = str(project.get("title") or "Sonu Project").strip()
     intro = str(project.get("intro") or "").strip()
-    latest_instruction = str(project.get("last_task") or project.get("task") or "").strip()
     slug = _clean_slug(title)
-    contract_context = ""
-    task_contract = project.get("_task_contract")
-    if isinstance(task_contract, dict):
-        try:
-            from core.studio.task_contract import format_contract_prompt
-            contract_context = format_contract_prompt(task_contract)
-        except Exception:
-            contract_context = ""
 
     if "office" in mods:
-        combined_req = f"{title}\n{intro}\n{latest_instruction}"
+        combined_req = f"{title}\n{intro}"
         req_low = combined_req.lower()
         m_txt_name = re.search(r"['\"`]?([A-Za-z0-9_\- ]+\.(?:txt|md))['\"`]?", combined_req, re.I)
         wants_plain_txt = bool(m_txt_name) or any(
@@ -3214,26 +3192,13 @@ def run_office_and_draft_bundler(
             kw in req_low
             for kw in (".docx", "word document", "word file", "report", "letter", "ওয়ার্ড", "রিপোর্ট", "वर्ड")
         )
-        wants_pdf = any(kw in req_low for kw in (".pdf", "pdf file", "as pdf", "to pdf"))
-        contract_formats = set(
-            str(x).strip().lower() for x in
-            (task_contract.get("explicit_formats") or [])
-        ) if isinstance(task_contract, dict) else set()
-        if contract_formats:
-            # An explicit format list is exact: do not add unrequested DOCX/XLSX/PPTX/PDF.
-            wants_plain_txt = bool(contract_formats.intersection({".txt", ".md"}))
-            wants_xlsx = ".xlsx" in contract_formats
-            wants_pptx = ".pptx" in contract_formats
-            wants_docx_explicit = ".docx" in contract_formats
-            wants_pdf = ".pdf" in contract_formats
 
         src_doc_name, extracted_src_txt = _extract_existing_doc_text_for_conversion(ws, project)
 
         # BUG-04 Fix: If user explicitly requested a `.txt`/`.md` file or conversion of an existing `.docx`,
         # produce the exact requested plain-text file directly!
         if wants_plain_txt:
-            txt_ext = ".md" if ".md" in contract_formats else ".txt"
-            raw_fname = m_txt_name.group(1).strip() if m_txt_name else f"{slug}{txt_ext}"
+            raw_fname = m_txt_name.group(1).strip() if m_txt_name else f"{slug}.txt"
             clean_fname = Path(raw_fname).name
             out_txt_path = ws / clean_fname
             if extracted_src_txt:
@@ -3246,11 +3211,7 @@ def run_office_and_draft_bundler(
                         from core.studio.project_api_hub import call_project_studio_llm
                         ai_txt = call_project_studio_llm(
                             system="You are Sonu AI Agent's Document Specialist. Produce clean, well-organized plain text (no markdown code fences) in the language requested by the user.",
-                            user=(
-                                f"Title: {title}\n"
-                                f"Latest user instruction (verbatim): {latest_instruction}\n"
-                                f"Instructions:\n{intro}\n\n{contract_context}"
-                            ),
+                            user=f"Title: {title}\nInstructions:\n{intro}",
                             project=project,
                             stage="office_specialist",
                             temperature=0.3,
@@ -3266,20 +3227,14 @@ def run_office_and_draft_bundler(
         # v1.9.7 Native Excel `.xlsx` Workbook Generation
         if wants_xlsx:
             try:
-                created.extend(_write_executive_xlsx(
-                    project, ws, title, intro, slug, log=log,
-                    contract_context=contract_context,
-                ))
+                created.extend(_write_executive_xlsx(project, ws, title, intro, slug, log=log))
             except Exception as xe:
                 log(f"⚠️ [Office Specialist · XLSX] {xe}")
 
         # v1.9.7 Native PowerPoint `.pptx` Presentation Generation
         if wants_pptx:
             try:
-                created.extend(_write_executive_pptx(
-                    project, ws, title, intro, slug, log=log,
-                    contract_context=contract_context,
-                ))
+                created.extend(_write_executive_pptx(project, ws, title, intro, slug, log=log))
             except Exception as pe:
                 log(f"⚠️ [Office Specialist · PPTX] {pe}")
 
@@ -3289,42 +3244,17 @@ def run_office_and_draft_bundler(
             or "not another docx" in req_low
             or "plain text" in req_low
         )
-        if contract_formats:
-            should_write_docx = ".docx" in contract_formats
-        else:
-            should_write_docx = (not strictly_txt_only) and (wants_docx_explicit or (not wants_xlsx and not wants_pptx and not wants_pdf))
-        ai_sections = plan_text
-        if (should_write_docx or wants_pdf) and not ai_sections:
-            try:
-                from core.studio.project_api_hub import call_project_studio_llm
-                ai_sections = call_project_studio_llm(
-                    system="You are SonuAI's Office Document Specialist. Write a source-faithful, well-structured report in the language requested. Do not invent data; label assumptions.",
-                    user=(
-                        f"Document Title: {title}\n"
-                        f"Latest user instruction (verbatim): {latest_instruction}\n"
-                        f"Brief:\n{intro}\n\n{contract_context}"
-                    ),
-                    project=project,
-                    stage="office_specialist",
-                    temperature=0.3,
-                    max_tokens=2400,
-                    log=log,
-                )
-            except Exception:
-                ai_sections = ""
+        should_write_docx = (not strictly_txt_only) and (wants_docx_explicit or (not wants_xlsx and not wants_pptx))
         if should_write_docx:
             docs_dir = ws / "documents"
             docs_dir.mkdir(parents=True, exist_ok=True)
+            ai_sections = plan_text
             if not ai_sections:
                 try:
                     from core.studio.project_api_hub import call_project_studio_llm
                     ai_sections = call_project_studio_llm(
                         system="You are SonuAI's Executive Office Document Specialist. Write a clear, well-structured executive analysis with Markdown headings (`##`) and bullet points (`- `) in the same language requested by the user (Bangla, Hindi, or English).",
-                        user=(
-                            f"Document Title: {title}\n"
-                            f"Latest user instruction (verbatim): {latest_instruction}\n"
-                            f"Brief:\n{intro}\n\n{contract_context}"
-                        ),
+                        user=f"Document Title: {title}\nBrief:\n{intro}",
                         project=project,
                         stage="office_specialist",
                         temperature=0.3,
@@ -3340,9 +3270,6 @@ def run_office_and_draft_bundler(
                 doc.add_paragraph(f"Prepared by Sonu AI Agent Office Document Specialist (OpenRouter + FreeLLMAPI) · {time.strftime('%Y-%m-%d %H:%M')}")
                 doc.add_heading("Executive Brief", level=1)
                 doc.add_paragraph(intro or "(No brief provided)")
-                if latest_instruction:
-                    doc.add_heading("Latest User Instruction", level=1)
-                    doc.add_paragraph(latest_instruction)
                 if ai_sections:
                     doc.add_heading("Detailed Analysis & Structure", level=1)
                     _append_structured_markdown_to_docx(doc, ai_sections[:6000])
@@ -3359,28 +3286,6 @@ def run_office_and_draft_bundler(
                 md_path = ws / f"{slug}_Report.md"
                 md_path.write_text(f"# {title}\n\n{intro}\n\n{ai_sections}\n", encoding="utf-8")
                 created.append(md_path.name)
-
-        if wants_pdf:
-            try:
-                from core.studio.pdf_writer import write_pdf_report
-                pdf_brief = intro
-                if latest_instruction and latest_instruction not in pdf_brief:
-                    pdf_brief = f"{pdf_brief}\n\nLatest user instruction: {latest_instruction}".strip()
-                pdf_body = ai_sections or extracted_src_txt or ""
-                if not pdf_body and not pdf_brief:
-                    raise RuntimeError("No verified source text or report content is available for PDF rendering.")
-                pdf_path = ws / f"{slug}_Report.pdf"
-                write_pdf_report(
-                    pdf_path,
-                    title,
-                    pdf_brief,
-                    pdf_body,
-                    language_text=f"{title}\n{pdf_brief}\n{pdf_body}",
-                )
-                created.append(pdf_path.relative_to(ws).as_posix())
-                log(f"📕 [Office Specialist · PDF] Created and structurally verified `{pdf_path.name}`.")
-            except Exception as pdf_exc:
-                log(f"⚠️ [Office Specialist · PDF] {type(pdf_exc).__name__}: {pdf_exc}")
 
     if "social_draft" in mods:
         from core.studio.social_agent import prepare_social_campaign
@@ -3402,8 +3307,6 @@ def write_deliverables_manifest(
     ws: Path,
     modalities: set[str],
     artifacts: list[str],
-    task_contract: dict[str, Any] | None = None,
-    acceptance: dict[str, Any] | None = None,
 ) -> Path:
     """Write `DELIVERABLES_MANIFEST.json` with GPU telemetry & `auto_published: False`."""
     gpu_prof = get_gpu_profile()
@@ -3413,18 +3316,6 @@ def write_deliverables_manifest(
         "studio_engine_version": "1.9.9",
         "modalities": sorted(modalities),
         "artifacts": artifacts,
-        "task_contract": ({
-            "contract_id": str(task_contract.get("contract_id") or ""),
-            "primary_domain": str(task_contract.get("primary_domain") or ""),
-            "modalities": list(task_contract.get("modalities") or []),
-            "topic_anchor": str(task_contract.get("topic_anchor") or ""),
-            "required_deliverables": list(task_contract.get("required_deliverables") or []),
-            "explicit_formats": list(task_contract.get("explicit_formats") or []),
-            "allowed_extensions": list(task_contract.get("allowed_extensions") or []),
-            "visual_assets_allowed": bool(task_contract.get("visual_assets_allowed", False)),
-            "visual_asset_paths": list(task_contract.get("visual_asset_paths") or []),
-        } if isinstance(task_contract, dict) else None),
-        "acceptance": dict(acceptance) if isinstance(acceptance, dict) else None,
         "gpu_hardware": {
             "gpu_available": gpu_prof["gpu_available"],
             "adapter": gpu_prof["primary_adapter"],

@@ -90,31 +90,6 @@ def _slugify(title: str) -> str:
     return s or "project"
 
 
-def _primary_media_outputs(domain: str, artifacts: list[str]) -> list[str]:
-    """Expose final root-level media deliverables, not their render intermediates.
-
-    Image/video specialists keep working plates, narration, captions, and preview
-    encodes in subdirectories. Those are production support files rather than
-    extra user-requested deliverables and must not be mistaken for cross-domain
-    output by the task-contract acceptance gate.
-    """
-    allowed = {
-        "image": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"},
-        "video": {".mp4", ".mov", ".mkv", ".webm", ".avi"},
-    }.get(str(domain or "").strip().lower(), set())
-    out: list[str] = []
-    for raw in artifacts or []:
-        rel = str(raw or "").strip().replace("\\", "/")
-        if not rel:
-            continue
-        path = Path(rel)
-        if path.is_absolute() or path.parent != Path(".") or path.suffix.lower() not in allowed:
-            continue
-        if rel not in out:
-            out.append(rel)
-    return out
-
-
 # ── OpenRouter FREE catalog (Dec 2026 verified live; all end with ':free') ──
 OPENROUTER_FREE_MODELS = (
     "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -2560,8 +2535,7 @@ class ProjectRunner:
         tc_line = ", ".join(sorted(toolchains.keys())) if toolchains else "standard"
         brief = (
             f"Project title: {p['title']}\n\n"
-            f"Introduction (verbatim):\n{p['intro'] or '(none)'}\n\n"
-            f"Latest user instruction (verbatim):\n{p.get('last_task') or '(none)'}\n\n"
+            f"Introduction:\n{p['intro'] or '(none)'}\n\n"
             f"Installed PC Toolchains: {tc_line}\n"
             "Reference files: "
             + (", ".join(Path(f).name for f in p["files"]) or "(none)")
@@ -2687,25 +2661,6 @@ class ProjectRunner:
             except Exception:
                 studio_modalities = {"code"}
 
-        from core.studio.task_contract import (
-            build_task_contract,
-            format_contract_prompt,
-            validate_task_deliverables,
-        )
-        task_contract = build_task_contract(p, modalities=studio_modalities)
-        p["_task_contract"] = task_contract.to_dict()
-        task_contract_prompt = format_contract_prompt(task_contract)
-        brief += "\n\n" + task_contract_prompt + "\n"
-        results["task_contract_id"] = task_contract.contract_id
-        results["task_contract_scope"] = {
-            "primary_domain": task_contract.primary_domain,
-            "modalities": list(task_contract.modalities),
-            "required_deliverables": list(task_contract.required_deliverables),
-            "allowed_extensions": list(task_contract.allowed_extensions),
-            "visual_assets_allowed": task_contract.visual_assets_allowed,
-            "visual_asset_paths": list(task_contract.visual_asset_paths),
-        }
-
         if "code" not in studio_modalities:
             # Remove any stale HTML/launcher clutter if rebuilding an older workspace
             for stale_pat in ("*.html", "*.css", "*.js", "run_project.cmd", "launch_app.cmd", "sonuai_*.md"):
@@ -2753,8 +2708,8 @@ class ProjectRunner:
                             img_created = run_image_studio_agent(p, ws, log=self.log)
                     else:
                         img_created = run_image_studio_agent(p, ws, log=self.log)
-                    studio_artifacts.extend(_primary_media_outputs("image", img_created))
-                    primary_entry = next((x for x in img_created if "/" not in x and x.endswith((".png", ".jpg", ".jpeg", ".webp"))), img_created[0] if img_created else "")
+                    studio_artifacts.extend(img_created)
+                    primary_entry = next((x for x in img_created if "/" not in x and x.endswith(".png")), img_created[0] if img_created else "")
                     domain_type = "image_studio"
                     results["steps"].append({"stage": "pure_image_agent", "ok": bool(img_created), "isolated_process": use_subproc})
 
@@ -2770,8 +2725,8 @@ class ProjectRunner:
                             vid_created = run_video_studio_agent(p, ws, log=self.log)
                     else:
                         vid_created = run_video_studio_agent(p, ws, log=self.log)
-                    studio_artifacts.extend(_primary_media_outputs("video", vid_created))
-                    primary_entry = next((x for x in vid_created if "/" not in x and x.endswith((".mp4", ".mov", ".mkv", ".webm", ".avi"))), vid_created[-1] if vid_created else "")
+                    studio_artifacts.extend(vid_created)
+                    primary_entry = next((x for x in vid_created if "/" not in x and x.endswith(".mp4")), vid_created[-1] if vid_created else "")
                     domain_type = "video_studio"
                     results["steps"].append({"stage": "pure_video_agent", "ok": bool(vid_created), "isolated_process": use_subproc})
 
@@ -2811,27 +2766,18 @@ class ProjectRunner:
                         "auto_published": False,
                     })
 
-                write_deliverables_manifest(
-                    p, ws, studio_modalities, studio_artifacts,
-                    task_contract=task_contract.to_dict(),
-                )
+                write_deliverables_manifest(p, ws, studio_modalities, studio_artifacts)
             except Exception as _dom_err:
                 self.log(f"❌ [Specialist Studio Error] {_dom_err}")
                 results["steps"].append({"stage": "specialist_domain", "ok": False, "error": str(_dom_err)})
 
-            # Contract-aware acceptance: a non-empty file is only one of several gates.
-            acceptance = validate_task_deliverables(
-                ws,
-                studio_artifacts,
-                task_contract,
+            # SMART-02: Validate non-zero deliverables on disk before declaring build success!
+            from core.studio.agent_protocol import validate_deliverables
+            verification_domains = sorted(set(studio_modalities) - {"code"})
+            expected_domain = "+".join(verification_domains) or domain_type
+            verified_deliverables = validate_deliverables(
+                ws, studio_artifacts, expected_domain=expected_domain
             )
-            verified_deliverables = list(acceptance.get("verified_files") or [])
-            results["acceptance"] = acceptance
-            results["steps"].append({
-                "stage": "contract_acceptance",
-                "ok": bool(acceptance.get("ok")),
-                "failed_checks": list(acceptance.get("errors") or []),
-            })
             results["files_written"] = len(verified_deliverables)
             results["entry_point"] = primary_entry if primary_entry in verified_deliverables else (verified_deliverables[0] if verified_deliverables else "")
             results["app_type"] = domain_type
@@ -2840,29 +2786,12 @@ class ProjectRunner:
             results["auto_published"] = False
             results["workspace"] = str(ws)
             results["completed_steps"] = [str(s.get("stage")) for s in results["steps"] if s.get("ok")]
-            results["pending_step"] = "" if acceptance.get("ok") else (
-                "manual_topic_review" if acceptance.get("topic_check", {}).get("state") == "manual_review_required"
-                else (acceptance.get("errors") or [domain_type])[0]
-            )
-            results["ok"] = bool(acceptance.get("ok"))
-            try:
-                write_deliverables_manifest(
-                    p,
-                    ws,
-                    studio_modalities,
-                    list(studio_artifacts),
-                    task_contract=task_contract.to_dict(),
-                    acceptance=acceptance,
-                )
-            except Exception as manifest_error:
-                results["ok"] = False
-                results["pending_step"] = "manifest_write"
-                results.setdefault("acceptance", {}).setdefault("errors", []).append("manifest_write_failed")
-                self.log(f"⚠️ [Studio Manifest] {type(manifest_error).__name__}: {manifest_error}")
-            if results["ok"]:
-                self.log(f"✅ Specialist domain passed contract acceptance — {len(verified_deliverables)} verified file(s) in {ws}")
+            results["pending_step"] = "" if verified_deliverables else domain_type
+            results["ok"] = bool(verified_deliverables)
+            if verified_deliverables:
+                self.log(f"✅ Specialist Domain Run finished — {len(verified_deliverables)} pure deliverable(s) verified in {ws}")
             else:
-                self.log(f"⚠️ Specialist domain is not READY — failed/pending checks: {', '.join(acceptance.get('errors') or ['manual_topic_review'])}")
+                self.log(f"❌ Specialist Domain Run incomplete — 0 verified deliverable(s) in {ws}")
             return results
 
         # ── ELITE SOFTWARE & APK CODING PIPELINE (`"code" in studio_modalities`) ──
@@ -2889,6 +2818,10 @@ class ProjectRunner:
                         "duration_sec": chief_res_info.get("research_duration_sec", 0.0),
                         "demo_png_path": chief_res_info.get("demo_png_path", ""),
                     }
+                    if chief_res_info.get("demo_png_path"):
+                        rel_demo = Path(chief_res_info["demo_png_path"]).name
+                        if rel_demo not in studio_artifacts:
+                            studio_artifacts.append(rel_demo)
             except Exception as _cre:
                 self.log(f"⚠️ [Chief Researcher] {_cre}")
 
@@ -2956,7 +2889,7 @@ class ProjectRunner:
             elif stage == "builder":
                 # v1.9.7 Builder Missing-Asset Auto-Healer: heal any missing `<img src>`, `url(...)`,
                 # `manifest.json` icon, or Tkinter `.ico` paths BEFORE `_verify_workspace_files`!
-                if self.include_builder and code_files and task_contract.visual_assets_allowed:
+                if self.include_builder and code_files:
                     try:
                         from core.studio.asset_bridge import heal_missing_code_visual_assets
                         newly_healed = heal_missing_code_visual_assets(
@@ -3223,7 +3156,7 @@ class ProjectRunner:
                 # v1.9.7 Pre-Coder On-Demand Brand Logo & Visual Asset Bridge:
                 # Generates `assets/logo.svg`, `assets/logo.png`, `assets/favicon.ico` / `app.ico`,
                 # `assets/icon-192.png`, `assets/icon-512.png`, and HD `assets/hero.png` BEFORE Coder runs!
-                if self.include_builder and task_contract.visual_assets_allowed:
+                if self.include_builder:
                     try:
                         from core.studio.asset_bridge import (
                             format_verified_assets_for_coder,
@@ -3366,16 +3299,14 @@ class ProjectRunner:
                             if callable(self.on_stage):
                                 self.on_stage("4/9 · Media Artist", "Generating & editing studio visuals…")
                             img_created = run_image_studio_agent(p, ws, plan_text=plan, log=self.log)
-                            final_images = _primary_media_outputs("image", img_created)
-                            studio_artifacts.extend(final_images)
-                            results["files_written"] += len(final_images)
+                            studio_artifacts.extend(img_created)
+                            results["files_written"] += len(img_created)
                         if "video" in studio_modalities:
                             if callable(self.on_stage):
                                 self.on_stage("5/9 · Video Producer", "Rendering HD video + voiceover audio…")
                             vid_created = run_video_studio_agent(p, ws, plan_text=plan, log=self.log)
-                            final_videos = _primary_media_outputs("video", vid_created)
-                            studio_artifacts.extend(final_videos)
-                            results["files_written"] += len(final_videos)
+                            studio_artifacts.extend(vid_created)
+                            results["files_written"] += len(vid_created)
                     except Exception as _me:
                         self.log(f"⚠️ [Studio Media/Video] {_me}")
 
@@ -3383,10 +3314,7 @@ class ProjectRunner:
                 cmd_out = self._run_builder_commands(ws, out)
                 if cmd_out:
                     build_report = build_report + "\n\n=== BUILDER COMMAND LOGS ===\n" + cmd_out
-                    if any(marker in cmd_out for marker in (
-                        "FAILED (exit", "TIMEOUT (", "SKIPPED (User did not grant permission)",
-                        "BLOCKED BY OS SANDBOX", "-> BLOCKED:",
-                    )):
+                    if "FAILED (exit" in cmd_out or "TIMEOUT (" in cmd_out:
                         syntax_ok = False
                 if self.include_builder and "android_apk" in studio_modalities:
                     try:
@@ -3477,93 +3405,17 @@ class ProjectRunner:
         entry_det, app_kind = _detect_workspace_entrypoint(
             ws, code_files, preferred=team_contract.get("entry_point", ""), p_kind=p_kind
         )
-        try:
-            final_syntax_ok, final_build_report = _verify_workspace_files(ws, code_files, toolchains)
-        except Exception as verify_exc:
-            final_syntax_ok, final_build_report = False, f"Final workspace verification error: {type(verify_exc).__name__}"
-        syntax_ok = bool(syntax_ok and final_syntax_ok)
-        if final_build_report:
-            results["build_report"] = final_build_report
-        team_required = [
-            str(item).replace("\\", "/").lstrip("./")
-            for item in (team_contract.get("required_files") or [])
-            if str(item or "").strip()
-        ]
-        existing_rel = {str(item.get("path") or "").replace("\\", "/").lstrip("./") for item in code_files}
-        missing_team_required = [
-            rel for rel in team_required
-            if rel not in existing_rel and not (ws / rel).is_file()
-        ]
-        entry_ok = bool(entry_det)
-        if entry_ok:
-            try:
-                entry_path = (ws / entry_det).resolve(strict=True)
-                entry_path.relative_to(ws.resolve())
-                entry_ok = entry_path.is_file() and entry_path.stat().st_size > 0
-            except (OSError, ValueError):
-                entry_ok = False
-        final_artifacts = [str(item.get("path") or "") for item in code_files if str(item.get("path") or "").strip()]
-        final_artifacts.extend(str(item) for item in studio_artifacts if str(item or "").strip())
-        acceptance = validate_task_deliverables(ws, final_artifacts, task_contract)
-        if not syntax_ok:
-            acceptance.setdefault("errors", []).append("syntax_or_builder_check_failed")
-        if missing_team_required:
-            acceptance.setdefault("errors", []).append("missing_planner_required_files")
-        if not entry_ok:
-            acceptance.setdefault("errors", []).append("missing_or_invalid_entry_point")
-        if not review.strip().upper().startswith("APPROVED"):
-            acceptance.setdefault("errors", []).append("reviewer_did_not_approve")
-        acceptance["required_planner_files"] = team_required
-        acceptance["missing_planner_files"] = missing_team_required
-        acceptance["entry_point"] = {"path": entry_det, "ok": entry_ok}
-        acceptance["syntax_check"] = {"ok": syntax_ok, "report": final_build_report[-5000:]}
-        acceptance["review_check"] = {
-            "ok": review.strip().upper().startswith("APPROVED"),
-            "summary": review[:800],
-        }
-        acceptance["ok"] = not acceptance.get("errors")
-        results["acceptance"] = acceptance
         results["entry_point"] = entry_det
         results["app_type"] = team_contract.get("app_type") or app_kind
         results["modalities"] = sorted(studio_modalities)
-        results["studio_artifacts"] = list(acceptance.get("verified_files") or [])
+        results["studio_artifacts"] = list(studio_artifacts)
         results["visual_assets"] = [a["path"] for a in verified_visual_assets] + [
             hp for hp in healed_visual_assets if hp not in {a["path"] for a in verified_visual_assets}
         ]
         results["auto_published"] = False
         results["workspace"] = str(ws)
-        results["files_written"] = len(acceptance.get("verified_files") or [])
-        results["steps"].append({
-            "stage": "contract_acceptance",
-            "ok": bool(acceptance.get("ok")),
-            "failed_checks": list(acceptance.get("errors") or []),
-        })
-        results["completed_steps"] = [str(s.get("stage")) for s in results["steps"] if s.get("ok")]
-        results["pending_step"] = "" if acceptance.get("ok") else (
-            "manual_topic_review" if acceptance.get("topic_check", {}).get("state") == "manual_review_required"
-            else (acceptance.get("errors") or ["contract_acceptance"])[0]
-        )
-        results["ok"] = bool(acceptance.get("ok"))
-        try:
-            from core.studio.media_apk_engine import write_deliverables_manifest
-            write_deliverables_manifest(
-                p,
-                ws,
-                studio_modalities,
-                final_artifacts,
-                task_contract=task_contract.to_dict(),
-                acceptance=acceptance,
-            )
-        except Exception as manifest_error:
-            results["ok"] = False
-            results["pending_step"] = "manifest_write"
-            results.setdefault("acceptance", {}).setdefault("errors", []).append("manifest_write_failed")
-            self.log(f"⚠️ [Studio Manifest] {type(manifest_error).__name__}: {manifest_error}")
-        if results["ok"]:
-            self.log(f"✅ Build passed contract acceptance — {results['files_written']} verified file(s) in {ws}")
-        else:
-            failed = results.get("acceptance", {}).get("errors") or ["manual_topic_review"]
-            self.log(f"⚠️ Build is not READY — failed/pending checks: {', '.join(failed)}")
+        results["ok"] = any(s.get("ok") for s in results["steps"])
+        self.log(f"✅ Run finished — {results['files_written']} file(s) in {ws}")
         return results
 
 

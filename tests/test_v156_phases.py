@@ -215,11 +215,11 @@ class HardwareTest(unittest.TestCase):
             self.assertIn("CUDA", hardware.mode_label())
         hardware._CACHE = None
 
-    def test_object_detector_uses_shared_hardware_session_factory(self):
+    def test_object_detector_uses_chain(self):
         src = (ROOT / "vision" / "object_detector.py").read_text(
             encoding="utf-8")
-        self.assertIn("from core.device.hardware import create_ort_session", src)
-        self.assertIn("create_ort_session(", src)
+        self.assertIn("from core.device.hardware import provider_chain", src)
+        self.assertIn("providers=provider_chain()", src)
         self.assertNotIn('providers=["CPUExecutionProvider"]', src)
 
     def test_requirements_ship_directml(self):

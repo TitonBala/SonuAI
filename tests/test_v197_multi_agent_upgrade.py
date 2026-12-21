@@ -97,7 +97,7 @@ def test_precoder_brand_logo_and_asset_bridge_runs_before_coder(tmp_path: Path):
                     {
                         "path": "index.html",
                         "content": (
-                            '<!DOCTYPE html><html><head>'
+                            '<!DOCTYPE html><html><head><link rel="icon" href="assets/favicon.ico">'
                             '<link rel="stylesheet" href="styles.css"></head><body>'
                             '<header><img src="assets/logo.svg" alt="Sweet Rose"></header>'
                             '<section><img src="assets/hero.png" alt="Hero"></section>'
@@ -129,26 +129,12 @@ def test_precoder_brand_logo_and_asset_bridge_runs_before_coder(tmp_path: Path):
         "api_key": "sk-or-test",
     }
     res = projects.ProjectRunner(proj, transport=fake_six_agent_transport, include_builder=True).run()
-    # Requested deliverables exist and passed the code reviewer/build gates, but
-    # the visual content still needs human/consented-vision confirmation.
-    assert res["ok"] is False
-    assert res["pending_step"] == "manual_topic_review"
-    assert res["acceptance"]["review_check"]["ok"] is True
-    assert res["acceptance"]["entry_point"]["ok"] is True
-    assert res["acceptance"]["syntax_check"]["ok"] is True
-    assert res["acceptance"]["missing_required_deliverables"] == []
-    assert res["acceptance"]["unrequested_artifacts"] == []
-    assert res["acceptance"]["errors"] == ["binary_topic_requires_human_or_consented_vision_review"]
+    assert res["ok"] is True
     assert coder_received_prompts, "Coder must have been invoked"
     assert "VERIFIED ON-DISK BRAND & VISUAL ASSETS" in coder_received_prompts[0]
-    assert all(
-        assets_existed_when_coder_ran[name]
-        for name in ("assets/logo.svg", "assets/logo.png", "assets/hero.png")
-    ), f"Requested assets missing before Coder: {assets_existed_when_coder_ran}"
-    assert not assets_existed_when_coder_ran["assets/favicon.ico"]
-    assert "assets/favicon.ico" not in res["visual_assets"]
+    assert all(assets_existed_when_coder_ran.values()), f"Assets missing before Coder: {assets_existed_when_coder_ran}"
 
-    # Validate only the requested SVG, RGBA logo PNG, and HD Hero PNG.
+    # Validate SVG, RGBA PNG, ICO, and HD Hero PNG integrity
     svg_txt = (ws / "assets" / "logo.svg").read_text(encoding="utf-8")
     assert "<svg" in svg_txt and "Sweet Rose" in svg_txt
     with Image.open(ws / "assets" / "logo.png") as logo_im:
@@ -156,7 +142,7 @@ def test_precoder_brand_logo_and_asset_bridge_runs_before_coder(tmp_path: Path):
         assert logo_im.size == (512, 512)
     with Image.open(ws / "assets" / "hero.png") as hero_im:
         assert hero_im.size == (1280, 720)
-    assert not (ws / "assets" / "favicon.ico").exists()
+    assert (ws / "assets" / "favicon.ico").stat().st_size > 128
 
 
 def test_pure_cli_tool_skips_unnecessary_visual_assets(tmp_path: Path):

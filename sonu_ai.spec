@@ -67,7 +67,7 @@ hiddenimports += [
     "core.studio.talking_avatar", "core.studio.runtime_verifier",
     "core.studio.worker_pool", "core.studio.dag_orchestrator",
     "core.studio.logo_engine", "core.studio.gpu_shader_engine",
-    "core.studio.agent_skill_packs", "core.studio.pdf_writer",
+    "core.studio.agent_skill_packs",
     "core.automation", "core.automation.self_healing_dom", "core.automation.uia_bridge", "core.automation.browser_tab_manager", "core.automation.task_supervisor",
     "core.automation.hidden_logic",
     "core.notifications", "core.notifications.social_memory_daemon",
@@ -87,7 +87,7 @@ for _pkg in (
     "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
-    "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf", "reportlab",
+    "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf",
     "youtube_transcript_api", "pytesseract",
 ):
     hiddenimports += _subs(_pkg)
@@ -127,7 +127,6 @@ datas += _data("openwakeword")   # wake-word resources
 datas += _data("mediapipe")      # MediaPipe graphs / task resources
 datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE
-datas += _data("reportlab")       # lazy local PDF rendering resources
 datas += _data("imageio_ffmpeg") # Bundled standalone FFmpeg binary for guaranteed video+audio muxing
 
 binaries = []

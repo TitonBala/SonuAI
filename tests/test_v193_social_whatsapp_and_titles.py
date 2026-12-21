@@ -90,14 +90,9 @@ def test_connected_apps_no_automation_flag_warning_and_universal_agent_title_bra
     assert fake_cdp.eval_js.called
 
 
-def test_social_agent_uses_google_vision_primary_and_groq_failover_plus_folder_files(tmp_path: Path, monkeypatch):
+def test_social_agent_uses_google_vision_primary_and_groq_failover_plus_folder_files(tmp_path: Path):
     import connected_apps as ca
     from core.studio import social_agent as sa
-    from core import privacy
-
-    # This integration path uploads the attached image to cloud vision only after
-    # the independent cloud_vision consent is explicitly granted.
-    monkeypatch.setattr(privacy, "is_enabled", lambda control: control == "cloud_vision")
 
     # Create an unedited photo in an external "Pictures" folder
     pic_dir = tmp_path / "Pictures"

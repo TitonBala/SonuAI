@@ -80,9 +80,9 @@ class ProjectsOpenRouterAndFreeLLMV160Test(unittest.TestCase):
         def fake_transport(url, payload, headers):
             stage = payload["messages"][0]["content"]
             if "PLANNER" in stage:
-                txt = "# Plan\n1. Create index.html for Demo App"
+                txt = "# Plan\n1. Create main.py"
             elif "CODER" in stage:
-                txt = json.dumps({"files": [{"path": "index.html", "content": "<!doctype html><title>Demo App</title><h1>Demo App</h1>"}]})
+                txt = json.dumps({"files": [{"path": "main.py", "content": "print('hello v1.6.0')\n"}]})
             elif "REVIEWER" in stage:
                 txt = "APPROVED"
             else:
@@ -105,7 +105,7 @@ class ProjectsOpenRouterAndFreeLLMV160Test(unittest.TestCase):
             res = projects.ProjectRunner(p, transport=fake_transport).run()
             self.assertTrue(res["ok"])
             self.assertGreaterEqual(res["files_written"], 1)
-            self.assertTrue((Path(td) / "index.html").exists())
+            self.assertTrue((Path(td) / "main.py").exists())
 
     def test_ui_project_run_does_not_check_missing_record_api_key(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")

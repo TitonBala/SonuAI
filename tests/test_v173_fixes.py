@@ -207,7 +207,7 @@ class SixAgentNonAbortAndCompanionAppV173Test(unittest.TestCase):
             completed_stages = [s["stage"] for s in res["steps"] if s.get("ok")]
             self.assertEqual(
                 completed_stages,
-                ["planner", "coder", "builder", "reviewer", "fixer", "reporter", "contract_acceptance"],
+                ["planner", "coder", "builder", "reviewer", "fixer", "reporter"],
             )
             self.assertTrue((ws / "index.html").is_file())
             self.assertTrue((ws / "sonuai_build_check.md").is_file())

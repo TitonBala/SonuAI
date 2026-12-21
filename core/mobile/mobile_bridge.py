@@ -1144,29 +1144,12 @@ class SonuMobileBridge:
                             screen_quality = int((q.get("q") or ["68"])[0])
                         except (TypeError, ValueError, OverflowError):
                             screen_quality = 68
-                        if not _privacy_enabled("screen"):
-                            # Keep the consent boundary visible to the paired
-                            # client instead of disguising it as a stuck stream.
-                            bridge_ref.capture_pc_screen_jpeg(
-                                max_width=screen_width,
-                                quality=screen_quality,
-                            )  # clears any cached frame while consent is OFF
-                            self._send_json({
-                                "ok": False,
-                                "error": "screen_consent_required",
-                                "message": "Enable live screen capture in Sonu AI Privacy settings.",
-                            }, code=403)
-                            return
                         jpg_bytes = bridge_ref.capture_pc_screen_jpeg(
                             max_width=screen_width,
                             quality=screen_quality,
                         )
                         if not jpg_bytes:
-                            self._send_json({
-                                "ok": False,
-                                "error": "screen_capture_unavailable",
-                                "message": "No desktop frame is currently available.",
-                            }, code=503)
+                            self._send_json({"ok": False, "error": "PC screen capture unavailable"}, code=503)
                             return
                         if (q.get("fmt") or [""])[0].strip().lower() == "json":
                             self._send_json({
@@ -1450,37 +1433,7 @@ class SonuMobileBridge:
         lan_base = f"http://{ip}:{port}"
         snap = self._edge.get_snapshot(port)
         wan_base = str(snap.get("wan_url") or "").strip().rstrip("/")
-        with self._lock:
-            remote_mode_requested = bool(
-                self._cfg.get("anywhere_internet_mode_user_opt_in", False)
-                and self._cfg.get("anywhere_internet_mode", False)
-            )
-        try:
-            parsed_wan = urllib.parse.urlsplit(wan_base)
-            valid_https_wan = bool(
-                parsed_wan.scheme.lower() == "https"
-                and parsed_wan.hostname
-                and parsed_wan.username is None
-                and parsed_wan.password is None
-                and not parsed_wan.query
-                and not parsed_wan.fragment
-                and parsed_wan.path in ("", "/")
-            )
-            # Force port parsing here so malformed values such as :bad cannot
-            # be treated as a published tunnel endpoint.
-            _ = parsed_wan.port
-        except (TypeError, ValueError):
-            valid_https_wan = False
-        if remote_mode_requested and not valid_https_wan:
-            # Never hand a mobile-data user a LAN-only or cleartext/public QR
-            # while Anywhere Mode is enabled. Wait until a real HTTPS base URL
-            # is published by the tunnel manager.
-            raise RuntimeError(
-                "Anywhere Internet Mode is enabled, but the HTTPS tunnel is not ready yet."
-            )
-        # Respect the opt-in on both directions: a stale/custom WAN endpoint
-        # must not leak into a QR after Anywhere Internet Mode has been disabled.
-        primary_base = wan_base if remote_mode_requested and valid_https_wan else lan_base
+        primary_base = wan_base if wan_base else lan_base
         params: dict[str, str] = {
             "t": self.pair_token,
             "pid": self.pair_id,

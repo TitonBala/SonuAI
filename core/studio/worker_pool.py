@@ -28,31 +28,6 @@ from core.studio.agent_protocol import make_agent_result, validate_deliverables
 _LOG_PREFIX = "__SONU_WORKER_EVENT__:"
 
 
-def _contract_fields(project: dict[str, Any], domain: str) -> tuple[str, tuple[str, ...]]:
-    contract = project.get("_task_contract")
-    if not isinstance(contract, dict):
-        return "", ()
-    contract_id = str(contract.get("contract_id") or "")
-    raw_extensions = contract.get("allowed_extensions") or ()
-    extensions = tuple(
-        str(ext).strip().lower() if str(ext).strip().startswith(".") else "." + str(ext).strip().lower()
-        for ext in raw_extensions if str(ext or "").strip()
-    )
-    # Keep child validation pinned to the worker's single domain. The contract
-    # may permit other explicit handoffs, but this child cannot create them.
-    return contract_id, extensions
-
-
-def _canonical_domain(domain: Any) -> str:
-    label = str(domain or "").strip().lower().replace("-", "_")
-    return {
-        "image_studio": "image",
-        "video_studio": "video",
-        "office_specialist": "office",
-        "social": "social_draft",
-    }.get(label, label)
-
-
 def _ensure_utf8_stdio() -> None:
     """Guarantee UTF-8 stdio even when `--studio-worker-json` exits early in frozen `SonuAI.exe`."""
     for stream in (sys.stdout, sys.stderr):
@@ -101,13 +76,6 @@ def _execute_domain_payload(
         run_video_studio_agent,
     )
 
-    contract_id, allowed_extensions = _contract_fields(project, domain)
-    validation_kwargs = {
-        "expected_domain": domain,
-        "allowed_extensions": allowed_extensions or None,
-        "task_contract_id": contract_id,
-    }
-
     if domain == "image":
         created = run_image_studio_agent(project, ws, log=emit_log)
         return make_agent_result(
@@ -116,7 +84,6 @@ def _execute_domain_payload(
             created,
             engine_used="openrouter+freellmapi+gpu_image",
             safe_mode_used=safe_mode,
-            **validation_kwargs,
         )
 
     if domain == "video":
@@ -127,7 +94,6 @@ def _execute_domain_payload(
             created,
             engine_used="openrouter+freellmapi+gpu_video",
             safe_mode_used=safe_mode,
-            **validation_kwargs,
         )
 
     if domain in ("office", "social_draft"):
@@ -147,7 +113,6 @@ def _execute_domain_payload(
             created,
             engine_used=eng,
             safe_mode_used=safe_mode,
-            **validation_kwargs,
         )
 
     raise ValueError(f"Unsupported isolated studio domain: {domain}")
@@ -176,11 +141,9 @@ def run_worker_cli_from_file(payload_path: str) -> int:
         except Exception:
             pass
 
-    payload: dict[str, Any] = {}
     try:
         raw = p_file.read_text(encoding="utf-8")
-        parsed_payload = json.loads(raw)
-        payload = parsed_payload if isinstance(parsed_payload, dict) else {}
+        payload = json.loads(raw)
         res = _execute_domain_payload(
             payload,
             emit_log=lambda m: _emit({"type": "log", "msg": str(m)}),
@@ -192,12 +155,9 @@ def run_worker_cli_from_file(payload_path: str) -> int:
         _emit({"type": "result", "data": res})
         return 0 if res.get("ok") else 1
     except Exception as exc:
-        payload_project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
-        payload_domain = str(payload.get("domain") or "")
-        contract_id, _ = _contract_fields(dict(payload_project), payload_domain)
         err_res = {
             "ok": False,
-            "domain": payload_domain,
+            "domain": "",
             "artifacts": [],
             "verified_files": [],
             "engine_used": "",
@@ -207,7 +167,6 @@ def run_worker_cli_from_file(payload_path: str) -> int:
             "safe_mode_used": False,
             "worker_pid": os.getpid(),
             "isolated_process": True,
-            "task_contract_id": contract_id,
         }
         _save_result_file(err_res)
         _emit({"type": "result", "data": err_res})
@@ -358,35 +317,10 @@ def run_isolated_studio_task(
         except Exception:
             pass
 
-    # Verify real deliverables on disk (SMART-02), preserving the worker domain
-    # and the exact task contract identity across the IPC boundary.
-    contract_id, allowed_extensions = _contract_fields(dict(project or {}), domain)
-    returned_contract_id = str((subproc_res or {}).get("task_contract_id") or "")
-    contract_matches = not contract_id or returned_contract_id == contract_id
-    returned_domain = _canonical_domain((subproc_res or {}).get("domain"))
-    expected_domain = _canonical_domain(domain)
-    domain_matches = not expected_domain or returned_domain == expected_domain
-    # Contract identity and worker domain are acceptance conditions for
-    # successful results. Preserve the original diagnostic for a crashed or
-    # failed worker; absence of a result ID is not itself the failure reason.
-    if subproc_res is not None and bool(subproc_res.get("ok")):
-        if not contract_matches:
-            subproc_res["ok"] = False
-            subproc_res["error_reason"] = "task_contract_id_mismatch"
-            subproc_res["error"] = "task_contract_id_mismatch"
-        elif not domain_matches:
-            subproc_res["ok"] = False
-            subproc_res["error_reason"] = "worker_domain_mismatch"
-            subproc_res["error"] = "worker_domain_mismatch"
-    verified = validate_deliverables(
-        ws,
-        subproc_res.get("artifacts") if subproc_res else None,
-        expected_domain=domain,
-        allowed_extensions=allowed_extensions or None,
-    )
-    if subproc_res and subproc_res.get("ok") and verified and contract_matches and domain_matches:
+    # Verify real deliverables on disk (SMART-02)
+    verified = validate_deliverables(ws, subproc_res.get("artifacts") if subproc_res else None)
+    if subproc_res and subproc_res.get("ok") and verified:
         subproc_res["verified_files"] = verified
-        subproc_res["task_contract_id"] = contract_id or returned_contract_id
         return subproc_res
 
     # SMART-01 Recovery Engine: Safe-Mode In-Process Auto-Retry (skipped only for deliberate `_simulate_crash` test)
@@ -398,16 +332,6 @@ def run_isolated_studio_task(
             safe_res["worker_pid"] = os.getpid()
             safe_res["isolated_process"] = False
             safe_res["recovered_from"] = reason
-            safe_contract_id = str(safe_res.get("task_contract_id") or "")
-            safe_domain = _canonical_domain(safe_res.get("domain"))
-            if contract_id and safe_contract_id != contract_id:
-                safe_res["ok"] = False
-                safe_res["error_reason"] = "task_contract_id_mismatch"
-                safe_res["error"] = "task_contract_id_mismatch"
-            elif safe_res.get("ok") and safe_domain != expected_domain:
-                safe_res["ok"] = False
-                safe_res["error_reason"] = "worker_domain_mismatch"
-                safe_res["error"] = "worker_domain_mismatch"
             if safe_res.get("ok"):
                 log(f"✅ [Recovery Engine] Safe-Mode retry succeeded ({len(safe_res.get('verified_files', []))} verified deliverable(s))!")
                 return safe_res

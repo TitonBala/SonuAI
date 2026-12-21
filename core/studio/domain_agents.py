@@ -144,41 +144,7 @@ def classify_primary_domain(project: dict) -> tuple[str, bool]:
     p_kind = str(project.get("project_kind") or project.get("app_kind") or "auto").strip().lower()
     title = str(project.get("title") or "").strip()
     intro = str(project.get("intro") or "").strip()
-    last_task = str(project.get("last_task") or project.get("task") or "").strip()
-    # An explicit scope switch in the newest user instruction supersedes stale
-    # project history (for example, "now only make a logo"). Ordinary update
-    # requests such as "add a logo to the website" retain the code domain.
-    if last_task and re.search(
-        r"(?i)(?:\bonly\b|\bjust\b|\binstead\b|\bforget\s+(?:the\s+)?(?:old|previous)\b|শুধু|এখন\s+শুধু|এবার\s+শুধু|পরিবর্তে)",
-        last_task,
-    ):
-        latest_intent = re.split(
-            r"(?i)[;:]\s*(?:no|without|not|never|don't|do\s+not)\b|,\s*(?:no|without|not|never|don't|do\s+not)\b",
-            last_task,
-            maxsplit=1,
-        )[0]
-        latest_intent = re.sub(
-            r"(?i)\b(?:no|without|not|never)\s+(?:a|an|the)?\s*(?:website|web\s*app|app|software|video|image|poster|logo|report|pdf|slides?)\b[^.;,]*",
-            " ",
-            latest_intent,
-        )
-        switched, switched_social = classify_primary_domain({
-            "title": latest_intent,
-            "intro": "",
-            "project_kind": "auto",
-            "files": [],
-        })
-        explicit_code = any(
-            marker in latest_intent.lower()
-            for marker in (
-                "website", "web app", "webapp", "app", "software", "desktop", "calculator",
-                "dashboard", "program", "script", "code", "ওয়েবসাইট", "সফটওয়্যার", "অ্যাপ",
-            )
-        )
-        if switched != "code" or explicit_code:
-            if switched in {"image", "video", "office", "social", "android_apk", "code"}:
-                return switched, switched_social
-    text = f"{title} {intro} {last_task}".lower()
+    text = f"{title} {intro}".lower()
     files = [str(f).lower() for f in (project.get("files") or [])]
 
     wants_social_handoff = any(
@@ -259,7 +225,7 @@ def classify_primary_domain(project: dict) -> tuple[str, bool]:
     # 5. Pure Office Document intent
     if any(
         kw in text for kw in (
-            ".docx", ".xlsx", ".pptx", "word document", "word report", "word file", "excel", "spreadsheet",
+            ".docx", ".xlsx", ".pptx", "word document", "excel", "spreadsheet",
             "powerpoint", "presentation", "pitch deck", "ডকুমেন্ট", "প্রেজেন্টেশন", "এক্সেল", "স্যালারি শিট", "হিসাব শিট",
             "प्रेजेंटेशन", "एक्सेल", "वर्ड डॉक्यूमेंट",
         )
@@ -336,13 +302,6 @@ def plan_creative_brief_with_thinker(
     ]
     if last_task:
         user_q_parts.append(f"Latest Priority User Command / Task (HIGHEST PRIORITY):\n{last_task}")
-    task_contract = project.get("_task_contract")
-    if isinstance(task_contract, dict):
-        try:
-            from core.studio.task_contract import format_contract_prompt
-            user_q_parts.append(format_contract_prompt(task_contract))
-        except Exception:
-            pass
     if vision_ref_summary:
         user_q_parts.append(f"Reference Image Visual Analysis (seen by Vision Agent):\n{vision_ref_summary}")
     user_q_parts.append(f"Wants Bengali Script: {wants_bangla}")
