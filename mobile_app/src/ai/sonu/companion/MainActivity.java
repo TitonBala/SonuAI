@@ -8,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -160,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
     private float pcScreenPanY = 0f;
     private ScaleGestureDetector pcScaleDetector;
     private TextView adbStatusTextView;
+    private TextView paymentGuardStatusView;
     private final AtomicBoolean pcStreamBusy = new AtomicBoolean(false);
     private boolean arrowHoldActive = false;
 
@@ -197,6 +199,7 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         CURRENT = this;
         IS_RESUMED = true;
+        refreshPaymentGuardStatus();
     }
 
     @Override
@@ -204,6 +207,15 @@ public class MainActivity extends AppCompatActivity {
         IS_RESUMED = false;
         arrowHoldActive = false;
         super.onPause();
+    }
+
+    private void refreshPaymentGuardStatus() {
+        if (paymentGuardStatusView == null) return;
+        boolean enabled = MobileAppSafety.hasUsageAccess(this);
+        paymentGuardStatusView.setText(enabled
+                ? "✅ Usage Access is enabled. Payment-app filtering is active; screen and app controls fail closed whenever the foreground app cannot be verified."
+                : "⚠️ Payment-app protection needs Usage Access. Until enabled, remote app, screen-read and touch controls fail closed. Only the current foreground app is checked; usage history is not stored.");
+        paymentGuardStatusView.setTextColor(Color.parseColor(enabled ? "#6EE7B7" : "#FDE68A"));
     }
 
     private void schedulePcScreenStream() {
@@ -1333,12 +1345,31 @@ public class MainActivity extends AppCompatActivity {
         addTwoButtons(permRow, btnEnableBg, btnOverlayPerm);
         assCard.addView(permRow);
 
-        Button btnSyncApps = makeActionButton("🔄 Sync All Installed Phone Apps to PC Memory", "#1E293B", v -> {
+        paymentGuardStatusView = new TextView(this);
+        paymentGuardStatusView.setTextSize(11.5f);
+        paymentGuardStatusView.setPadding(0, dp(6), 0, dp(4));
+        refreshPaymentGuardStatus();
+        assCard.addView(paymentGuardStatusView);
+
+        Button btnUsageAccess = makeActionButton("🛡 Configure Foreground Payment-App Guard", "#1E293B", v -> {
+            vibrateGentle();
+            try {
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+            } catch (Exception e) {
+                Toast.makeText(this, "Could not open Usage Access settings.", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams guardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        guardLp.topMargin = dp(5);
+        assCard.addView(btnUsageAccess, guardLp);
+
+        Button btnSyncApps = makeActionButton("🔄 Sync Eligible Installed Apps (Payment Apps Excluded)", "#1E293B", v -> {
             vibrateGentle();
             SonuBridgeService s = SonuBridgeService.INSTANCE;
             if (s != null) {
                 s.syncInstalledAppsToDesktopAsync(true);
-                Toast.makeText(this, "✅ Syncing all installed phone apps to SONU AI PC!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Syncing eligible apps. Payment and financial apps are filtered on the phone and PC.", Toast.LENGTH_LONG).show();
             }
         });
         LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(
@@ -1391,10 +1422,10 @@ public class MainActivity extends AppCompatActivity {
 
         // Card 2: Wireless Scroll & Touch Engine (100% Play-Protect Clean via Wireless Debugging)
         LinearLayout adbCard = makeCard("#1B1326", "#38BDF8");
-        adbCard.addView(makeSectionTitle("⚡ Full App Scroll & Touch (Wireless Pair)"));
+        adbCard.addView(makeSectionTitle("⚡ Eligible App Scroll & Touch (Payment Apps Blocked)"));
 
         adbStatusTextView = new TextView(this);
-        adbStatusTextView.setText("ℹ️ Pair Wireless Debugging once so SONU AI can scroll & tap inside TikTok, YouTube & any app.");
+        adbStatusTextView.setText("ℹ️ Pair Wireless Debugging for eligible apps. Payment and financial apps are blocked from discovery and remote screen control.");
         adbStatusTextView.setTextColor(Color.parseColor("#CBD5E1"));
         adbStatusTextView.setTextSize(11.2f);
         adbStatusTextView.setPadding(0, 0, 0, dp(8));
@@ -1543,7 +1574,7 @@ public class MainActivity extends AppCompatActivity {
                     final String serial = r.optString("serial", "Wireless ADB");
                     uiHandler.post(() -> {
                         if (adbStatusTextView != null) {
-                            adbStatusTextView.setText("✅ Full App Scroll & Touch Active (" + serial + ")");
+                            adbStatusTextView.setText("✅ Eligible App Scroll & Touch Active (Payment Apps Blocked, " + serial + ")");
                             adbStatusTextView.setTextColor(Color.parseColor("#6EE7B7"));
                         }
                     });
@@ -1574,6 +1605,7 @@ public class MainActivity extends AppCompatActivity {
             final String label = entry[0];
             final String pkg = entry[1];
             final String fallback = entry[2];
+            if (MobileAppSafety.isPaymentApp(pkg, label, ApplicationInfo.CATEGORY_UNDEFINED)) continue;
             if (!needle.isEmpty() && !label.toLowerCase().contains(needle) && !pkg.toLowerCase().contains(needle)) {
                 continue;
             }
@@ -3145,7 +3177,7 @@ public class MainActivity extends AppCompatActivity {
         boolean batOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         if (assistantSetupBadge != null) {
             if (batOk) {
-                assistantSetupBadge.setText("✅ Full Assistant Ready — Unrestricted Background Active · All 29 Apps, Camera & Zero-Interference Audio Online!");
+                assistantSetupBadge.setText("✅ Full Assistant Ready · 29 Flagship Apps · Payment Apps Blocked · Camera & Zero-Interference Audio Online!");
                 assistantSetupBadge.setTextColor(Color.parseColor("#6EE7B7"));
             } else {
                 assistantSetupBadge.setText("⚡ Tap '1. Unrestricted Battery' once so Realme/Android never pauses SONU AI in background.");

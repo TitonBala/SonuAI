@@ -157,6 +157,63 @@
     border-radius: 8px; font-size: 8px; color: var(--muted);
     display: none;
   }
+  .guide-dialog {
+    user-select: text;
+    width: min(1040px, calc(100vw - 28px));
+    height: min(800px, calc(100vh - 28px));
+    max-width: none; max-height: none; padding: 0; margin: auto;
+    overflow: hidden; color: var(--txt);
+    background: linear-gradient(145deg, rgba(18,12,37,0.99), rgba(5,9,22,0.99));
+    border: 1px solid var(--border-cyan); border-radius: 20px;
+    box-shadow: 0 24px 90px rgba(0,0,0,0.78), 0 0 34px rgba(56,189,248,0.13);
+  }
+  .guide-dialog::backdrop { background: rgba(2,2,10,0.82); backdrop-filter: blur(8px); }
+  .guide-shell { height: 100%; display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+  .guide-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    padding: 20px 22px 15px; border-bottom: 1px solid rgba(148,163,184,0.16);
+    background: radial-gradient(circle at 8% 0%, rgba(244,114,182,0.14), transparent 44%);
+  }
+  .guide-kicker { color: #7dd3fc; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+  .guide-head h2 { margin-top: 4px; color: #fff; font-size: clamp(18px,2vw,24px); line-height: 1.3; }
+  .guide-head p { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.55; max-width: 760px; }
+  .guide-close { flex: 0 0 auto; min-width: 38px; min-height: 36px; font-size: 15px; }
+  .guide-layout { min-height: 0; display: grid; grid-template-columns: 218px minmax(0,1fr); }
+  .guide-nav { padding: 13px 10px; overflow-y: auto; border-right: 1px solid rgba(148,163,184,0.14); }
+  .guide-nav button {
+    width: 100%; display: block; padding: 9px 10px; margin: 2px 0; text-align: left;
+    border: 1px solid transparent; border-radius: 9px; color: var(--dim);
+    background: transparent; cursor: pointer; font: inherit; font-size: 11px; line-height: 1.35;
+  }
+  .guide-nav button:hover { background: rgba(255,255,255,0.06); color: #fff; }
+  .guide-nav button[aria-current="page"] { color: #fbcfe8; background: rgba(244,114,182,0.12); border-color: rgba(244,114,182,0.28); }
+  .guide-content { min-height: 0; overflow: auto; padding: 22px clamp(16px,3vw,32px); scrollbar-color: rgba(56,189,248,.38) transparent; }
+  .guide-page[hidden] { display: none !important; }
+  .guide-page h3 { margin: 2px 0 9px; color: #fff; font-size: clamp(17px,2vw,22px); line-height: 1.4; }
+  .guide-page h4 { margin: 2px 0 6px; color: #f8fafc; font-size: 14px; line-height: 1.45; }
+  .guide-page p, .guide-page li { color: #cbd5e1; font-size: 12px; line-height: 1.75; }
+  .guide-page p + p { margin-top: 8px; }
+  .guide-hero { padding: 14px 16px; margin-bottom: 14px; border-radius: 13px; border: 1px solid rgba(56,189,248,0.24); background: linear-gradient(125deg,rgba(56,189,248,0.10),rgba(167,139,250,0.07)); }
+  .guide-chip { display: inline-flex; padding: 4px 8px; margin-bottom: 8px; border-radius: 999px; color: #fde68a; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.25); font-size: 9px; font-weight: 800; }
+  .guide-callout { padding: 12px 14px; margin: 12px 0; border-left: 3px solid var(--gold); border-radius: 8px; background: rgba(251,191,36,0.08); }
+  .guide-callout strong { display: block; margin-bottom: 4px; color: #fde68a; font-size: 12px; }
+  .guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 12px 0; }
+  .guide-card { min-width: 0; padding: 12px; border-radius: 11px; border: 1px solid rgba(148,163,184,0.16); background: rgba(255,255,255,0.035); }
+  .guide-card .guide-role { display: inline-block; margin-bottom: 6px; color: #7dd3fc; font-size: 9px; font-weight: 800; letter-spacing: .03em; }
+  .guide-card p { font-size: 11.5px; }
+  .guide-sequence { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; counter-reset: guide-step; }
+  .guide-sequence li { position: relative; min-height: 44px; padding: 9px 12px 9px 46px; border: 1px solid rgba(148,163,184,0.15); border-radius: 10px; background: rgba(255,255,255,0.035); counter-increment: guide-step; }
+  .guide-sequence li::before { content: counter(guide-step); position: absolute; left: 11px; top: 9px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px; color: #07111f; background: #7dd3fc; font-size: 11px; font-weight: 900; }
+  .guide-sequence strong { color: #fff; }
+  .guide-source { margin-top: 12px; color: #94a3b8; font: 10px/1.6 Consolas,monospace; overflow-wrap: anywhere; }
+  .guide-link { margin-top: 9px; padding: 5px 8px; color: #bae6fd; background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.22); border-radius: 7px; font: inherit; font-size: 10px; cursor: pointer; }
+  .guide-link:hover { background: rgba(56,189,248,0.16); }
+  .guide-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid rgba(148,163,184,0.16); background: rgba(0,0,0,0.2); }
+  .guide-progress { color: #94a3b8; font-size: 10px; }
+  .guide-foot-btns { display: flex; gap: 7px; }
+  .guide-foot .btn-ctrl { min-height: 34px; font-size: 11px; }
+  .guide-foot .btn-ctrl:disabled { opacity: .42; cursor: not-allowed; }
+  .guide-dialog button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
   @media (pointer: coarse) {
     .touch-hint { display: block; }
     .top-hud { right: 320px; }
@@ -165,6 +222,20 @@
     .spread-bar { right: 320px; }
     .tour-bar { right: 320px; }
     .inspector { width: 300px; }
+  }
+  @media (max-width: 700px) {
+    .guide-dialog { width: calc(100vw - 12px); height: calc(100vh - 12px); border-radius: 14px; }
+    .guide-shell { grid-template-rows: auto minmax(0,1fr) auto; }
+    .guide-head { padding: 14px 14px 11px; gap: 10px; }
+    .guide-head p { font-size: 11px; }
+    .guide-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+    .guide-nav { display: flex; gap: 5px; padding: 8px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid rgba(148,163,184,0.14); }
+    .guide-nav button { width: auto; min-width: max-content; margin: 0; padding: 8px 10px; }
+    .guide-content { padding: 14px; }
+    .guide-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
+    .guide-foot { flex-wrap: wrap; padding: 9px 12px; }
+    .guide-progress { width: 100%; }
+    .guide-foot-btns { width: 100%; justify-content: space-between; }
   }
 </style>
 </head>
@@ -176,20 +247,21 @@
     <div class="badge-3d"><div class="badge-3d-in">SONU AI<span>v2.7.6</span></div></div>
     <div>
       <div class="hud-title">SONU AI v2.7.6 — সোর্স-ম্যাপড ৭-লেয়ার ৩ডি সিস্টেম ম্যাপ</div>
-      <div class="hud-sub">Desktop runtime · Android companion · provider-backed AI · local storage/security · Studio tools — source snapshot, runtime-certified নয়</div>
+      <div class="hud-sub">ডেস্কটপ · Android companion · AI provider · local memory/security · Studio — source map, runtime-verified নয়</div>
     </div>
   </div>
   <div class="hud-stats">
-    <div class="hud-stat"><b id="statDecks">7</b> Layers</div>
-    <div class="hud-stat"><b id="statNodes">29</b> Components</div>
-    <div class="hud-stat"><b id="statEdges">41</b> Flows</div>
-    <div class="hud-stat"><b>2</b> Clients</div>
+    <div class="hud-stat"><b id="statDecks">7</b> স্তর</div>
+    <div class="hud-stat"><b id="statNodes">29</b> উপাদান</div>
+    <div class="hud-stat"><b id="statEdges">41</b> সম্পর্ক</div>
+    <div class="hud-stat"><b>2</b> client</div>
   </div>
   <div class="hud-ctrls">
-    <button class="btn-ctrl" id="btnIso">⟳ Iso</button>
-    <button class="btn-ctrl" id="btnFront">▢ Front</button>
-    <button class="btn-ctrl" id="btnTop">△ Top</button>
-    <button class="btn-ctrl" id="btnSpin">↻ Spin</button>
+    <button class="btn-ctrl" id="btnGuide" type="button" aria-haspopup="dialog" aria-controls="guideDialog">📘 সহজ বাংলা</button>
+    <button class="btn-ctrl" id="btnIso">⟳ আইসো</button>
+    <button class="btn-ctrl" id="btnFront">▢ সামনে</button>
+    <button class="btn-ctrl" id="btnTop">△ ওপর</button>
+    <button class="btn-ctrl" id="btnSpin">↻ ঘোরান</button>
   </div>
 </div>
 
@@ -209,7 +281,7 @@
 </div>
 
 <div class="spread-bar">
-  <label>Vertical Spread:</label>
+  <label>স্তরের ফাঁক:</label>
   <input type="range" id="rngSpread" min="50" max="150" value="106" />
   <span class="spread-val" id="spreadVal">106%</span>
 </div>
@@ -223,49 +295,217 @@
   <div class="insp-source-status" id="inspSourceStatus">SOURCE-MAPPED · runtime not certified</div>
   <div class="insp-zone" id="inspZone"></div>
   <div class="insp-section">
-    <div class="insp-label">Engine / Protocol</div>
+    <div class="insp-label">কাজের ইঞ্জিন / পদ্ধতি</div>
     <div class="insp-api" id="inspApi"></div>
   </div>
   <div class="insp-section">
-    <div class="insp-label">Summary</div>
+    <div class="insp-label">সহজ ব্যাখ্যা</div>
     <div class="insp-summary" id="inspSummary"></div>
   </div>
   <div class="insp-section">
-    <div class="insp-label">Input</div>
+    <div class="insp-label">কী পায়</div>
     <div class="insp-io"><b>→</b> <span id="inspInput"></span></div>
-    <div class="insp-label" style="margin-top:6px">Output</div>
+    <div class="insp-label" style="margin-top:6px">কী দেয়</div>
     <div class="insp-io"><b>←</b> <span id="inspOutput"></span></div>
   </div>
   <div class="insp-section">
-    <div class="insp-label">Key Features</div>
+    <div class="insp-label">মূল বৈশিষ্ট্য</div>
     <div class="pills" id="inspPills"></div>
   </div>
   <div class="insp-section">
-    <div class="insp-label">Details</div>
+    <div class="insp-label">বিশেষ নোট</div>
     <ul class="bullets" id="inspBullets"></ul>
   </div>
   <div class="insp-section">
-    <div class="insp-label">Source Files</div>
+    <div class="insp-label">সংশ্লিষ্ট সোর্স ফাইল</div>
     <div id="inspFiles" style="display:flex;flex-wrap:wrap;gap:3px;"></div>
   </div>
 </div>
 
 <div class="tour-bar">
   <div class="tour-counter" id="tourCounter">ধাপ ০/১২</div>
-  <div class="tour-msg" id="tourMsg">Drag to orbit · Click a node to inspect · Use arrow keys for tour</div>
+  <div class="tour-msg" id="tourMsg">৩ডি ঘোরাতে টানুন · নোডে ক্লিক করলে বিস্তারিত · বোতামে ধাপে ধাপে দেখুন</div>
   <div class="tour-btns">
-    <button class="btn-ctrl" id="btnPrev">◀ Prev</button>
-    <button class="btn-ctrl" id="btnNext">Next ▶</button>
-    <button class="btn-ctrl" id="btnPlayTour">▶ ধাপে ধাপে ট্যুর (১২ ধাপ)</button>
+    <button class="btn-ctrl" id="btnPrev">◀ আগের</button>
+    <button class="btn-ctrl" id="btnNext">পরের ▶</button>
+    <button class="btn-ctrl" id="btnPlayTour">▶ ১২ ধাপের ট্যুর</button>
   </div>
 </div>
 
-<div class="touch-hint">👆 Drag · ✌️ Pinch to zoom</div>
+<div class="touch-hint">👆 টানুন · ✌️ জুম</div>
+
+<dialog class="guide-dialog" id="guideDialog" aria-labelledby="guideTitle" aria-describedby="guideIntro">
+  <div class="guide-shell">
+    <header class="guide-head">
+      <div>
+        <div class="guide-kicker">SONU AI v2.7.6 · সহজ বাংলা walkthrough</div>
+        <h2 id="guideTitle">পুরো সিস্টেম—সহজ ভাষায়</h2>
+        <p id="guideIntro">চ্যাট, এজেন্ট, Vision, Voice ও Memory কীভাবে যুক্ত—ধাপে ধাপে দেখুন। প্রতিটি পাতার সোর্স নোড খুলে 3D মানচিত্রের সঙ্গে মিলিয়ে নিতে পারবেন।</p>
+      </div>
+      <button class="btn-ctrl guide-close" id="btnGuideClose" type="button" aria-label="গাইড বন্ধ করুন">✕</button>
+    </header>
+    <div class="guide-layout">
+      <nav class="guide-nav" aria-label="বাংলা গাইডের অধ্যায়">
+        <button type="button" data-guide-target="overview" aria-current="page">১ · এক নজরে</button>
+        <button type="button" data-guide-target="journey">২ · একটি অনুরোধের পথ</button>
+        <button type="button" data-guide-target="agents">৩ · কোন এজেন্ট কী?</button>
+        <button type="button" data-guide-target="studio">৪ · Studio-র ৬ role</button>
+        <button type="button" data-guide-target="project">৫ · Project-এর ৬ ধাপ</button>
+        <button type="button" data-guide-target="vision">৬ · Vision</button>
+        <button type="button" data-guide-target="voice">৭ · Voice</button>
+        <button type="button" data-guide-target="memory">৮ · Memory</button>
+        <button type="button" data-guide-target="limits">৯ · কী যাচাই বাকি?</button>
+      </nav>
+      <div class="guide-content" id="guideContent" tabindex="0">
+        <section class="guide-page" data-guide-page="overview" aria-labelledby="guideOverviewTitle">
+          <div class="guide-hero">
+            <span class="guide-chip">৭ স্তর · ২৯ উপাদান · ৪১ সোর্স-সম্পর্ক</span>
+            <h3 id="guideOverviewTitle">SonuAI একটিমাত্র “এজেন্ট” নয়—কয়েকটি কাজের পথের সমন্বয়।</h3>
+            <p>ডেস্কটপের কথোপকথন, টুল চালানো, Vision, Android companion, Memory এবং Studio/Project workflow আলাদা অংশ। অনুরোধ অনুযায়ী এদের কিছু অংশ ব্যবহার হয়; প্রতিটি অনুরোধে সব স্তর একসঙ্গে চলে না।</p>
+          </div>
+          <div class="guide-callout"><strong>3D রেখাগুলো কী বোঝায়?</strong><p>কোন source ফাইল কোন অংশের মালিক বা কোথায় তথ্য যাওয়ার কথা—তা বোঝায়। এগুলো live event, সফল tool call, বা বাস্তব ডিভাইসে feature পাস করার প্রমাণ নয়।</p></div>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">কথোপকথন</span><h4>ডেস্কটপ সহকারী</h4><p>কথা/লেখা নেয়, উত্তর দেয়, অথবা দরকার হলে অনুমোদিত tool চালায়।</p><button class="guide-link" type="button" data-guide-node="desktop_agent">3D-তে দেখুন →</button></article>
+            <article class="guide-card"><span class="guide-role">কাজ তৈরি</span><h4>Studio ও Project দল</h4><p>ছবি, ভিডিও, নথি, সামাজিক খসড়া বা software project—কাজের ধরন অনুযায়ী আলাদা পথ বেছে নেয়।</p><button class="guide-link" type="button" data-guide-node="studio_dispatch">3D-তে দেখুন →</button></article>
+            <article class="guide-card"><span class="guide-role">ইনপুট</span><h4>Vision ও Voice</h4><p>ক্যামেরা/স্ক্রিন/মাইক্রোফোন ব্যবহার অনুমতি, সংযোগ, provider ও device-এর ওপর নির্ভরশীল।</p><button class="guide-link" type="button" data-guide-node="vision_system">Vision নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">প্রসঙ্গ</span><h4>লোকাল Memory</h4><p>সেভ করা তথ্য ও অনুমতিপ্রাপ্ত পুরোনো পর্যবেক্ষণ কথোপকথনে সহায়তা করতে পারে; cloud পাঠানো আলাদা নিয়ন্ত্রণ।</p><button class="guide-link" type="button" data-guide-node="memory_manager">Memory নোড →</button></article>
+          </div>
+          <div class="guide-source">প্রধান সোর্স: `main.py`, `agent/`, `core/vision/`, `memory/`, `core/studio/`, `projects.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="journey" aria-labelledby="guideJourneyTitle" hidden>
+          <h3 id="guideJourneyTitle">একটি অনুরোধ সাধারণত এভাবে এগোয়</h3>
+          <p>সহজ প্রশ্নে মাঝের কয়েকটি ধাপ বাদ যেতে পারে। Tool বা ডিভাইস লাগলে পথটি লম্বা হয়।</p>
+          <ol class="guide-sequence">
+            <li><strong>আপনি বলেন বা লেখেন।</strong> ডেস্কটপে text/mic; paired Android-এও audio বা action আসতে পারে।</li>
+            <li><strong>প্রয়োজনীয় অনুমতি দেখা হয়।</strong> Mic, screen, camera, cloud-vision এবং cloud-memory আলাদা setting; একটির অনুমতি অন্যটির অনুমতি নয়।</li>
+            <li><strong>প্রাসঙ্গিক context যোগ হতে পারে।</strong> Session/profile ও কেবল অনুমোদিত Memory—সব সময় পুরো ইতিহাস নয়।</li>
+            <li><strong>AI উত্তর বানায় বা tool চায়।</strong> সাধারণ উত্তর হলে tool চালানোর দরকার নেই; tool চাইলে নাম ও arguments আসে।</li>
+            <li><strong>Tool gate পরীক্ষা করে।</strong> Loop guard, ঝুঁকি, consent এবং কিছু outbound action-এর social gate প্রয়োগ হয়; ঝুঁকিপূর্ণ কাজে approval লাগতে পারে।</li>
+            <li><strong>নির্বাচিত handler কাজ করে।</strong> File, app, web, Vision, mobile control, Memory বা Studio—যে tool চাওয়া হয়েছে সেটিই।</li>
+            <li><strong>ফল ফিরে আসে।</strong> তা chat/voice-এ দেখানো বা বলা হয়; automatic memory extraction আলাদা opt-in ছাড়া চালানোর কথা নয়।</li>
+          </ol>
+          <div class="guide-callout"><strong>মনে রাখুন</strong><p>Provider key/network, operating-system permission, optional package, file input বা Android device না থাকলে সংশ্লিষ্ট পথ থামতে বা ব্যর্থ হতে পারে। Source-এ path থাকা মানেই প্রতিবার সফল হওয়া নয়।</p></div>
+          <button class="guide-link" type="button" data-guide-node="task_supervisor">Tool ও safety নোড 3D-তে দেখুন →</button>
+        </section>
+
+        <section class="guide-page" data-guide-page="agents" aria-labelledby="guideAgentsTitle" hidden>
+          <h3 id="guideAgentsTitle">“এজেন্ট” নামে আলাদা তিনটি জিনিস আছে</h3>
+          <p>এগুলোকে একটি বড়, সব সময় চলা agent team ভাবলে ভুল হবে। কাজের ধরন অনুযায়ী আলাদা workflow শুরু হয়।</p>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">১ · LIVE CHAT / VOICE</span><h4>কথোপকথনের AI</h4><p>`main.py`-র Gemini Live session audio/text নেয়। মডেল সরাসরি উত্তর দিতে পারে, অথবা tool call পাঠাতে পারে। প্রতিটি সাধারণ কথোপকথন `agent/planner.py`-র বহু-ধাপের plan চালায় না।</p><button class="guide-link" type="button" data-guide-node="voice_session">Session নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">২ · TASK PLANNER + EXECUTOR</span><h4>আলাদা লক্ষ্যভিত্তিক কাজ</h4><p>`create_plan()` লক্ষ্যকে tool-এর ধাপে ভাঙে; `AgentExecutor` ধাপগুলো একে একে চালায়, ফল দেখে সীমিত retry/replan করতে পারে। Software project হলে এটি `projects.py`-র Project Team-এ পাঠায়।</p><button class="guide-link" type="button" data-guide-node="desktop_agent">Planner/Executor নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">৩ · RECURRING TASK</span><h4>Task Supervisor</h4><p>আপনি পুনরাবৃত্ত কাজ চাইলে তার নির্দিষ্ট interval-এ heartbeat, ফল যাচাই ও stop/retry path চলে। এটি নিজে থেকে সব সময় screen/email দেখে এমন general observer নয়।</p><button class="guide-link" type="button" data-guide-node="task_supervisor">Supervisor নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">৪ · SPECIALIST WORKFLOW</span><h4>Studio / Project roles</h4><p>ছবি, ভিডিও, নথি, social draft বা code-এর জন্য আলাদা route ও role config আছে। পরের দুই অধ্যায়ে তাদের কাজ আলাদা করে দেখানো হয়েছে।</p><button class="guide-link" type="button" data-guide-node="project_planner">Project নোড →</button></article>
+          </div>
+          <div class="guide-callout"><strong>সিকোয়েন্সের ধরন</strong><p>Project team সাধারণত ধারাবাহিক handoff করে—এক ধাপের output পরের ধাপ পায়। এগুলো একসঙ্গে স্বাধীনভাবে কাজ করছে, এমন ধরে নেবেন না।</p></div>
+        </section>
+
+        <section class="guide-page" data-guide-page="studio" aria-labelledby="guideStudioTitle" hidden>
+          <h3 id="guideStudioTitle">Studio-র ছয়টি domain role</h3>
+          <p>`core/studio/domain_agents.py`-তে role configuration আছে। Project-এর primary domain বেছে নেওয়ার পর প্রাসঙ্গিক specialist path চলে; ছয়জন সব project-এ একসঙ্গে সক্রিয় নয়।</p>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">THINKER · পরিকল্পনা</span><h4>Brief সাজায়</h4><p>`classify_primary_domain()` source-এ project-এর domain বেছে দেয়। Image/video পথে `plan_creative_brief_with_thinker()` mood, headline বা scene brief বানাতে পারে; config-এ “master router” লেখা থাকলেও প্রতিটি route-এ আলাদা LLM router চলে—এমন নয়।</p><button class="guide-link" type="button" data-guide-node="project_planner">Planner নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">IMAGE · ছবি</span><h4>ছবি তৈরি/সম্পাদনা</h4><p>Image request-এ `run_image_studio_agent()` চলে। Reference, local image processing ও configured provider ব্যবহার হতে পারে; GPU/native dependency এবং output quality আলাদা করে পরীক্ষা দরকার।</p><button class="guide-link" type="button" data-guide-node="image_tools">Image নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">VIDEO · ভিডিও</span><h4>Scene থেকে render</h4><p>`run_video_studio_agent()` video brief/storyboard থেকে media output-এর পথে যায়। FFmpeg, codec, audio, provider ও hardware না মিললে render নাও হতে পারে।</p><button class="guide-link" type="button" data-guide-node="media_export">Media নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">CODER · SOFTWARE</span><h4>Project Team-এ handoff</h4><p>Website/app/software request code domain-এ গেলে ProjectRunner-এর Planner → Coder → Builder → Reviewer → Fixer → Reporter workflow ব্যবহৃত হয়।</p><button class="guide-link" type="button" data-guide-node="code_generation">Coder নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">OFFICE · নথি</span><h4>Word / Excel / Slides</h4><p>Office request document-specific workflow-এ যায়। Output তৈরি হওয়া এবং ফাইলটি ঠিক/সম্পূর্ণ হওয়া আলাদা যাচাইয়ের বিষয়।</p><button class="guide-link" type="button" data-guide-node="office_builder">Office নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">SOCIAL · পোস্ট/খসড়া</span><h4>Copy ও campaign draft</h4><p>Caption, hashtag বা media package প্রস্তুত হতে পারে। বাস্তবে message/post পাঠানো আলাদা outbound action; risk/consent gate ছাড়া diagram-কে publish success ধরে না।</p><button class="guide-link" type="button" data-guide-node="social_workflow">Social নোড →</button></article>
+          </div>
+          <div class="guide-callout"><strong>একটি domain-কে অগ্রাধিকার</strong><p>Image/video request-এ অপ্রয়োজনীয় code/video agent না চালানোর isolation rule আছে। Social handoff কেবল স্পষ্ট অনুরোধে নির্দিষ্ট media/doc path-এর পরে যুক্ত হয়; DAG-এর দ্বিতীয় ধাপও স্বয়ংক্রিয় publish নয়।</p></div>
+          <div class="guide-source">সোর্স: `core/studio/domain_agents.py`, `core/studio/dag_orchestrator.py`, `core/studio/media_apk_engine.py`, `core/studio/social_agent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="project" aria-labelledby="guideProjectTitle" hidden>
+          <h3 id="guideProjectTitle">Software project-এর ছয়টি ধারাবাহিক handoff</h3>
+          <p>`projects.py`-র ProjectRunner code project-এর জন্য role-গুলো একে একে চালায়। Live production path-এ Builder-সহ ছয় ধাপ থাকে; test/mock path ছোট হতে পারে।</p>
+          <ol class="guide-sequence">
+            <li><strong>Planner</strong> — brief, reference ও toolchain দেখে plan/team contract তৈরি করে।</li>
+            <li><strong>Coder</strong> — plan ও contract মেনে workspace-এ project-এর file লেখে বা update করে।</li>
+            <li><strong>Builder</strong> — syntax, toolchain ও asset checks করে; APK path হলে package build করতে পারে। System command-এর ক্ষেত্রে permission gate প্রযোজ্য।</li>
+            <li><strong>Reviewer</strong> — actual files ও Builder-এর ফল দেখে defect/সংশোধনের নির্দেশ দেয়।</li>
+            <li><strong>Fixer</strong> — finding থাকলে পরিবর্তন করে এবং verification আবার চালায়; আগেই approved ও syntax ঠিক হলে skip হতে পারে।</li>
+            <li><strong>Reporter</strong> — summary, README/launcher বা manifest তৈরি করে এবং handoff জানায়।</li>
+          </ol>
+          <div class="guide-callout"><strong>এর মানে “সব build নিশ্চিত সফল” নয়</strong><p>Stage success provider, parser, installed compiler, permissions ও file validation-এর ওপর নির্ভর করে। Syntax check পাস করলেও app-এর end-to-end behavior প্রমাণ হয় না; output আলাদা চালিয়ে দেখতে হয়।</p></div>
+          <div class="guide-callout"><strong>আরও role-এর নাম দেখলে গুলিয়ে ফেলবেন না</strong><p>`projects.py`-র `UNIVERSAL_STUDIO_TEAM_SPECS`-এ Planner, Researcher, Coder, Media Artist, Video Producer, Builder, Reviewer, Fixer ও Reporter—৯টি role description আছে। এটি নিজে ProjectRunner-এর ৯-ধাপের execution নয়; বাস্তব code path `_AGENTS_SIX` বা ছোট test path চালায়। Chief Researcher আলাদা optional pre-step; image/video specialist-ও আলাদা domain route।</p></div>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">BEFORE / OPTIONAL</span><h4>Research + visual assets</h4><p>কিছু live run-এ Chief Researcher brief/demo blueprint যোগ করে; asset bridge-ও কাজে লাগতে পারে। এগুলো ছয়টি serial role-এর সঙ্গে গুলিয়ে ফেলবেন না।</p><button class="guide-link" type="button" data-guide-node="asset_bridge">Asset bridge →</button></article>
+            <article class="guide-card"><span class="guide-role">AFTER / CONDITIONAL</span><h4>আরও যাচাই</h4><p>সঠিক workspace, expected file/domain এবং বাস্তব run—প্রতিটির জন্য আলাদা acceptance দরকার। Manifest লেখা নিজে থেকেই deliverable সঠিক প্রমাণ করে না।</p><button class="guide-link" type="button" data-guide-node="build_verifier">Verifier নোড →</button></article>
+          </div>
+          <div class="guide-source">সোর্স: `projects.py` (`ProjectRunner`, `_AGENTS_SIX`), `core/studio/agent_protocol.py`, `core/studio/runtime_verifier.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="vision" aria-labelledby="guideVisionTitle" hidden>
+          <h3 id="guideVisionTitle">Vision: আগে অনুমতি, তারপর দেখা/বোঝা</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">১ · ইনপুট</span><h4>Camera, screen বা image</h4><p>Camera broker, screen feed বা user-provided image থেকে frame আসে। কোন source ব্যবহার হবে তা request ও permission-এর ওপর নির্ভর করে।</p></article>
+            <article class="guide-card"><span class="guide-role">২ · ব্যাখ্যা</span><h4>OCR / vision model</h4><p>OCR optional adapter; image interpretation local বা provider-backed হতে পারে। Provider-এ image পাঠানোর আগে সংশ্লিষ্ট cloud-vision consent recheck করা হয়।</p></article>
+            <article class="guide-card"><span class="guide-role">৩ · ফল</span><h4>Tool বা project-এ ফেরত</h4><p>Detected text/visual summary কোনো tool result, assistant context বা অনুমতিপ্রাপ্ত Studio reference হতে পারে—প্রতিটি path একই নয়।</p></article>
+          </div>
+          <div class="guide-callout"><strong>গুরুত্বপূর্ণ source caveat</strong><p>এই checkout-এর conditional supervisor OCR-stop path `read_screen_text()` খোঁজে, কিন্তু public OCR API হলো `OCREngine.extract(frame)`। তাই ওই নির্দিষ্ট stop branch source API-র সঙ্গে মেলে না; Vision module থাকলেই ওই integration কাজ করছে বলা যায় না।</p></div>
+          <p>Camera, screen এবং cloud-vision-কে আলাদা অনুমতি হিসেবে ধরুন। Optional Tesseract/native library, provider key ও real device ছাড়া OCR বা multimodal ফল নিশ্চিত নয়।</p>
+          <button class="guide-link" type="button" data-guide-node="vision_system">Capture/OCR নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="vision_toolchain">Vision toolchain নোড →</button>
+          <div class="guide-source">সোর্স: `core/vision/camera_broker.py`, `core/vision/screen_feed.py`, `vision/ocr_engine.py`, `vision/multimodal.py`, `core/privacy/consent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="voice" aria-labelledby="guideVoiceTitle" hidden>
+          <h3 id="guideVoiceTitle">Voice: মাইক্রোফোন থেকে উত্তর-অডিও</h3>
+          <ol class="guide-sequence">
+            <li><strong>Desktop mic বা paired Android</strong> থেকে audio আসে। Mic permission/consent বন্ধ থাকলে capture হওয়ার কথা নয়।</li>
+            <li><strong>Android হলে</strong> companion service PCM audio-কে network-aware WebSocket batch-এ পাঠায়; এটি এক fixed-size chunk নয়।</li>
+            <li><strong>Desktop live session</strong> provider session-এ audio/text পাঠায়; session reconnect/park state `core/session/fsm.py`-তে track হয়।</li>
+            <li><strong>উত্তর</strong> audio stream ও text/transcript UI-তে ফিরতে পারে; tool চাইলে একই session tool handler-এর ফলও পায়।</li>
+          </ol>
+          <div class="guide-callout"><strong>যা এই map প্রমাণ করে না</strong><p>বাস্তব mic quality, latency, dual-device arbitration, wake-word readiness বা Android pairing success। এগুলোর জন্য provider/network setup, permissions, app install ও real-device test দরকার।</p></div>
+          <button class="guide-link" type="button" data-guide-node="voice_session">Desktop session নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="mobile_audio">Android audio নোড →</button>
+          <div class="guide-source">সোর্স: `main.py`, `core/session/fsm.py`, `core/mobile/mobile_bridge.py`, `SonuBridgeService.java`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="memory" aria-labelledby="guideMemoryTitle" hidden>
+          <h3 id="guideMemoryTitle">Memory: local রাখার পথ, cloud পাঠানোর আলাদা পথ</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">LOCAL PROFILE</span><h4>সেভ করা তথ্য</h4><p>Explicit save/forget/clear local JSON/SQLite record বদলায়। Cloud-assisted recall বা prompt-এ personal fact ফেরত দিতে Cloud memory অনুমতি আলাদা করে লাগে।</p></article>
+            <article class="guide-card"><span class="guide-role">LIFELONG STORE</span><h4>SQLite + search</h4><p>দীর্ঘমেয়াদি facts/search local SQLite ও FTS path-এ থাকে। Optional remote embedding বা provider extraction-এর জন্য cloud-memory opt-in লাগে।</p></article>
+            <article class="guide-card"><span class="guide-role">MOBILE OBSERVATION</span><h4>সময়-চিহ্নসহ পুরোনো context</h4><p>অনুমতিপ্রাপ্ত mobile summary memory-তে গেলে তা timestamped historical context—এটি live screen দেখা বা সব সময় নজরদারি নয়।</p></article>
+            <article class="guide-card"><span class="guide-role">AUTOMATIC EXTRACTION</span><h4>দুটি consent দরকার</h4><p>Automatic conversation fact extraction path-এ local memory ও cloud memory—দুটিই enabled থাকা এবং processing চলাকালে consent বহাল থাকা দরকার।</p></article>
+          </div>
+          <div class="guide-callout"><strong>Privacy সীমা</strong><p>Local default মানে DPAPI-সুরক্ষিত storage সব OS-এ আছে—এমন নয়। At-rest encryption ও secure erasure এখনো আলাদা সিদ্ধান্ত/যাচাইয়ের বিষয়। Explicit forget-এর পর পুরোনো snapshot invalidation আছে; নতুন snapshot তৈরি best-effort।</p></div>
+          <button class="guide-link" type="button" data-guide-node="memory_manager">Memory manager নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="lifelong_memory">Lifelong store নোড →</button>
+          <div class="guide-source">সোর্স: `main.py`, `memory/memory_manager.py`, `memory/lifelong_engine.py`, `core/mobile/mobile_memory_ingestor.py`, `core/privacy/consent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="limits" aria-labelledby="guideLimitsTitle" hidden>
+          <h3 id="guideLimitsTitle">Source-এ থাকা আর চালিয়ে পাস করা—দুইটি আলাদা কথা</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">SOURCE MAP</span><h4>কী দেখায়</h4><p>কোডে কোন module, route, consent check, agent role বা handoff সংজ্ঞায়িত আছে—এবং এই diagram-এর আনুমানিক data flow।</p></article>
+            <article class="guide-card"><span class="guide-role">RUNTIME ACCEPTANCE</span><h4>কী আলাদা করে চালাতে হবে</h4><p>Provider/API, Windows mic/camera, GPU/FFmpeg, Android APK/pairing, filesystem permission, real project launch ও social outbound action।</p></article>
+          </div>
+          <div class="guide-callout"><strong>এই HTML-এর দাবি</strong><p>এটি source-mapped 3D architecture ও walkthrough। এটি live telemetry নয়, প্রতিটি agent/provider route-এর integration test নয়, এবং v2.7.6 release/device certification-ও নয়।</p></div>
+          <p>Map-এ দেখানো verifier নিজেও সব ধরনের end-to-end test নয়। বিশেষ করে build pass, agent-এর “approved” লেখা বা manifest তৈরি—কোনোটিই একা app-এর ব্যবহারযোগ্যতা প্রমাণ করে না।</p>
+          <button class="guide-link" type="button" data-guide-node="security_packaging">Security/packaging নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="build_verifier">Build verifier নোড →</button>
+          <div class="guide-source">বড় finding বা acceptance status-এর জন্য source tree এবং `docs/SONUAI_V2.7.6_STATUS.md` মিলিয়ে দেখুন।</div>
+        </section>
+      </div>
+    </div>
+    <footer class="guide-foot">
+      <div class="guide-progress" id="guideProgress" aria-live="polite">অধ্যায় ১/৯</div>
+      <div class="guide-foot-btns">
+        <button class="btn-ctrl" id="btnGuidePrev" type="button">← আগের অংশ</button>
+        <button class="btn-ctrl" id="btnGuideNext" type="button">পরের অংশ →</button>
+      </div>
+    </footer>
+  </div>
+</dialog>
 
 <script>
 // ============================================================================
 //  SONU AI v2.7.6 — Interactive Volumetric 3D Source Map
-//  7 architecture layers · 29 source-mapped components · 40 directional links
+//  7 architecture layers · 29 source-mapped components · 41 directional links
 //  Relationships describe source ownership/data flow, not runtime acceptance.
 //  Scenario Filter · Spread Slider · Camera Momentum · Related Highlight ·
 //  Depth Fog · Touch Gestures · Platform 3D Thickness
@@ -469,16 +709,16 @@ const NODES = [
   // LAYER +1: Desktop application runtime, tool dispatch, and studio routing
   { id: "desktop_agent", badge: "🧠 DESKTOP AGENT", sourceMappedHighlight: false, shape: "crystal",
     zone: "LAYER +1 · Desktop Planner, Tool Schema & Provider Router",
-    label: "Desktop Planner & Providers", sub: "Prompt/context → planned tools → shared dispatch",
+    label: "Desktop Planner & Providers", sub: "Live chat/tool calls + separate task planner",
     tokenCost: "Provider-dependent",
     apiModel: "`main.py` + `agent/planner.py` + `agent/executor.py` + `providers.py`",
     color: "#a78bfa", pos: { x: -328, y: 72, z: -12 }, size: { w: 68, h: 40, d: 52 },
     scenarios: ["all"],
     inputTxt: "User goal, session context, enabled tools and saved memory",
-    outputTxt: "Provider response or planned tool calls routed through application handlers",
+    outputTxt: "Live-session answer/tool call; separate planner/executor task results",
     pills: ["Tool Schema", "Provider Routing", "Agent Executor", "Calls May Be Remote"],
     files: ["main.py", "agent/planner.py", "agent/executor.py", "providers.py", "api_keys.py", "ui.py", "core/ui/chat_style.py", "user_profile.py"],
-    summary: "Desktop app main loop, planner, executor, providers ও API-key manager মূল runtime path। Rose chat transcript-এ profile-persisted `Aa` typography/spacing/bubble controls আছে; accent colors existing Rose palette থেকেই derive হয়। Model request data provider অনুযায়ী network-এ যেতে পারে; latency/cost/fallback source ও credentials-এর ওপর নির্ভর করে।",
+    summary: "Desktop live conversation path `main.py`-তে session খুলে উত্তর বা tool call সামলায়; `agent/planner.py` + `agent/executor.py` আলাদা লক্ষ্যভিত্তিক task path, আর software project গেলে `projects.py`-র ProjectRunner চলে। Tool handler-এ যাওয়ার আগে loop/risk/consent checks প্রযোজ্য। Provider, credential ও network অনুযায়ী request remote হতে পারে; `Aa` chat style profile-এ সংরক্ষিত।",
     bullets: [
       "Planner prompt-এর নিষেধ ও examples-এ conflict আছে; audit report-এ exact source lines ও impact আছে।",
       "Chat customizer timestamp ও speaker-badge options-ও profile-এ রাখে; Tk UI rendering এই environment-এ চালানো হয়নি।",
@@ -555,9 +795,9 @@ const NODES = [
   },
 
   // LAYER 0: Project creation, verification and reporting roles
-  { id: "project_planner", badge: "🔬 PROJECT PLAN", sourceMappedHighlight: false, shape: "crystal",
+  { id: "project_planner", badge: "1 · PLANNER", sourceMappedHighlight: false, shape: "crystal",
     zone: "LAYER 0 · Project Manager & Planning Handoff",
-    label: "Project Planner", sub: "Goal · project record · optional specialist plan",
+    label: "Project Planner", sub: "Brief · references · team contract",
     tokenCost: "Provider-dependent",
     apiModel: "`projects.py` + `core/studio/chief_researcher.py` + `core/studio/domain_agents.py`",
     color: "#fbbf24", pos: { x: -250, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
@@ -589,9 +829,9 @@ const NODES = [
       "Generated asset paths should be checked against the target workspace before reporting success."
     ]
   },
-  { id: "code_generation", badge: "2 · CODE GENERATION", sourceMappedHighlight: false, shape: "box",
+  { id: "code_generation", badge: "2 · CODER", sourceMappedHighlight: false, shape: "box",
     zone: "LAYER 0 · Project Code Generation",
-    label: "Code Generation", sub: "Provider-assisted multi-file workspace output",
+    label: "Code Generation", sub: "Coder · multi-file workspace output",
     tokenCost: "Provider-dependent",
     apiModel: "`projects.py` + `core/studio/project_api_hub.py` + `token_optimizer.py`",
     color: "#0ea5e9", pos: { x: -62, y: -42, z: -34 }, size: { w: 58, h: 36, d: 46 },
@@ -606,9 +846,9 @@ const NODES = [
       "Treat generated files as untrusted until validation, review and runtime checks pass."
     ]
   },
-  { id: "build_verifier", badge: "3 · BUILD CHECK", sourceMappedHighlight: false, shape: "hex",
+  { id: "build_verifier", badge: "3 · BUILDER", sourceMappedHighlight: false, shape: "hex",
     zone: "LAYER 0 · Syntax, Workspace & Deliverable Checks",
-    label: "Build / Runtime Verifier", sub: "Syntax checks · selected toolchain · artifact checks",
+    label: "Build / Runtime Verifier", sub: "Builder · syntax · assets · toolchain",
     tokenCost: "Local / toolchain-dependent",
     apiModel: "`projects.py` + `core/studio/runtime_verifier.py` + `agent_protocol.py`",
     color: "#14b8a6", pos: { x: 50, y: -42, z: 36 }, size: { w: 60, h: 38, d: 48 },
@@ -623,9 +863,9 @@ const NODES = [
       "Static source checks passed here; generated-project end-to-end builds were not run."
     ]
   },
-  { id: "code_review", badge: "4 · REVIEW", sourceMappedHighlight: false, shape: "box",
+  { id: "code_review", badge: "4 · REVIEWER", sourceMappedHighlight: false, shape: "box",
     zone: "LAYER 0 · Review / QA Handoff",
-    label: "Review / QA Stage", sub: "Project workflow review role; provider and prompt dependent",
+    label: "Review / QA Stage", sub: "Reviewer · source + build findings",
     tokenCost: "Provider-dependent",
     apiModel: "Project workflow in `projects.py` + review/report helpers in `core/studio/*`",
     color: "#60a5fa", pos: { x: 160, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
@@ -640,9 +880,9 @@ const NODES = [
       "No percentage reduction or universal QA acceptance claim is made."
     ]
   },
-  { id: "repair_loop", badge: "5 · REPAIR", sourceMappedHighlight: false, shape: "box",
+  { id: "repair_loop", badge: "5 · FIXER", sourceMappedHighlight: false, shape: "box",
     zone: "LAYER 0 · Defect Repair / Retry Path",
-    label: "Repair & Retry", sub: "Conditional fix stage followed by another verification pass",
+    label: "Repair & Retry", sub: "Fixer · conditional repair + recheck",
     tokenCost: "Provider-dependent",
     apiModel: "`projects.py` + project verification and recovery paths",
     color: "#818cf8", pos: { x: 262, y: -42, z: 36 }, size: { w: 54, h: 35, d: 44 },
@@ -657,9 +897,9 @@ const NODES = [
       "The report calls out artifact-boundary validation as a gap."
     ]
   },
-  { id: "delivery_reporter", badge: "6 · DELIVERY", sourceMappedHighlight: false, shape: "box",
+  { id: "delivery_reporter", badge: "6 · REPORTER", sourceMappedHighlight: false, shape: "box",
     zone: "LAYER 0 · Manifest, Summary & Workspace Handoff",
-    label: "Delivery Reporter", sub: "Manifest · project summary · launch guidance",
+    label: "Delivery Reporter", sub: "Reporter · summary · manifest · launch notes",
     tokenCost: "Local / provider-dependent",
     apiModel: "`projects.py` + `core/studio/agent_protocol.py` + `core/studio/worker_pool.py`",
     color: "#34d399", pos: { x: 365, y: -42, z: -20 }, size: { w: 54, h: 35, d: 44 },
@@ -892,18 +1132,18 @@ const EDGES = [
 ];
 
 const TOUR_STEPS = [
-  { id: "vision_system", msg: "ধাপ ১/১২: Vision capture, screen feed ও OCR source adapter দেখুন। Camera multimodal fallback actual provider call ও retries-এর আগে camera + cloud-vision consent recheck করে; native dependency/device acceptance এখনও দরকার।" },
-  { id: "memory_manager", msg: "ধাপ ২/১২: Mobile observations local write-এর আগে memory + screen-source consent চায়; provider prompt-এর `limit=5` path-এ cloud-memory opt-in-ও লাগে। Context timestamped historical, live screen নয়; `forget`/`clear` linked local copy ও pre-delete backup সরিয়ে post-delete snapshot best-effort তৈরি করে।" },
-  { id: "lifelong_memory", msg: "ধাপ ৩/১২: Local SQLite/FTS search ডিফল্ট। Fact/query embedding ও conversation extraction-এর জন্য আলাদা cloud-memory opt-in লাগে; key URL-এ নয়, header-এ যায়।" },
-  { id: "privacy_controls", msg: "ধাপ ৪/১২: Mic, screen, camera, cloud-vision, cloud-memory, local-memory ও notification-এর স্বাধীন consent দেখুন; missing/malformed preference fail-closed।" },
-  { id: "voice_session", msg: "ধাপ ৫/১২: Desktop voice session, provider routing, mobile bridge এবং Session FSM আলাদা source component; live voice ও simultaneous-device behavior এখানে runtime-verified নয়।" },
-  { id: "mobile_audio", msg: "ধাপ ৬/১২: Android PCM batch fixed 4,800 bytes নয়—source network/WebSocket state অনুযায়ী 2,400 থেকে 9,600 bytes বেছে নেয়।" },
-  { id: "android_launcher", msg: "ধাপ ৭/১২: বর্তমান Android launcher array-তে 29টি entry আছে; Discord, CapCut ও Spotify বাদ নয়। Device package availability আলাদা বিষয়।" },
-  { id: "studio_dispatch", msg: "ধাপ ৮/১২: Current Studio manifest scope 8 image + 7 video routes; 14 + 17 future target। Wrapper success evidence প্রত্যেক route-এ সমান নয়।" },
-  { id: "task_supervisor", msg: "ধাপ ৯/১২: Supervisor OCR stop path `read_screen_text()` খোঁজে, কিন্তু OCR module-এ `OCREngine.extract(frame)` আছে; tool-output text match এখনও আলাদা path।" },
-  { id: "project_planner", msg: "ধাপ ১০/১২: Project workflow planning, asset bridge, generation, verifier, review/repair ও reporter stages দেখুন; static artifact verification-এর workspace/domain gap report-এ আছে।" },
-  { id: "media_export", msg: "ধাপ ১১/১২: FFmpeg/media/GPU modules source-এ আছে, কিন্তু binary packaging, encoder availability, 1080p output বা hardware success এই audit-এ যাচাই হয়নি।" },
-  { id: "security_packaging", msg: "ধাপ ১২/১২: Android cleartext, pairing-secret storage, automatic bridge/tunnel startup, downloaded binary verification ও persistent logging—প্রতিটি finding-এর source line এবং করণীয় audit report-এ আছে।" }
+  { id: "vision_system", msg: "ধাপ ১/১২: ক্যামেরা, স্ক্রিন বা ছবি থেকে দেখার পথ। অনুমতি ও দরকারি OCR/provider না থাকলে ফল নাও আসতে পারে—module থাকা মানেই পরীক্ষা পাস নয়।" },
+  { id: "memory_manager", msg: "ধাপ ২/১২: কিছু mobile summary সময়-চিহ্নসহ পুরোনো context হিসেবে থাকে; এটি সব সময় live screen দেখা নয়। Save/recall/forget-এর স্থানীয় path আলাদা।" },
+  { id: "lifelong_memory", msg: "ধাপ ৩/১২: দীর্ঘমেয়াদি তথ্য স্থানীয় SQLite/FTS-এ খোঁজা যায়; remote embedding বা automatic extraction-এর জন্য cloud-memory consent লাগে।" },
+  { id: "privacy_controls", msg: "ধাপ ৪/১২: Mic, screen, camera, cloud-vision, cloud-memory ও local-memory আলাদা অনুমতি—একটির অনুমতি অন্যটির বিকল্প নয়।" },
+  { id: "voice_session", msg: "ধাপ ৫/১২: Desktop voice, Android bridge ও session state আলাদা অংশ; এই map বাস্তব device/provider-এ পরীক্ষা করার প্রমাণ নয়।" },
+  { id: "mobile_audio", msg: "ধাপ ৬/১২: Android থেকে অডিও পাঠানোর batch network অনুযায়ী বদলায়; সব সময় একই মাপের chunk নয়।" },
+  { id: "android_launcher", msg: "ধাপ ৭/১২: Android launcher source-এ ২৯টি app entry আছে; ফোনে app install থাকা ও launch সফল হওয়া আলাদা বিষয়।" },
+  { id: "studio_dispatch", msg: "ধাপ ৮/১২: Studio অনুরোধে primary কাজ অনুযায়ী specialist route বেছে নেয়; route থাকা মানেই সব output তৈরি হয়েছে নয়।" },
+  { id: "task_supervisor", msg: "ধাপ ৯/১২: Tool চালাতে loop/risk gate থাকতে পারে। Supervisor-এর screen-OCR stop path-এ source API-র সঙ্গে একটি mismatch আছে।" },
+  { id: "project_planner", msg: "ধাপ ১০/১২: Software build-এ Planner, Coder, Builder, Reviewer, Fixer ও Reporter একে একে কাজ হস্তান্তর করে; এটি universal runtime test নয়।" },
+  { id: "media_export", msg: "ধাপ ১১/১২: Media export FFmpeg/codec/GPU-এর ওপর নির্ভরশীল; এই map render quality বা hardware success certify করে না।" },
+  { id: "security_packaging", msg: "ধাপ ১২/১২: Android network, pairing secret, tunnel ও installer—প্রতিটি আলাদা security surface; release/device acceptance আলাদা করে দরকার।" }
 ];
 
 const nodeMap = {};
@@ -1459,6 +1699,7 @@ canvas.addEventListener("touchend", () => {
 });
 
 window.addEventListener("keydown", (e) => {
+  if (document.getElementById("guideDialog").open) return;
   if (document.activeElement && document.activeElement.tagName === "INPUT") return;
   if (e.key === "ArrowRight") showTourStep(tourIndex + 1);
   else if (e.key === "ArrowLeft") showTourStep(tourIndex <= 0 ? TOUR_STEPS.length - 1 : tourIndex - 1);
@@ -1521,13 +1762,74 @@ document.getElementById("btnPrev").addEventListener("click", () => showTourStep(
 document.getElementById("btnPlayTour").addEventListener("click", (e) => {
   if (tourTimer) {
     clearInterval(tourTimer); tourTimer = null;
-    e.currentTarget.textContent = "▶ ধাপে ধাপে ট্যুর (১২ ধাপ)";
+    e.currentTarget.textContent = "▶ ১২ ধাপের ট্যুর";
   } else {
     showTourStep(tourIndex + 1);
     e.currentTarget.textContent = "⏸ ট্যুর থামান";
     tourTimer = setInterval(() => showTourStep(tourIndex + 1), 4600);
   }
 });
+
+const guideDialog = document.getElementById("guideDialog");
+const guidePages = Array.from(guideDialog.querySelectorAll("[data-guide-page]"));
+const guideTabs = Array.from(guideDialog.querySelectorAll("[data-guide-target]"));
+const guideContent = document.getElementById("guideContent");
+const guideProgress = document.getElementById("guideProgress");
+const guidePrev = document.getElementById("btnGuidePrev");
+const guideNext = document.getElementById("btnGuideNext");
+let guidePageIndex = 0;
+
+function showGuidePage(index) {
+  if (!guidePages.length) return;
+  guidePageIndex = Math.max(0, Math.min(guidePages.length - 1, index));
+  const activePage = guidePages[guidePageIndex];
+  guidePages.forEach((page, i) => { page.hidden = i !== guidePageIndex; });
+  guideTabs.forEach((tab) => {
+    if (tab.getAttribute("data-guide-target") === activePage.getAttribute("data-guide-page")) {
+      tab.setAttribute("aria-current", "page");
+    } else {
+      tab.removeAttribute("aria-current");
+    }
+  });
+  guideProgress.textContent = "অধ্যায় " + (guidePageIndex + 1) + "/" + guidePages.length + " · " + guideTabs[guidePageIndex].textContent.trim();
+  guidePrev.disabled = guidePageIndex === 0;
+  guideNext.disabled = guidePageIndex === guidePages.length - 1;
+  guideContent.scrollTop = 0;
+}
+
+document.getElementById("btnGuide").addEventListener("click", () => {
+  if (!guideDialog.open) guideDialog.showModal();
+  showGuidePage(guidePageIndex);
+  document.getElementById("btnGuideClose").focus();
+});
+document.getElementById("btnGuideClose").addEventListener("click", () => guideDialog.close());
+guideDialog.addEventListener("click", (event) => {
+  if (event.target === guideDialog) guideDialog.close();
+});
+guideDialog.addEventListener("close", () => document.getElementById("btnGuide").focus());
+guideTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const index = guidePages.findIndex((page) => page.getAttribute("data-guide-page") === tab.getAttribute("data-guide-target"));
+    if (index >= 0) showGuidePage(index);
+  });
+});
+guidePrev.addEventListener("click", () => showGuidePage(guidePageIndex - 1));
+guideNext.addEventListener("click", () => showGuidePage(guidePageIndex + 1));
+document.querySelectorAll("[data-guide-node]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const nodeId = button.getAttribute("data-guide-node");
+    if (!nodeMap[nodeId]) return;
+    if (guideDialog.open) guideDialog.close();
+    currentScenario = "all";
+    searchQuery = "";
+    document.getElementById("nodeSearch").value = "";
+    document.querySelectorAll(".scen-btn").forEach((scenarioButton) => {
+      scenarioButton.classList.toggle("active", scenarioButton.getAttribute("data-scen") === "all");
+    });
+    updateInspector(nodeId, true);
+  });
+});
+showGuidePage(0);
 
 updateInspector("vision_system", false);
 requestAnimationFrame(renderLoop);

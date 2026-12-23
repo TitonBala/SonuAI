@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
@@ -2649,9 +2650,8 @@ public class SonuBridgeService extends Service {
             SonuAccessibilityService accRef = SonuAccessibilityService.INSTANCE;
             j.put("accessibility_enabled", accRef != null);
             j.put("overlay_enabled", true);
-            if (accRef != null) {
-                j.put("foreground_app", accRef.getForegroundPackageName());
-            }
+            j.put("foreground_app", MobileAppSafety.currentForegroundPackage(this));
+            j.put("payment_guard_available", MobileAppSafety.hasUsageAccess(this));
         } catch (Exception ignored) {}
         return j;
     }
@@ -2687,15 +2687,17 @@ public class SonuBridgeService extends Service {
                     if (ri == null || ri.activityInfo == null) continue;
                     String pkg = ri.activityInfo.packageName;
                     if (pkg == null || pkg.isEmpty() || seen.contains(pkg)) continue;
-                    seen.add(pkg);
                     CharSequence lbl = ri.loadLabel(pm);
                     String name = (lbl != null && lbl.length() > 0) ? lbl.toString().trim() : pkg;
+                    ApplicationInfo appInfo = ri.activityInfo.applicationInfo;
+                    int category = appInfo != null ? appInfo.category : ApplicationInfo.CATEGORY_UNDEFINED;
+                    if (MobileAppSafety.isPaymentApp(pkg, name, category)) continue;
+                    seen.add(pkg);
                     JSONObject item = new JSONObject();
                     item.put("name", name);
                     item.put("package", pkg);
                     arr.put(item);
                 }
-                if (arr.length() == 0) return;
                 JSONObject msg = new JSONObject();
                 msg.put("type", "sync_installed_apps");
                 msg.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
@@ -2707,6 +2709,87 @@ public class SonuBridgeService extends Service {
                 httpPostJson("/api/mobile/sync_apps", msg);
             } catch (Exception ignored) {}
         });
+    }
+
+    private boolean isPaymentAppPackage(String packageName) {
+        String pkg = packageName == null ? "" : packageName.trim();
+        if (pkg.isEmpty()) return false;
+        if (MobileAppSafety.isPaymentApp(pkg, pkg, ApplicationInfo.CATEGORY_UNDEFINED)) return true;
+        try {
+            ApplicationInfo info = getPackageManager().getApplicationInfo(pkg, 0);
+            CharSequence appLabel = getPackageManager().getApplicationLabel(info);
+            String label = appLabel == null ? "" : appLabel.toString();
+            return MobileAppSafety.isPaymentApp(pkg, label, info.category);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isPaymentResolveInfo(ResolveInfo candidate) {
+        if (candidate == null || candidate.activityInfo == null) return false;
+        String pkg = candidate.activityInfo.packageName == null ? "" : candidate.activityInfo.packageName;
+        CharSequence appLabel = candidate.loadLabel(getPackageManager());
+        String label = appLabel == null ? "" : appLabel.toString();
+        ApplicationInfo info = candidate.activityInfo.applicationInfo;
+        int category = info == null ? ApplicationInfo.CATEGORY_UNDEFINED : info.category;
+        return MobileAppSafety.isPaymentApp(pkg, label, category);
+    }
+
+    private boolean hasPaymentAppTarget(JSONObject params) {
+        String[] identityKeys = {"app_name", "package", "target_app", "target_package", "application"};
+        for (String key : identityKeys) {
+            String value = params.optString(key, "").trim();
+            if (value.isEmpty()) continue;
+            if (MobileAppSafety.isPaymentApp(value, value, ApplicationInfo.CATEGORY_UNDEFINED)) return true;
+            if (("package".equals(key) || "target_package".equals(key)) && isPaymentAppPackage(value)) return true;
+        }
+        JSONArray candidates = params.optJSONArray("candidates");
+        if (candidates != null) {
+            for (int i = 0; i < candidates.length(); i++) {
+                String value = candidates.optString(i, "").trim();
+                if (!value.isEmpty() && isPaymentAppPackage(value)) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean maySkipPaymentForegroundCheck(String action, JSONObject params) {
+        if ("sync_apps".equals(action)
+                || "stop_video_record".equals(action)
+                || "stop_screen_share".equals(action)
+                || "mic_off".equals(action)
+                || "speaker_off".equals(action)
+                || "volume_up".equals(action)
+                || "volume_down".equals(action)
+                || "set_volume".equals(action)
+                || "volume_mute".equals(action)
+                || "route_audio".equals(action)
+                || "media_control".equals(action)
+                || "toggle_flashlight".equals(action)
+                || "open_wireless_debugging".equals(action)
+                || "open_accessibility_settings".equals(action)) {
+            return true;
+        }
+        return "switch_camera".equals(action) && "off".equalsIgnoreCase(params.optString("facing", ""));
+    }
+
+    private String paymentSafetyBlockReason(String action, JSONObject params) {
+        if (hasPaymentAppTarget(params)) return MobileAppSafety.BLOCK_MESSAGE;
+        if (maySkipPaymentForegroundCheck(action, params)) return "";
+        if (!MobileAppSafety.hasUsageAccess(this)) return MobileAppSafety.USAGE_ACCESS_REQUIRED;
+
+        String foreground = MobileAppSafety.currentForegroundPackage(this);
+        if (foreground == null || foreground.trim().isEmpty()) return MobileAppSafety.FOREGROUND_UNKNOWN;
+        String label = "";
+        int category = ApplicationInfo.CATEGORY_UNDEFINED;
+        try {
+            ApplicationInfo info = getPackageManager().getApplicationInfo(foreground, 0);
+            CharSequence appLabel = getPackageManager().getApplicationLabel(info);
+            label = appLabel == null ? "" : appLabel.toString();
+            category = info.category;
+        } catch (Exception ignored) {}
+        return MobileAppSafety.isPaymentApp(foreground, label, category)
+                ? MobileAppSafety.BLOCK_MESSAGE : "";
     }
 
     private void executeRemoteCommand(JSONObject cmd) {
@@ -2725,8 +2808,12 @@ public class SonuBridgeService extends Service {
         SonuAccessibilityService acc = SonuAccessibilityService.INSTANCE;
 
         String adbGuide = "Pair Wireless Debugging once in SONU AI → ☰ Menu → Phone Control to enable screen scroll & touch inside external apps";
+        String paymentGuardFailure = paymentSafetyBlockReason(action, params);
         try {
-            if ("tap".equals(action)) {
+            if (!paymentGuardFailure.isEmpty()) {
+                ok = false;
+                detail = paymentGuardFailure;
+            } else if ("tap".equals(action)) {
                 ok = acc != null && acc.performTap((float) params.optDouble("x", 540), (float) params.optDouble("y", 960));
                 detail = ok ? "Tapped screen" : adbGuide;
             } else if ("click_text".equals(action)) {
@@ -2952,11 +3039,18 @@ public class SonuBridgeService extends Service {
                 ok = startIntentEverywhere(di);
                 detail = "Opened dialer";
             } else if ("open_url".equals(action)) {
-                String u = params.optString("url", "");
-                if (!u.startsWith("http")) u = "https://" + u;
-                Intent bi = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
-                ok = startIntentEverywhere(bi);
-                detail = "Opened URL on phone";
+                String u = params.optString("url", "").trim();
+                if (!u.matches("(?i)^https?://.*")) u = "https://" + u;
+                Uri webUri = Uri.parse(u);
+                String scheme = webUri.getScheme();
+                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                    ok = false;
+                    detail = "Only HTTP and HTTPS links can be opened remotely.";
+                } else {
+                    Intent bi = new Intent(Intent.ACTION_VIEW, webUri);
+                    ok = startIntentEverywhere(bi);
+                    detail = ok ? "Opened URL on phone" : "Could not open this link safely";
+                }
             } else {
                 ok = false;
                 detail = "Unsupported mobile action: " + action;
@@ -3021,8 +3115,27 @@ public class SonuBridgeService extends Service {
         }
     }
 
+    private boolean intentTargetsPaymentApp(Intent intent) {
+        if (intent == null) return true;
+        if (intent.getComponent() != null
+                && isPaymentAppPackage(intent.getComponent().getPackageName())) return true;
+        if (intent.getPackage() != null && isPaymentAppPackage(intent.getPackage())) return true;
+        try {
+            PackageManager pm = getPackageManager();
+            ResolveInfo resolved = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (isPaymentResolveInfo(resolved)) return true;
+            List<ResolveInfo> matches = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (matches != null) {
+                for (ResolveInfo candidate : matches) {
+                    if (isPaymentResolveInfo(candidate)) return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private boolean startIntentEverywhere(Intent intent) {
-        if (intent == null) return false;
+        if (intent == null || intentTargetsPaymentApp(intent)) return false;
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         // Layer 1: Visible foreground MainActivity (100% immediate launch!)
         MainActivity fg = MainActivity.CURRENT;
@@ -3132,6 +3245,7 @@ public class SonuBridgeService extends Service {
     }
 
     private boolean launchSearchInApp(String appName, String query) {
+        if (MobileAppSafety.isPaymentApp("", appName, ApplicationInfo.CATEGORY_UNDEFINED)) return false;
         String low = (appName == null ? "" : appName.trim().toLowerCase(Locale.ROOT));
         String qEnc = Uri.encode(query == null ? "" : query.trim());
         try {
@@ -3249,10 +3363,6 @@ public class SonuBridgeService extends Service {
                     "com.sec.android.app.music");
         } else if (low.contains("imo") || low.contains("ইমো")) {
             Collections.addAll(out, "com.imo.android.imoim", "com.imo.android.imoimhd");
-        } else if (low.contains("bkash") || low.contains("বিকাশ")) {
-            Collections.addAll(out, "com.bKash.customerapp");
-        } else if (low.contains("nagad") || low.contains("নগদ")) {
-            Collections.addAll(out, "com.konasl.nagad");
         }
         return out;
     }
@@ -3261,6 +3371,8 @@ public class SonuBridgeService extends Service {
         PackageManager pm = getPackageManager();
         String safePkg = pkg == null ? "" : pkg.trim();
         String safeName = appName == null ? "" : appName.trim();
+        if (MobileAppSafety.isPaymentApp(safePkg, safeName, ApplicationInfo.CATEGORY_UNDEFINED)
+                || (!safePkg.isEmpty() && isPaymentAppPackage(safePkg))) return false;
         try {
             if (safePkg.startsWith("android.settings.") || "settings".equalsIgnoreCase(safeName)
                     || safeName.contains("সেটিংস") || safeName.contains("सेटिंग्स")) {
@@ -3275,16 +3387,25 @@ public class SonuBridgeService extends Service {
                 return startIntentEverywhere(new Intent(safePkg));
             }
 
-            // Layer 1: Try explicit + regional candidate package IDs
-            List<String> candidates = builtinPackageCandidates(safePkg, safeName);
+            // Layer 1: Try explicit + regional candidate package IDs, excluding payment apps.
+            List<String> candidates = new ArrayList<>();
+            for (String candidate : builtinPackageCandidates(safePkg, safeName)) {
+                if (candidate != null && !candidate.isEmpty()
+                        && !isPaymentAppPackage(candidate)
+                        && !candidates.contains(candidate)) {
+                    candidates.add(candidate);
+                }
+            }
             if (extraCandidates != null) {
                 for (int i = 0; i < extraCandidates.length(); i++) {
                     String c = extraCandidates.optString(i, "").trim();
-                    if (!c.isEmpty() && !candidates.contains(c)) candidates.add(c);
+                    if (!c.isEmpty()
+                            && !isPaymentAppPackage(c)
+                            && !candidates.contains(c)) candidates.add(c);
                 }
             }
             for (String candPkg : candidates) {
-                if (candPkg == null || candPkg.isEmpty()) continue;
+                if (candPkg == null || candPkg.isEmpty() || isPaymentAppPackage(candPkg)) continue;
                 Intent li = pm.getLaunchIntentForPackage(candPkg);
                 if (li != null && startIntentEverywhere(li)) {
                     return true;
@@ -3299,8 +3420,13 @@ public class SonuBridgeService extends Service {
                 for (ResolveInfo ri : resolved) {
                     if (ri == null || ri.activityInfo == null) continue;
                     CharSequence lblCs = ri.loadLabel(pm);
-                    String lbl = lblCs != null ? lblCs.toString().toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "") : "";
                     String rPkg = ri.activityInfo.packageName != null ? ri.activityInfo.packageName.toLowerCase(Locale.ROOT) : "";
+                    ApplicationInfo candidateInfo = ri.activityInfo.applicationInfo;
+                    int candidateCategory = candidateInfo != null
+                            ? candidateInfo.category : ApplicationInfo.CATEGORY_UNDEFINED;
+                    String paymentLabel = lblCs == null ? "" : lblCs.toString();
+                    if (MobileAppSafety.isPaymentApp(rPkg, paymentLabel, candidateCategory)) continue;
+                    String lbl = paymentLabel.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
                     if (lbl.equals(needle)) {
                         bestMatch = ri;
                         break;

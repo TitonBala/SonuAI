@@ -67,6 +67,29 @@ def _camera_consent_enabled() -> bool:
         return False
 
 
+def _camera_source_info() -> tuple[str, str, int | None]:
+    try:
+        import user_profile as _up
+        from core.vision.source_selection import selected_device_id, selected_source
+        profile = _up.get_profile()
+        return (
+            selected_source(profile, "camera"),
+            selected_device_id(profile, "camera"),
+            profile.get("vision_camera_index"),
+        )
+    except Exception:
+        return "", "", None
+
+
+def _webcam_pin_matches(camera) -> bool:
+    source, _device_id, preferred_index = _camera_source_info()
+    if source != "webcam":
+        return False
+    if preferred_index is None:
+        return True
+    return getattr(getattr(camera, "config", None), "index", None) == preferred_index
+
+
 def _get_pyautogui():
     """Lazily import pyautogui; returns the module or None."""
     global _PYAUTOGUI
@@ -156,6 +179,10 @@ class VisionService:
         self._thread    = None
         self._cap       = None
         self._camera    = None
+        self._last_capture_timestamp = None
+        self._last_capture_source = ""
+        self._last_capture_device_id = ""
+        self._last_capture_camera_index = None
         self._player    = None
         self._speak     = None
         self._ts        = 0
@@ -195,6 +222,12 @@ class VisionService:
         mode = (mode or "gesture").lower().strip()
         if not _camera_consent_enabled():
             return "Camera capture is disabled in Privacy settings. Enable it before starting vision."
+        selected_camera, _device_id, _camera_index = _camera_source_info()
+        if selected_camera != "webcam":
+            return (
+                f"Continuous VisionService requires the pinned PC webcam; the selected camera source is {selected_camera or 'unavailable'}. "
+                "No alternate camera was opened. Use camera_vision for a supported one-shot source."
+            )
         if mode not in MODES:
             return f"Unknown vision mode: {mode}. Use: gesture, air_mouse, volume, motion, posture, objects, preview"
         if mode not in _MP_OPTIONAL_MODES and _get_mp() is None:
@@ -213,6 +246,8 @@ class VisionService:
                     return "Camera failed to open in time, sir."
                 err = getattr(self, "_start_error", None)
                 if err:
+                    if str(err).startswith("camera-source-pinned:"):
+                        return f"VisionService stayed closed: {str(err).split(':', 1)[1].strip()}. No alternate camera was opened."
                     # v1.5.1 / v1.7.1: NEVER claim "Vision mode active" when camera or model failed
                     if str(err).startswith("model-load-failed:"):
                         return f"Vision model failed to initialize: {err.split(':', 1)[1].strip()}"
@@ -309,6 +344,13 @@ class VisionService:
             self._start_error = "camera-consent-disabled"
             self._ready.set()
             return
+        selected_camera, _device_id, _camera_index = _camera_source_info()
+        if selected_camera != "webcam":
+            with self._lock:
+                self._running = False
+            self._start_error = f"camera-source-pinned:{selected_camera or 'unavailable'}"
+            self._ready.set()
+            return
         # v1.9.8: try saved camera index first, then probe 0..4 with 10s hardware warmup
         cam = None
         probe_order: list[int] = []
@@ -316,12 +358,11 @@ class VisionService:
             from core.vision.camera_broker import load_saved_camera_index, save_camera_index
             saved_idx = load_saved_camera_index()
             if saved_idx is not None:
-                probe_order.append(int(saved_idx))
+                probe_order = [int(saved_idx)]
         except Exception:
             save_camera_index = None  # type: ignore[assignment]
-        for i in (0, 1, 2, 3, 4):
-            if i not in probe_order:
-                probe_order.append(i)
+        if not probe_order:
+            probe_order = [0, 1, 2, 3, 4]
 
         for idx in probe_order:
             c = CameraManager(CameraConfig(index=idx, width=640, height=480))
@@ -389,7 +430,7 @@ class VisionService:
         except Exception:
             blur_preview = False
 
-        while self._running and _camera_consent_enabled():
+        while self._running and _camera_consent_enabled() and _webcam_pin_matches(self._camera):
             packet = self._camera.latest()
             if packet is None or packet.sequence <= self._ts:
                 time.sleep(0.02)
@@ -424,6 +465,8 @@ class VisionService:
         if self._camera:
             self._camera.stop()
         self._camera = None
+        with self._lock:
+            self._running = False
         print("[VisionGesture] 🔴 Camera stopped")
 
     def _process(self, frame, mode: str, ts: int):
@@ -586,47 +629,90 @@ class VisionService:
 
     # ── One-shot actions ──────────────────────────────────────────────────────
     def _open_camera(self):
-        if not _camera_consent_enabled():
+        if not _camera_consent_enabled() or _camera_source_info()[0] != "webcam":
             return None
         try:
             from core.vision.camera_broker import open_verified_capture
             cap, _frm, _idx = open_verified_capture(cv2)
-            if cap is not None:
-                return cap
+            return cap
         except Exception:
-            pass
-        import sys
-        backends = [None]
-        if sys.platform == "win32":
-            backends = [b for b in (getattr(cv2, "CAP_DSHOW", None), getattr(cv2, "CAP_MSMF", None), None)
-                        if b is not None or b is None]
-        for idx in (0, 1, 2, 3):
-            for backend in backends:
-                cap = (cv2.VideoCapture(idx, backend)
-                       if backend is not None else cv2.VideoCapture(idx))
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                if cap.isOpened():
-                    return cap
-                try:
-                    cap.release()
-                except Exception:
-                    pass
-        return None
+            return None
 
     def _capture_frames(self, count: int = 5):
         if not _camera_consent_enabled():
             return []
-        # Reuse active background camera stream if running (avoids Win32 exclusive webcam lock!)
+        source, device_id, camera_index = _camera_source_info()
+        if source in {"mobile_camera_front", "mobile_camera_back"}:
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                from core.vision.source_selection import remember_mobile_device_if_unset
+                frame_bytes, meta = get_mobile_bridge().get_latest_frame(
+                    max_age_sec=4.5,
+                    source=source,
+                    device_id=device_id or None,
+                )
+                if not frame_bytes:
+                    return []
+                observed_device = str((meta or {}).get("device_id") or "").strip()
+                if not observed_device:
+                    return []
+                expected_device = device_id or remember_mobile_device_if_unset(
+                    "camera", source, observed_device
+                )
+                if not expected_device or expected_device != observed_device:
+                    return []
+                if not _camera_consent_enabled():
+                    return []
+                current_source, current_device, current_index = _camera_source_info()
+                if current_source != source or current_device != expected_device:
+                    return []
+                captured_at = float((meta or {}).get("ts"))
+                if time.time() - captured_at > 4.5 or captured_at - time.time() > 60.0:
+                    return []
+                import numpy as np
+                frame = cv2.imdecode(
+                    np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_COLOR
+                )
+                if frame is None:
+                    return []
+                self._last_capture_timestamp = captured_at
+                self._last_capture_source = source
+                self._last_capture_device_id = expected_device
+                self._last_capture_camera_index = current_index
+                return [frame]
+            except Exception:
+                return []
+        if source != "webcam":
+            return []
+
+        # Reuse only fresh frames from the selected PC webcam owner.
         if self._running and self._camera is not None:
             frames = []
-            for _ in range(max(3, count)):
+            seen_sequences = set()
+            deadline = time.monotonic() + max(0.25, min(2.0, max(1, count) * 0.08))
+            while len(frames) < max(1, count) and time.monotonic() < deadline:
                 pkt = self._camera.latest()
-                if pkt is not None and pkt.frame is not None and pkt.frame.mean() > 2.5:
-                    frames.append(pkt.frame.copy())
-                    if len(frames) >= max(1, count):
-                        break
-                time.sleep(0.05)
+                if pkt is not None:
+                    try:
+                        captured_at = float(pkt.timestamp)
+                        age = time.time() - captured_at
+                        packet_index = getattr(getattr(self._camera, "config", None), "index", None)
+                        if (
+                            age <= 5.0
+                            and age >= -60.0
+                            and (camera_index is None or packet_index == camera_index)
+                            and pkt.sequence not in seen_sequences
+                            and pkt.frame is not None
+                        ):
+                            frames.append(pkt.frame.copy())
+                            seen_sequences.add(pkt.sequence)
+                            self._last_capture_timestamp = captured_at
+                            self._last_capture_source = "webcam"
+                            self._last_capture_device_id = ""
+                            self._last_capture_camera_index = camera_index
+                    except Exception:
+                        pass
+                time.sleep(0.035)
             if frames:
                 return frames
 
@@ -639,16 +725,46 @@ class VisionService:
                     pass
             return []
         for _ in range(5):
+            current_source, _current_device, current_index = _camera_source_info()
+            if (
+                not _camera_consent_enabled()
+                or current_source != "webcam"
+                or current_index != camera_index
+            ):
+                cap.release()
+                return []
             cap.read()
         frames = []
         for _ in range(max(1, count)):
+            current_source, _current_device, current_index = _camera_source_info()
+            if (
+                not _camera_consent_enabled()
+                or current_source != "webcam"
+                or current_index != camera_index
+            ):
+                break
             ok, frame = cap.read()
+            captured_at = time.time()
             if ok and frame is not None:
                 frames.append(frame)
+                self._last_capture_timestamp = captured_at
+                self._last_capture_source = "webcam"
+                self._last_capture_device_id = ""
+                self._last_capture_camera_index = camera_index
             if count > 1:
                 time.sleep(0.04)
         cap.release()
         return frames
+
+    def _ask_multimodal(self, frame, question: str) -> str:
+        return self._multimodal.ask(
+            frame,
+            question,
+            captured_at=self._last_capture_timestamp,
+            source=self._last_capture_source or "webcam",
+            device_id=self._last_capture_device_id,
+            camera_index=self._last_capture_camera_index,
+        )
 
     def face_count(self) -> str:
         frames = self._capture_frames(6)
@@ -704,7 +820,7 @@ class VisionService:
                 text = " ".join(event.label for event in events)
                 return f"I can read: {text[:1000]}"
             # Fallback to Multimodal Vision when native Tesseract is not installed on Windows
-            mm_ans = self._multimodal.ask(frame, "Read all visible text in this camera frame accurately.")
+            mm_ans = self._ask_multimodal(frame, "Read all visible text in this camera frame accurately.")
             if mm_ans and not mm_ans.lower().startswith("multimodal"):
                 return mm_ans
             return self._ocr_engine.error or "I couldn't find readable text, sir."
@@ -742,7 +858,7 @@ class VisionService:
                     return self._vqa.answer(question, events)
                 return self._captioner.caption(events)
             mm_q = question or "Describe what you see in front of the camera in 2 concise sentences."
-            mm_ans = self._multimodal.ask(frame, mm_q)
+            mm_ans = self._ask_multimodal(frame, mm_q)
             if mm_ans and not mm_ans.lower().startswith("multimodal"):
                 return mm_ans
             return self._captioner.caption(events)
@@ -795,7 +911,7 @@ class VisionService:
 
     def ask_multimodal(self, question: str = "Describe this scene.") -> str:
         frame = self._capture_frame()
-        return self._multimodal.ask(frame, question)
+        return self._ask_multimodal(frame, question)
 
     def start_recording(self) -> str:
         if not self._running or not self._camera:

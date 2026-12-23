@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -98,8 +99,6 @@
         <package android:name="com.heytap.music" />
         <package android:name="com.oplus.music" />
         <package android:name="com.imo.android.imoim" />
-        <package android:name="com.bKash.customerapp" />
-        <package android:name="com.konasl.nagad" />
     </queries>
 
     <application

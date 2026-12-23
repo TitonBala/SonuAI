@@ -10,6 +10,7 @@ Zero APK Accessibility / Zero Play Protect EFP Flags / Zero Bundle Bloat:
 from __future__ import annotations
 from core.storage.paths import get_config_path, get_state_dir
 from core.version import __version__ as APP_VERSION
+from core.mobile.payment_app_policy import PAYMENT_APP_BLOCK_MESSAGE, is_mobile_payment_app
 
 import io
 import json
@@ -233,10 +234,80 @@ class SonuAdbController:
         }
 
     def _shell(self, shell_cmd: str, phone_ip: str = "", timeout: float = 6.0) -> tuple[bool, str]:
+        command = (shell_cmd or "").lstrip().lower()
+        guarded_prefixes = (
+            "input ", "monkey ", "am start", "uiautomator dump", "cat /sdcard/sonu_ui.xml"
+        )
+        if command.startswith(guarded_prefixes):
+            target_package = ""
+            if command.startswith("monkey "):
+                match = re.search(r"(?:^|\s)-p\s+['\"]?([a-z_][\w]*(?:\.[a-z_][\w]*)*)", command)
+                if match:
+                    target_package = match.group(1)
+            elif command.startswith("am start"):
+                match = re.search(r"(?:^|\s)(?:-n|--component)\s+([a-z_][\w]*(?:\.[a-z_][\w]*)*)/", command)
+                if match:
+                    target_package = match.group(1)
+                else:
+                    match = re.search(r"(?:^|\s)-p\s+['\"]?([a-z_][\w]*(?:\.[a-z_][\w]*)*)", command)
+                    if match:
+                        target_package = match.group(1)
+            safe, reason = self._payment_safety_check(
+                target_package=target_package,
+                phone_ip=phone_ip,
+            )
+            if not safe:
+                return False, reason
         serial = self.ensure_connected(phone_ip=phone_ip)
         if not serial:
             return False, "Wireless ADB not connected"
         return self._run_adb(["-s", serial, "shell", shell_cmd], timeout=timeout)
+
+    def get_foreground_package(self, phone_ip: str = "") -> Optional[str]:
+        """Read the current Android foreground package through the paired ADB shell.
+
+        Return ``None`` when the device or OS output cannot be verified; callers
+        must fail closed rather than send an unguarded screen-control command.
+        """
+        patterns = (
+            re.compile(
+                r"(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]\s*.*?"
+                r"\b(?:u\d+\s+)?([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+)/",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"mCurrentFocus=.*?\b(?:u\d+\s+)?([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+)/",
+                re.IGNORECASE,
+            ),
+        )
+        for shell_cmd in ("dumpsys activity activities", "dumpsys window windows"):
+            ok, output = self._shell(shell_cmd, phone_ip=phone_ip, timeout=7.0)
+            if not ok:
+                continue
+            for pattern in patterns:
+                match = pattern.search(output or "")
+                if match:
+                    return match.group(1).casefold()
+        return None
+
+    def _payment_safety_check(
+        self,
+        *,
+        target_package: str = "",
+        target_name: str = "",
+        phone_ip: str = "",
+    ) -> tuple[bool, str]:
+        if is_mobile_payment_app(target_package, target_name):
+            return False, PAYMENT_APP_BLOCK_MESSAGE
+        foreground = self.get_foreground_package(phone_ip=phone_ip)
+        if not foreground:
+            return False, (
+                "Blocked because SonuAI could not verify the phone's foreground app for payment-app safety. "
+                "Reconnect Wireless ADB and retry."
+            )
+        if is_mobile_payment_app(package=foreground, name=foreground):
+            return False, PAYMENT_APP_BLOCK_MESSAGE
+        return True, ""
 
     def scroll(self, direction: str = "down", phone_ip: str = "") -> tuple[bool, str]:
         d = (direction or "down").strip().lower()
@@ -279,11 +350,20 @@ class SonuAdbController:
         return ok, (f"Typed '{text}' on phone" if ok else err)
 
     def open_package(self, candidates: list[str], phone_ip: str = "") -> tuple[bool, str]:
+        valid_candidates = []
         for pkg in candidates:
             p = (pkg or "").strip()
             if not p or "." not in p or p.startswith("android."):
                 continue
+            if is_mobile_payment_app(package=p, name=p):
+                continue
+            valid_candidates.append(p)
+        if candidates and not valid_candidates:
+            return False, PAYMENT_APP_BLOCK_MESSAGE
+        for p in valid_candidates:
             ok, out = self._shell(f"monkey -p {p} -c android.intent.category.LAUNCHER 1", phone_ip=phone_ip)
+            if not ok and "payment" in out.lower():
+                return False, out
             if ok and "no activities found" not in out.lower() and "aborted" not in out.lower():
                 return True, f"Opened {p} on phone"
         return False, "Package not launched via ADB"

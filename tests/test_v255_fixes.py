@@ -154,7 +154,8 @@ def test_v255_mobile_speaking_watchdog_and_vision_timeout_and_youtube_pause():
 
     ak_src = (ROOT / "api_keys.py").read_text(encoding="utf-8")
     vis_idx = ak_src.index("def vision_generate(")
-    vis_block = ak_src[vis_idx : vis_idx + 2200]
+    next_def = ak_src.find("\ndef ", vis_idx + 1)
+    vis_block = ak_src[vis_idx : next_def if next_def >= 0 else None]
     assert '"timeout": 7500' in vis_block
 
     yt_src = (ROOT / "actions" / "youtube_video.py").read_text(encoding="utf-8")

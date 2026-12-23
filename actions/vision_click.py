@@ -5,6 +5,7 @@ from core.storage.paths import get_config_path
 import io
 import re
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -36,7 +37,16 @@ def _get_api_key() -> str:
     return next_key()
 
 
-def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, int]:
+def _desktop_screen_source_selected() -> bool:
+    try:
+        import user_profile as _up
+        from core.vision.source_selection import selected_source
+        return selected_source(_up.get_profile(), "screen") == "desktop"
+    except Exception:
+        return False
+
+
+def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, int, float]:
     """Capture a screen frame for visual targeting only with screen + cloud consent."""
     try:
         from core.privacy import is_capability_enabled
@@ -46,6 +56,8 @@ def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, in
         raise
     except Exception as exc:
         raise PermissionError("Screen/cloud-vision consent could not be verified.") from exc
+    if not _desktop_screen_source_selected():
+        raise PermissionError("Desktop targeting is unavailable because the selected screen source is not desktop; no alternate source was used.")
     if not _MSS:
         raise RuntimeError("mss is not installed.")
     cx, cy = None, None
@@ -68,7 +80,8 @@ def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, in
                 if ml <= cx < (ml + mw) and mt <= cy < (mt + mh):
                     mon = cand
                     break
-        shot      = sct.grab(mon)
+        shot = sct.grab(mon)
+        captured_at = time.time()
         png_bytes = mss.tools.to_png(shot.rgb, shot.size)
         mon_left  = int(mon.get("left", 0))
         mon_top   = int(mon.get("top", 0))
@@ -84,8 +97,12 @@ def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, in
         img_w, img_h = img.size
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=88)
-        return buf.getvalue(), mon_left, mon_top, real_w, real_h, img_w, img_h
-    return png_bytes, mon_left, mon_top, real_w, real_h, real_w, real_h
+        if not _desktop_screen_source_selected():
+            raise PermissionError("The selected screen source changed during capture; no image was sent.")
+        return buf.getvalue(), mon_left, mon_top, real_w, real_h, img_w, img_h, captured_at
+    if not _desktop_screen_source_selected():
+        raise PermissionError("The selected screen source changed during capture; no image was sent.")
+    return png_bytes, mon_left, mon_top, real_w, real_h, real_w, real_h, captured_at
 
 
 def _screenshot_jpeg() -> bytes:
@@ -111,7 +128,12 @@ def _scale_vision_coords_to_screen(
     return sx, sy
 
 
-def _find_coordinates(image_bytes: bytes, target: str) -> tuple[int, int] | None:
+def _find_coordinates(
+    image_bytes: bytes,
+    target: str,
+    *,
+    captured_at: float,
+) -> tuple[int, int] | None:
     from google.genai import types as gtypes
     from api_keys import vision_generate
     prompt = (
@@ -129,7 +151,9 @@ def _find_coordinates(image_bytes: bytes, target: str) -> tuple[int, int] | None
                 prompt,
             ],
             fallback_model="gemini-3.6-flash",
-            source="screen",
+            source="desktop",
+            captured_at=captured_at,
+            pinned_source="desktop",
         )
     except Exception as e:
         raise RuntimeError(f"Vision call failed: {e}")
@@ -163,6 +187,8 @@ def vision_click_action(
             return "Screen access is disabled in Settings → Privacy."
     except Exception:
         return "Screen permission could not be verified; no screen inspection was performed."
+    if not _desktop_screen_source_selected():
+        return "Desktop targeting is unavailable because the selected screen source is not desktop; no alternate source was used."
 
     try:
         # v2.2.0 Tier-1 Zero-Token Windows UIAutomation / Win32 Control Tree (<55ms, 0 API tokens)
@@ -178,7 +204,7 @@ def vision_click_action(
             x, y = None, None
 
         if x is None or y is None:
-            img, m_left, m_top, r_w, r_h, i_w, i_h = _screenshot_jpeg_with_geometry()
+            img, m_left, m_top, r_w, r_h, i_w, i_h, captured_at = _screenshot_jpeg_with_geometry()
             # Tier-2 Zero-Token Local OCR bounding-box check before Cloud Gemini Vision
             try:
                 from core.automation.uia_bridge import locate_desktop_target_zero_token
@@ -188,7 +214,7 @@ def vision_click_action(
             except Exception:
                 pass
             if x is None or y is None:
-                gx, gy = _find_coordinates(img, target)
+                gx, gy = _find_coordinates(img, target, captured_at=captured_at)
                 x, y = _scale_vision_coords_to_screen(gx, gy, m_left, m_top, r_w, r_h, i_w, i_h)
     except Exception as e:
         return f"Vision click failed: {e}"

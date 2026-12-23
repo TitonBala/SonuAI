@@ -62,8 +62,10 @@ def test_v199_version_and_strict_zero_offline_tts_and_zero_local_llm():
         r"^\s*import\s+faiss\b",
     )
     for py_fp in ROOT.rglob("*.py"):
-        sp = str(py_fp)
-        if any(x in sp for x in ("dist", "build", "tests", "__pycache__")):
+        if any(part in py_fp.parts for part in (
+            "dist", "build", "tests", "__pycache__", ".venv", "venv",
+            ".tox", ".nox", "site-packages",
+        )):
             continue
         src = py_fp.read_text(encoding="utf-8", errors="replace")
         for pat in banned_imports:

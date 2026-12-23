@@ -31,6 +31,7 @@ class FacePrivacyProcessor:
 
     def _load(self) -> bool:
         if self._classifier is not None:
+            self._error = None
             return True
         try:
             import cv2
@@ -38,6 +39,7 @@ class FacePrivacyProcessor:
             self._classifier = cv2.CascadeClassifier(path)
             if self._classifier.empty():
                 raise RuntimeError("Haar face cascade could not be loaded")
+            self._error = None
             return True
         except Exception as exc:
             self._error = f"Face privacy unavailable: {exc}"
@@ -53,6 +55,7 @@ class FacePrivacyProcessor:
                 gray, scaleFactor=self.config.scale_factor,
                 minNeighbors=self.config.min_neighbors,
             )
+            self._error = None
             return [VisionEvent(
                 type="face_detected", timestamp=time(), label="face",
                 confidence=1.0, bbox=(int(x), int(y), int(w), int(h)),

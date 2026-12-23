@@ -12,7 +12,9 @@ from core.storage.paths import get_config_dir
 
 import json
 import os
+import re
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 
@@ -62,6 +64,7 @@ DEFAULT_CHARACTERS = {
         "voice": SINGLE_VOICE, "mode": "girlfriend", "mood": "romantic",
         "theme": "sunset", "face": SINGLE_FACE,
         "overlay": "core/persona/girlfriend.txt",
+        "min_age_guard": 18,
     },
     "daughter": {
         "display": {"hi": "बेटी", "en": "Daughter", "bn": "মেয়ে"},
@@ -78,6 +81,12 @@ DEFAULT_CHARACTERS = {
     },
 }
 CHARACTER_IDS = tuple(DEFAULT_CHARACTERS.keys())
+
+# Capture source choices are persisted independently from privacy consent.
+# Selecting a source never grants permission to capture or send it to a provider.
+SCREEN_SOURCE_CHOICES = ("desktop", "mobile_screen")
+CAMERA_SOURCE_CHOICES = ("webcam", "mobile_camera_front", "mobile_camera_back")
+LIVE_SOURCE_CHOICES = ("off", "screen", "camera")
 
 # ── Time-zone catalog (wizard §Identity dropdown) ────────────────────────────
 # v1.5.2: user request — default INDIA, user picks any country. Entries are
@@ -223,6 +232,12 @@ def _default_profile() -> dict:
         "wizard_completed": False,
         "language": DEFAULT_LANG,            # हिन्दी — always the fallback
         "active_character": CHARACTER_IDS[0],
+        "vision_screen_source": "desktop",
+        "vision_camera_source": "webcam",
+        "vision_live_source": "screen",
+        "vision_screen_device_id": "",
+        "vision_camera_device_id": "",
+        "vision_camera_index": None,
         # Data collection/capture is opt-in on a fresh profile. Existing files
         # with explicit values are merged below and keep their prior choices.
         "privacy_microphone_enabled": False,
@@ -239,6 +254,72 @@ def _default_profile() -> dict:
     }
 
 
+def _normalize_vision_preferences(profile: dict) -> dict:
+    """Validate source pins without changing any independent privacy opt-ins."""
+    screen = str(profile.get("vision_screen_source") or "desktop").strip().lower()
+    camera = str(profile.get("vision_camera_source") or "webcam").strip().lower()
+    live = str(profile.get("vision_live_source") or "screen").strip().lower()
+    profile["vision_screen_source"] = screen if screen in SCREEN_SOURCE_CHOICES else "desktop"
+    profile["vision_camera_source"] = camera if camera in CAMERA_SOURCE_CHOICES else "webcam"
+    profile["vision_live_source"] = live if live in LIVE_SOURCE_CHOICES else "screen"
+
+    for key in ("vision_screen_device_id", "vision_camera_device_id"):
+        value = str(profile.get(key) or "").strip()
+        profile[key] = value if len(value) <= 96 and re.fullmatch(r"[A-Za-z0-9._:-]*", value) else ""
+
+    index = profile.get("vision_camera_index")
+    if index in (None, ""):
+        profile["vision_camera_index"] = None
+    else:
+        try:
+            index = int(index)
+        except (TypeError, ValueError, OverflowError):
+            index = -1
+        profile["vision_camera_index"] = index if 0 <= index <= 16 else None
+    return profile
+
+
+def _registered_age_from_dob(value: object) -> int | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    parsed = None
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            parsed = datetime.strptime(raw, fmt).date()
+            break
+        except ValueError:
+            continue
+    if parsed is None or parsed > date.today():
+        return None
+    today = date.today()
+    return today.year - parsed.year - ((today.month, today.day) < (parsed.month, parsed.day))
+
+
+def registered_user_is_adult(user: dict | None) -> bool:
+    """Return True only for a consistent, explicitly registered age of 18+."""
+    user = user if isinstance(user, dict) else {}
+    age_raw = str(user.get("age") or "").strip()
+    dob_raw = str(user.get("dob") or "").strip()
+    age_match = re.fullmatch(r"(\d{1,3})(?:\s*(?:years?|yrs?)(?:\s*old)?)?", age_raw, re.IGNORECASE)
+    if age_raw and not age_match:
+        return False
+    age = int(age_match.group(1)) if age_match else None
+    if age is not None and not 0 <= age <= 120:
+        return False
+    dob_age = _registered_age_from_dob(dob_raw)
+    # A supplied but malformed/future date is ambiguous, not evidence of adulthood.
+    if dob_raw and dob_age is None:
+        return False
+    if age is not None and age < 18:
+        return False
+    if dob_age is not None and dob_age < 18:
+        return False
+    if age is not None and dob_age is not None and abs(age - dob_age) > 1:
+        return False
+    return age is not None or dob_age is not None
+
+
 def get_profile() -> dict:
     data = _default_profile()
     data.update(_read_json(PROFILE_PATH))
@@ -246,6 +327,7 @@ def get_profile() -> dict:
         data["language"] = DEFAULT_LANG
     if data.get("active_character") not in CHARACTER_IDS:
         data["active_character"] = CHARACTER_IDS[0]
+    data = _normalize_vision_preferences(data)
     # v1.5.3 Phase-0: profiles made before the timezone dropdown have no
     # user.timezone — migrate them to the India default IN-MEMORY (never
     # writes to disk from a read; next save persists it).
@@ -277,6 +359,7 @@ def save_profile(updates: dict) -> dict:
         data["language"] = DEFAULT_LANG
     if data.get("active_character") not in CHARACTER_IDS:
         data["active_character"] = CHARACTER_IDS[0]
+    data = _normalize_vision_preferences(data)
     if not data.get("created_at"):
         from datetime import datetime
         data["created_at"] = datetime.now().isoformat(timespec="seconds")
@@ -387,6 +470,20 @@ def prompt_extras(profile: dict | None) -> str:
     overlay = character_overlay(cid)
     if overlay:
         parts.append(overlay)
+    if cid == "girlfriend":
+        parts.append("[GIRLFRIEND AGE & CONSENT GUARD — HARD RULE]")
+        if registered_user_is_adult(user):
+            parts.append(
+                "The registered user age is consistently 18 or older. Only gentle, "
+                "non-explicit romantic role-play may be used, and only when welcomed; "
+                "never sexual content or pressure."
+            )
+        else:
+            parts.append(
+                "The user's registered age is under 18, missing, ambiguous, or inconsistent. "
+                "Keep this character fully platonic and non-romantic: no dating, flirting, "
+                "romantic role-play, or sexual content."
+            )
     parts.append("")
 
     dob = str(user.get("dob") or "").strip()

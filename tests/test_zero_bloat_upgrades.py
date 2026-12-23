@@ -147,7 +147,14 @@ def test_self_healing_dom_trilingual_scorer_and_cache(tmp_path: Path):
 
 def test_self_healing_cloud_vision_coordinate_fallback(monkeypatch):
     import core.privacy as privacy
+    import user_profile as up
 
+    # Browser healing is a desktop-screenshot route; pin it explicitly instead
+    # of inheriting whichever source a local profile last selected.
+    monkeypatch.setattr(up, "get_profile", lambda: {
+        "vision_screen_source": "desktop",
+        "vision_screen_device_id": "",
+    })
     # This fake provider response is only expected after explicit test consent.
     monkeypatch.setattr(
         privacy, "is_capability_enabled", lambda capability: capability == "screen_process"

@@ -10,6 +10,7 @@ memory opt-in. Recent observations are historical context, not a live view.
 from __future__ import annotations
 
 from core.storage.paths import get_memory_dir
+from core.mobile.payment_app_policy import is_mobile_payment_app
 
 import hashlib
 import json
@@ -111,7 +112,18 @@ def _load_state_unlocked(base_dir: Optional[Path] = None) -> dict[str, Any]:
             if p.exists():
                 data = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    data.setdefault("installed_apps", [])
+                    saved_apps = data.get("installed_apps", [])
+                    if not isinstance(saved_apps, list):
+                        saved_apps = []
+                    data["installed_apps"] = [
+                        app for app in saved_apps
+                        if isinstance(app, dict)
+                        and not is_mobile_payment_app(
+                            app.get("package", ""),
+                            app.get("name") or app.get("label", ""),
+                            app.get("category") or app.get("app_category", ""),
+                        )
+                    ]
                     data.setdefault("recent_observations", [])
                     if base_dir is None:
                         _MEM_SNAPSHOT = data
@@ -281,7 +293,7 @@ def sync_mobile_installed_apps(
     """Persist the phone's installed-app list only after memory-collection opt-in."""
     if not _memory_consent_enabled():
         return 0
-    if not isinstance(apps, list) or not apps:
+    if not isinstance(apps, list):
         return 0
     cleaned: list[dict[str, str]] = []
     seen_pkgs: set[str] = set()
@@ -290,16 +302,15 @@ def sync_mobile_installed_apps(
             continue
         pkg = str(item.get("package") or "").strip()
         name = str(item.get("name") or item.get("label") or "").strip()
-        if not pkg or pkg in seen_pkgs:
+        category = item.get("category") or item.get("app_category", "")
+        if not pkg or is_mobile_payment_app(pkg, name, category) or pkg.casefold() in seen_pkgs:
             continue
-        seen_pkgs.add(pkg)
+        seen_pkgs.add(pkg.casefold())
         cleaned.append({
             "name": name or pkg.split(".")[-1].title(),
             "package": pkg,
             "compact": _clean_token(name or pkg),
         })
-    if not cleaned:
-        return 0
     cleaned.sort(key=lambda x: x["name"].lower())
     with _LOCK:
         if not _memory_consent_enabled():
@@ -327,7 +338,15 @@ def resolve_calibrated_mobile_app(
         if not _memory_consent_enabled():
             return None
         st = _load_state_unlocked(base_dir)
-        apps = list(st.get("installed_apps") or [])
+        apps = [
+            app for app in list(st.get("installed_apps") or [])
+            if isinstance(app, dict)
+            and not is_mobile_payment_app(
+                app.get("package", ""),
+                app.get("name") or app.get("label", ""),
+                app.get("category") or app.get("app_category", ""),
+            )
+        ]
     if not _memory_consent_enabled() or not apps:
         return None
 
@@ -493,7 +512,15 @@ def format_mobile_memory_for_prompt(
         if not _memory_consent_enabled() or (for_provider and not _cloud_memory_consent_enabled()):
             return ""
         st = _load_state_unlocked(base_dir)
-        apps = list(st.get("installed_apps") or [])
+        apps = [
+            app for app in list(st.get("installed_apps") or [])
+            if isinstance(app, dict)
+            and not is_mobile_payment_app(
+                app.get("package", ""),
+                app.get("name") or app.get("label", ""),
+                app.get("category") or app.get("app_category", ""),
+            )
+        ]
         try:
             observation_limit = max(0, min(80, int(limit)))
         except (TypeError, ValueError, OverflowError):

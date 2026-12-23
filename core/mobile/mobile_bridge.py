@@ -660,6 +660,11 @@ class SonuMobileBridge:
         # Live Vision state (screen / front cam / back cam)
         self._latest_frame_jpeg: Optional[bytes] = None
         self._latest_frame_meta: dict[str, Any] = {}
+        # Keep only the newest frame for each source/device pair so a pinned
+        # source cannot accidentally receive the last frame from another feed.
+        self._frame_slots: collections.OrderedDict[
+            tuple[str, str], tuple[bytes, dict[str, Any]]
+        ] = collections.OrderedDict()
         self._rolling_frame_path = get_cache_dir("mobile", create=True) / "latest_vision.jpg"
 
         # Command queue & completion results (`cmd_id -> result dict`)
@@ -1516,9 +1521,12 @@ class SonuMobileBridge:
                 self._barge_in_cb = barge_in_cb
 
     def clear_disallowed_frame_cache(self) -> None:
-        """Discard the ephemeral rolling frame if its source consent was revoked."""
+        """Discard ephemeral frames whose source-specific capture consent is off."""
         remove_path = False
         with self._lock:
+            for key, (_raw, meta) in list(self._frame_slots.items()):
+                if not _frame_consent_enabled(str(meta.get("source") or "")):
+                    self._frame_slots.pop(key, None)
             source = str(self._latest_frame_meta.get("source") or "")
             if not source or not _frame_consent_enabled(source):
                 self._latest_frame_jpeg = None
@@ -1874,14 +1882,20 @@ class SonuMobileBridge:
         if not _frame_consent_enabled(source):
             return False
         with self._lock:
-            self._latest_frame_jpeg = raw_jpg
-            self._latest_frame_meta = {
+            meta = {
                 "device_id": dev_id,
                 "source": source,
                 "width": int(payload.get("width") or 0),
                 "height": int(payload.get("height") or 0),
                 "ts": time.time(),
             }
+            self._latest_frame_jpeg = raw_jpg
+            self._latest_frame_meta = meta
+            slot_key = (dev_id, source)
+            self._frame_slots[slot_key] = (raw_jpg, dict(meta))
+            self._frame_slots.move_to_end(slot_key)
+            while len(self._frame_slots) > 24:
+                self._frame_slots.popitem(last=False)
             if dev_id in self._devices:
                 try:
                     from core.privacy import frame_source_control
@@ -1901,25 +1915,85 @@ class SonuMobileBridge:
             pass
         return True
 
-    def get_latest_frame(self, max_age_sec: float = 6.0) -> tuple[Optional[bytes], dict[str, Any]]:
+    def get_latest_frame(
+        self,
+        max_age_sec: float = 6.0,
+        *,
+        source: str | None = None,
+        device_id: str | None = None,
+    ) -> tuple[Optional[bytes], dict[str, Any]]:
+        """Return a consented fresh frame, optionally pinned to source/device.
+
+        The no-selector form preserves legacy "latest frame" callers. A
+        selector never falls back to a different source or paired device.
+        """
+        try:
+            max_age = max(0.0, float(max_age_sec))
+        except (TypeError, ValueError, OverflowError):
+            return None, {}
+        requested_device = str(device_id or "").strip()
+        source_labels = None
+        if source is not None:
+            try:
+                from core.vision.source_selection import mobile_source_aliases
+                source_labels = mobile_source_aliases(source)
+            except Exception:
+                source_labels = frozenset({str(source or "").strip().lower()})
+            if not source_labels:
+                return None, {}
+
         with self._lock:
-            if not self._latest_frame_jpeg or not self._latest_frame_meta:
+            selected: tuple[bytes, dict[str, Any]] | None = None
+            if source_labels is None and not requested_device:
+                if self._latest_frame_jpeg and self._latest_frame_meta:
+                    selected = (self._latest_frame_jpeg, dict(self._latest_frame_meta))
+            else:
+                for (cached_device, cached_source), (raw, cached_meta) in reversed(self._frame_slots.items()):
+                    if requested_device and cached_device != requested_device:
+                        continue
+                    if source_labels is not None and cached_source not in source_labels:
+                        continue
+                    selected = (raw, dict(cached_meta))
+                    break
+            if selected is None:
                 return None, {}
-            raw = self._latest_frame_jpeg
-            meta = dict(self._latest_frame_meta)
-            age = time.time() - float(meta.get("ts") or 0.0)
-            if age > max_age_sec:
+            raw, meta = selected
+            try:
+                age = time.time() - float(meta.get("ts") or 0.0)
+            except (TypeError, ValueError, OverflowError):
                 return None, {}
+            if age < -60.0 or age > max_age:
+                return None, {}
+
         if not _frame_consent_enabled(str(meta.get("source") or "")):
+            with self._lock:
+                key = (str(meta.get("device_id") or ""), str(meta.get("source") or ""))
+                self._frame_slots.pop(key, None)
+                if self._latest_frame_meta == meta:
+                    self._latest_frame_jpeg = None
+                    self._latest_frame_meta = {}
             self.clear_disallowed_frame_cache()
             return None, {}
         return raw, meta
 
-    def get_latest_frame_path(self, max_age_sec: float = 15.0) -> Optional[Path]:
-        raw, _ = self.get_latest_frame(max_age_sec=max_age_sec)
-        if raw and self._rolling_frame_path.is_file():
-            return self._rolling_frame_path
-        return None
+    def get_latest_frame_path(
+        self,
+        max_age_sec: float = 15.0,
+        *,
+        source: str | None = None,
+        device_id: str | None = None,
+    ) -> Optional[Path]:
+        raw, meta = self.get_latest_frame(
+            max_age_sec=max_age_sec, source=source, device_id=device_id
+        )
+        if not raw or not self._rolling_frame_path.is_file():
+            return None
+        # The legacy on-disk rolling path contains only the globally latest
+        # frame. Never return it for a different pinned slot.
+        with self._lock:
+            if self._latest_frame_meta != meta:
+                return None
+        return self._rolling_frame_path
 
     # ------------------------------------------------------------------
     # Wireless Mic & Speaker + Wired/Bluetooth Headphone Audio Bridge
@@ -2432,12 +2506,18 @@ class SonuMobileBridge:
                     cap_file.write_bytes(img_bytes)
                     saved_img_path = str(cap_file)
                     with self._lock:
-                        self._latest_frame_jpeg = img_bytes
-                        self._latest_frame_meta = {
+                        meta = {
                             "device_id": dev_id or "mobile",
                             "source": source_label,
                             "ts": time.time(),
                         }
+                        self._latest_frame_jpeg = img_bytes
+                        self._latest_frame_meta = meta
+                        slot_key = (str(meta["device_id"]), source_label)
+                        self._frame_slots[slot_key] = (img_bytes, dict(meta))
+                        self._frame_slots.move_to_end(slot_key)
+                        while len(self._frame_slots) > 24:
+                            self._frame_slots.popitem(last=False)
                     try:
                         self._rolling_frame_path.write_bytes(img_bytes)
                     except Exception:

@@ -16,6 +16,7 @@ import base64
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -218,6 +219,13 @@ def heal_via_cloud_vision(cdp: Any, intent: str) -> dict[str, Any] | None:
     except Exception:
         return None
     try:
+        import user_profile as _up
+        from core.vision.source_selection import selected_source
+        if selected_source(_up.get_profile(), "screen") != "desktop":
+            return None
+    except Exception:
+        return None
+    try:
         vp = cdp.eval_js("({w: window.innerWidth || 1200, h: window.innerHeight || 800})")
         vw = float((vp or {}).get("w") or 1200)
         vh = float((vp or {}).get("h") or 800)
@@ -227,6 +235,7 @@ def heal_via_cloud_vision(cdp: Any, intent: str) -> dict[str, Any] | None:
         if not b64:
             return None
         jpeg_bytes = base64.b64decode(b64)
+        captured_at = time.time()
 
         import api_keys
         if not api_keys.get_all_keys():
@@ -240,7 +249,12 @@ def heal_via_cloud_vision(cdp: Any, intent: str) -> dict[str, Any] | None:
         from google.genai import types as gtypes
         part_img = gtypes.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg")
         v_resp = api_keys.vision_generate(
-            "gemini-3.8-flash", [part_img, prompt], source="screen")
+            "gemini-3.8-flash",
+            [part_img, prompt],
+            source="desktop",
+            captured_at=captured_at,
+            pinned_source="desktop",
+        )
         raw = str(getattr(v_resp, "text", "") or v_resp or "").strip()
         m = re.search(r"\{[\s\S]*?\}", raw)
         if not m:
