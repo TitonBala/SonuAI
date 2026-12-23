@@ -1,7 +1,13 @@
 # SonuAI v2.7.7 — Goal-কেন্দ্রিক Project Agent Master Plan
 
-- **অবস্থা:** প্রস্তাবিত; এটি এখনো implementation বা release নয়
+- **অবস্থা:** বাস্তবায়ন শুরু — Phase 1/P0-এর page-aware PDF intake starter slice; পূর্ণ Phase 1 acceptance এখনো বাকি, এটি v2.7.7 release নয়
 - **প্রস্তুতির তারিখ:** 2026-12-16
+
+### Implementation progress
+
+- **v2.7.6 complete:** PR #5 `main`-এ merge হয়েছে; `v2.7.6` release-এ main commit `a004d395d1cb72a79860879e0e360f83a32e11a5` থেকে Windows installer এবং debug-signed SonuMobile validation APK প্রকাশিত।
+- **v2.7.7 started:** `actions/pdf_reader.py`-তে local page-wise extraction API যোগ হয়েছে; `projects._read_reference()` এখন 1-based page markers ব্যবহার করে, extraction-error page log করে এবং text না-পাওয়া PDF-কে OCR/cloud কাজ শুরু না করেই খালি/অসমর্থিত reference হিসেবে জানায়।
+- **Starter-slice validation:** `tests/test_v277_project_pdf_intake.py` — 5 passed. PDF chunk retrieval, Charter generation, cloud-project consent, approval gate, attachment registry ও agent ownership এখনো implementation/acceptance বাকি; version number এখনো bump করা হয়নি।
 - **লক্ষ্য:** Project section-কে স্থায়ী পরিচয়, নিজস্ব mission/goal, project-scoped memory এবং কঠোর কাজের সীমানাসহ একটি নিরাপদ multi-agent workspace-এ উন্নীত করা।
 - **কেন্দ্রীয় ফোকাস:** Chief Researcher project title, introduction ও সংযুক্ত blueprint PDF বিশ্লেষণ করে source-cited Charter এবং attached blueprint PDF তৈরি করবে; প্রতিটি specialist agent নিজস্ব goal অনুযায়ী কাজ করবে এবং অন্য agent-এর মালিকানাধীন কাজে অননুমোদিত হস্তক্ষেপ করবে না।
 
