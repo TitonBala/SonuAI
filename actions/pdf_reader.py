@@ -69,18 +69,46 @@ def _resolve_pdf(raw: str) -> Path | None:
     return None
 
 
-def _extract_text(path: Path) -> str:
+def extract_pages(path: str | Path) -> list[dict[str, int | str]]:
+    """Extract local PDF text one page at a time with stable 1-based page numbers.
+
+    This function performs text extraction only; it does not run OCR or send the
+    document to a cloud provider. Individual page extraction errors are exposed
+    in the returned ``error`` field instead of being mistaken for page text.
+    """
     if not _PYPdf:
         raise RuntimeError("pypdf is not installed. Run: pip install pypdf")
-    reader = PdfReader(str(path))
-    pages = []
-    for page in reader.pages:
+
+    reader = PdfReader(str(Path(path)))
+    extracted: list[dict[str, int | str]] = []
+    for page_number, page in enumerate(reader.pages, start=1):
+        error = ""
         try:
-            txt = page.extract_text() or ""
-        except Exception:
-            txt = ""
-        pages.append(txt)
-    return "\n\n".join(pages)
+            text = page.extract_text() or ""
+        except Exception as exc:
+            text = ""
+            error = str(exc)[:240]
+        extracted.append({"page_number": page_number, "text": text, "error": error})
+    return extracted
+
+
+def extract_text(path: str | Path) -> str:
+    """Return extractable PDF text with page labels suitable for citations."""
+    blocks = []
+    for page in extract_pages(path):
+        text = str(page["text"]).strip()
+        if text:
+            blocks.append(f"[PAGE {page['page_number']}]\n{text}")
+    return "\n\n".join(blocks)
+
+
+def _extract_text(path: Path) -> str:
+    """Legacy flattened-text helper used by the existing read/QA commands."""
+    return "\n\n".join(
+        str(page["text"]).strip()
+        for page in extract_pages(path)
+        if str(page["text"]).strip()
+    )
 
 
 def _chunk_text(text: str) -> list[str]:

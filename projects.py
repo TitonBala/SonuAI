@@ -1316,8 +1316,25 @@ def _read_reference(path: str, log, budget: list) -> str:
             raw = pp.read_text(encoding="utf-8", errors="replace")
         elif ext == ".pdf":
             try:
-                from actions.pdf_reader import extract_text as _pdf_text
-                raw = _pdf_text(str(pp))
+                from actions.pdf_reader import extract_pages
+                page_records = extract_pages(pp)
+                page_blocks = []
+                extraction_errors = []
+                for page in page_records:
+                    page_number = int(page["page_number"])
+                    page_text = str(page.get("text", "")).strip()
+                    if page_text:
+                        page_blocks.append(f"[PAGE {page_number}]\n{page_text}")
+                    if page.get("error"):
+                        extraction_errors.append(page_number)
+                if extraction_errors:
+                    log(f"⚠️ Some pages in {pp.name} could not be text-extracted: "
+                        f"{', '.join(map(str, extraction_errors))}")
+                raw = "\n\n".join(page_blocks)
+                if not raw:
+                    log(f"⚠️ PDF has no extractable text: {pp.name}. "
+                        "Scanned PDFs need an explicit OCR path; no OCR/cloud processing was started.")
+                    return ""
             except Exception as pe:
                 log(f"⚠️ PDF text extraction unavailable for "
                     f"{pp.name}: {str(pe)[:60]}")
