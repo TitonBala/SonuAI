@@ -450,6 +450,9 @@ class _SonuAIEngine:
     def stop(self) -> str:
         return self._svc.stop()
 
+    def status(self) -> str:
+        return self._svc.status()
+
     def record(self, n_clips: int = 5, **kwargs) -> str:
         return record_dataset(n_pos=int(n_clips), n_neg=max(2, int(n_clips) // 3))
 

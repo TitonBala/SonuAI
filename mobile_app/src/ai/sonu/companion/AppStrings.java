@@ -187,19 +187,19 @@ public final class AppStrings {
                 "⚙  সেটিংস ও ডিভাইস লক",
                 "⚙  सेटिंग्स और डिवाइस लॉक");
 
-        // Touch & App Control (Accessibility + Overlay + Restricted Settings)
+        // Eligible app control is payment-app filtered; foreground UI actions also require Usage Access.
         put("acc_card_title",
-                "🤖 Full Phone Touch, Scroll & App Control",
-                "🤖 ফোনের টাচ, স্ক্রল ও অ্যাপ কন্ট্রোল",
-                "🤖 फ़ोन टच, स्क्रॉल और ऐप कंट्रोल");
+                "🤖 Eligible Phone Touch, Scroll & App Control (Payment Apps Blocked)",
+                "🤖 পেমেন্ট অ্যাপ বাদে ফোনের টাচ, স্ক্রল ও অ্যাপ কন্ট্রোল",
+                "🤖 भुगतान ऐपों को छोड़कर फ़ोन टच, स्क्रॉल और ऐप कंट्रोल");
         put("acc_status_on",
-                "🟢 Touch & App Automation ACTIVE — SONU AI can open TikTok, YouTube, scroll, tap & type!",
-                "🟢 টাচ ও অ্যাপ কন্ট্রোল চালু আছে — SONU AI এখন TikTok, YouTube খোলা ও স্ক্রল করতে পারবে!",
-                "🟢 टच और ऐप कंट्रोल चालू है — SONU AI अब TikTok, YouTube खोल सकता है और स्क्रॉल कर सकता है!");
+                "🟢 Eligible app controls are active — payment and financial apps stay blocked.",
+                "🟢 অনুমোদিত অ্যাপ কন্ট্রোল চালু — পেমেন্ট ও আর্থিক অ্যাপ ব্লক থাকবে।",
+                "🟢 योग्य ऐप कंट्रोल चालू — भुगतान और वित्तीय ऐप ब्लॉक रहेंगे।");
         put("acc_status_off",
-                "🟡 Accessibility OFF — Enable once so SONU AI can scroll, tap, type & control phone apps.",
-                "🟡 অ্যাক্সেসিবিলিটি বন্ধ — ফোনে স্ক্রল, ট্যাপ ও অ্যাপ নিয়ন্ত্রণ করতে একবার চালু করুন।",
-                "🟡 एक्सेसिबिलिटी बंद है — फ़ोन पर स्क्रॉल, टैप और ऐप कंट्रोल के लिए एक बार चालू करें।");
+                "🟡 Phone app controls are unavailable until setup; payment and financial apps are always excluded.",
+                "🟡 সেটআপ না হওয়া পর্যন্ত ফোন অ্যাপ কন্ট্রোল বন্ধ; পেমেন্ট ও আর্থিক অ্যাপ সবসময় বাদ।",
+                "🟡 सेटअप तक फ़ोन ऐप कंट्रोल उपलब्ध नहीं; भुगतान और वित्तीय ऐप हमेशा बाहर रहेंगे।");
         put("acc_desc",
                 "On Android 13–15 (Realme / Xiaomi / Samsung), if 'SONU AI' looks greyed out in Accessibility:\n1. Tap 'Allow Restricted Settings (App Info)' below -> tap ⋮ at top-right -> 'Allow restricted settings'.\n2. Then tap 'Enable SONU AI Accessibility' and switch it ON.",
                 "Android 13–15 ফোনে Accessibility অপশনটি ধূসর (Grey) থাকলে:\n১. নিচের 'Allow Restricted Settings (App Info)' বাটনে ট্যাপ করে উপরের ডানদিকের ⋮ মেনু থেকে 'Allow restricted settings' চালু করুন।\n২. এরপর 'Enable SONU AI Accessibility'-তে গিয়ে SONU AI চালু করুন।",

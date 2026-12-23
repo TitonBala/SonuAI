@@ -34,7 +34,16 @@ class MultimodalVision:
             self.error = f"Multimodal provider unavailable: {exc}"
             return False
 
-    def ask(self, frame: Any, question: str = "Describe this image in detail.") -> str:
+    def ask(
+        self,
+        frame: Any,
+        question: str = "Describe this image in detail.",
+        *,
+        captured_at: float | None = None,
+        source: str = "webcam",
+        device_id: str | None = None,
+        camera_index: int | None = None,
+    ) -> str:
         if frame is None:
             return "No camera frame was provided."
         # Recheck capture consent immediately before any frame encoding/provider
@@ -44,6 +53,27 @@ class MultimodalVision:
                 "Camera capture and cloud vision consent are required; "
                 "no frame was sent."
             )
+            return self.error
+        if captured_at is None:
+            self.error = "The camera frame capture time could not be verified; no frame was sent."
+            return self.error
+        try:
+            from core.vision.source_selection import selected_device_id, selected_source
+            import user_profile as _up
+            profile = _up.get_profile()
+            if selected_source(profile, "camera") != str(source or "").strip().lower():
+                self.error = "The selected camera source changed; no frame was sent."
+                return self.error
+            if str(source or "").startswith("mobile_") and (
+                not device_id or selected_device_id(profile, "camera") != str(device_id)
+            ):
+                self.error = "The selected paired camera changed or is unpinned; no frame was sent."
+                return self.error
+            if camera_index is not None and profile.get("vision_camera_index") != camera_index:
+                self.error = "The selected webcam index changed; no frame was sent."
+                return self.error
+        except Exception:
+            self.error = "The selected camera source could not be verified; no frame was sent."
             return self.error
         if not self._load():
             return self.error or "Multimodal provider unavailable."
@@ -60,14 +90,15 @@ class MultimodalVision:
                 "objects, and room background) in 2 concise sentences.\n\n"
                 f"Question: {question}"
             )
-            # Retries 503/high-demand with backoff + key rotation, then a
-            # lighter fallback model — a single spike must not kill vision.
             response = vision_generate(
                 self.model,
-                [types.Part.from_bytes(data=encoded.tobytes(),
-                                       mime_type="image/jpeg"), rich_q],
+                [types.Part.from_bytes(data=encoded.tobytes(), mime_type="image/jpeg"), rich_q],
                 fallback_model="gemini-3.5-flash-lite",
-                source="camera",
+                source=source,
+                captured_at=captured_at,
+                pinned_source=source,
+                device_id=device_id,
+                camera_index=camera_index,
             )
             return (response.text or "No visual answer returned.").strip()
         except Exception as exc:

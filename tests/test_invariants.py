@@ -119,9 +119,10 @@ class Inv4PrivacyAllowlistTest(unittest.TestCase):
     def test_all_urls_are_allowlisted(self):
         viol = []
         for py in ROOT.rglob("*.py"):
-            s = str(py)
-            if ("dist" in s or "build" in s or "tests" in s
-                    or "__pycache__" in s or "docs" in s):
+            if any(part in py.parts for part in (
+                "dist", "build", "tests", "__pycache__", "docs",
+                ".venv", "venv", ".tox", ".nox", "site-packages",
+            )):
                 continue
             try:
                 text = py.read_text(encoding="utf-8")

@@ -169,23 +169,94 @@ def _to_jpeg(img_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-def _capture_screenshot(user_text: str = "") -> bytes:
+def _selected_visual_source(kind: str) -> tuple[str, str, int | None]:
+    import user_profile as _up
+    from core.vision.source_selection import selected_device_id, selected_source
+    profile = _up.get_profile()
+    source = selected_source(profile, kind)
+    device_id = selected_device_id(profile, kind)
+    camera_index = profile.get("vision_camera_index") if kind == "camera" else None
+    return source, device_id, camera_index
+
+
+def _visual_pin_is_current(
+    kind: str,
+    source: str,
+    device_id: str = "",
+    camera_index: int | None = None,
+) -> bool:
+    try:
+        import user_profile as _up
+        from core.vision.source_selection import selected_device_id, selected_source
+        profile = _up.get_profile()
+        if selected_source(profile, kind) != source:
+            return False
+        if source.startswith("mobile_"):
+            if not device_id or selected_device_id(profile, kind) != device_id:
+                return False
+        if kind == "camera" and profile.get("vision_camera_index") != camera_index:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _capture_mobile_frame(kind: str, source: str, device_id: str, max_age_sec: float = 4.5) -> tuple[bytes, dict]:
+    from core.mobile.mobile_bridge import get_mobile_bridge
+    from core.vision.source_selection import remember_mobile_device_if_unset
+    frame, meta = get_mobile_bridge().get_latest_frame(
+        max_age_sec=max_age_sec, source=source, device_id=device_id or None
+    )
+    if not frame:
+        pinned = f" on paired device {device_id}" if device_id else ""
+        raise RuntimeError(
+            f"Pinned mobile source '{source}'{pinned} is unavailable or stale; "
+            "no alternate source was used."
+        )
+    observed_device = str((meta or {}).get("device_id") or "").strip()
+    if not observed_device:
+        raise RuntimeError("The selected mobile frame has no verifiable device ID.")
+    expected_device = device_id or remember_mobile_device_if_unset(kind, source, observed_device)
+    if not expected_device or expected_device != observed_device:
+        raise RuntimeError("The selected mobile device could not be pinned; no alternate source was used.")
+    try:
+        captured_at = float((meta or {}).get("ts"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RuntimeError("The selected mobile frame has no valid capture timestamp.") from exc
+    result_meta = dict(meta or {})
+    result_meta.update({"source": source, "device_id": expected_device, "timestamp": captured_at})
+    if not _visual_pin_is_current(kind, source, expected_device):
+        raise RuntimeError("The selected mobile source/device changed during capture; no alternate source was used.")
+    return frame, result_meta
+
+
+def _capture_screenshot(
+    user_text: str = "",
+    *,
+    source: str | None = None,
+    device_id: str | None = None,
+    return_meta: bool = False,
+):
     ok, missing = _visual_consent("screen")
     if not ok:
         raise PermissionError("Screen capture and cloud-vision consent required: " + ", ".join(missing))
-    low_q = (user_text or "").lower()
-    explicit_pc = any(
-        w in low_q for w in ("desktop", "pc screen", "computer screen", "windows", "file explorer", "taskbar")
-    )
-    if not explicit_pc:
-        try:
-            from core.mobile.mobile_bridge import get_mobile_bridge
-            _mb = get_mobile_bridge()
-            mob_jpg, mob_meta = _mb.get_latest_frame(max_age_sec=12.0)
-            if mob_jpg and _frame_matches_source(str((mob_meta or {}).get("source") or ""), "screen"):
-                return mob_jpg
-        except Exception:
-            pass
+    if source is None:
+        source, selected_device, _ = _selected_visual_source("screen")
+        device_id = selected_device
+    source = str(source or "").strip().lower()
+    device_id = str(device_id or "").strip()
+    if source == "mobile_screen":
+        frame, meta = _capture_mobile_frame("screen", source, device_id)
+        return (frame, meta) if return_meta else frame
+    if source != "desktop":
+        raise RuntimeError(f"Unsupported pinned screen source: {source!r}")
+    if not _visual_pin_is_current("screen", source):
+        raise RuntimeError("The selected desktop source changed; no alternate source was used.")
+    if device_id:
+        raise RuntimeError("A paired-device ID is invalid for the desktop source.")
+    if mss is None:
+        raise RuntimeError("Desktop capture is unavailable (mss is not installed).")
+
     cx, cy = None, None
     try:
         import pyautogui
@@ -204,97 +275,58 @@ def _capture_screenshot(user_text: str = "") -> bytes:
                 if ml <= cx < (ml + mw) and mt <= cy < (mt + mh):
                     mon = cand
                     break
-        shot      = sct.grab(mon)
+        shot = sct.grab(mon)
+        captured_at = time.time()
         png_bytes = mss.tools.to_png(shot.rgb, shot.size)
-    return _to_jpeg(png_bytes)
+    frame = _to_jpeg(png_bytes)
+    if not _visual_pin_is_current("screen", source):
+        raise RuntimeError("The selected desktop source changed during capture; no alternate source was used.")
+    meta = {"source": source, "device_id": "", "timestamp": captured_at}
+    return (frame, meta) if return_meta else frame
 
 
-def _capture_camera() -> bytes:
+def _capture_camera(
+    *,
+    source: str | None = None,
+    device_id: str | None = None,
+    camera_index: int | None = None,
+    return_meta: bool = False,
+):
     ok, missing = _visual_consent("camera")
     if not ok:
         raise PermissionError("Camera capture and cloud-vision consent required: " + ", ".join(missing))
-    # 0. If a paired Sonu AI Agent phone is actively streaming its camera, prefer that live feed!
-    try:
-        from core.mobile.mobile_bridge import get_mobile_bridge
-        _mb = get_mobile_bridge()
-        mob_jpg, mob_meta = _mb.get_latest_frame(max_age_sec=15.0)
-        if mob_jpg and _frame_matches_source(str(mob_meta.get("source") or ""), "camera"):
-            return mob_jpg
-    except Exception:
-        pass
-
-    # 1. If VisionService already owns the webcam, grab its newest live frame directly
-    try:
-        from actions.vision_gesture import _service as _vs
-        if _vs.is_running and _vs._camera is not None:
-            pkt = _vs._camera.latest()
-            if pkt is not None:
-                frm = getattr(pkt, "frame", None)
-                if frm is None and isinstance(pkt, tuple) and len(pkt) >= 1:
-                    frm = pkt[0]
-                if frm is not None:
-                    return _encode_frame_jpeg(frm, balance_exposure=True)
-    except Exception:
-        pass
-
-    if cv2 is not None:
-        preferred = _get_camera_index()
-        indices = [preferred] + [i for i in (0, 1, 2, 3) if i != preferred]
-        fallback_frame = None
-
-        for idx in indices:
-            for backend in _camera_backends():
-                cap = (cv2.VideoCapture(idx, backend)
-                       if backend is not None else cv2.VideoCapture(idx))
-                if not cap.isOpened():
-                    try:
-                        cap.release()
-                    except Exception:
-                        pass
-                    continue
-                frame = None
-                # Warm up 12 frames so Windows DirectShow/MSMF Auto-Exposure & White-Balance settle!
-                for f_i in range(14):
-                    ret, frm = cap.read()
-                    if ret and frm is not None:
-                        frame = frm
-                        m_val = float(frm.mean())
-                        if f_i >= 8 and 24.0 <= m_val <= 225.0:
-                            break
-                cap.release()
-                if frame is not None:
-                    if float(frame.mean()) > 3.0:
-                        return _encode_frame_jpeg(frame, balance_exposure=True)
-                    if fallback_frame is None:
-                        fallback_frame = frame
-
-        if fallback_frame is not None:
-            return _encode_frame_jpeg(fallback_frame, balance_exposure=True)
-    else:
-        indices = [0, 1, 2, 3]
-
-    # 2. Seamless Mobile Camera Fallback for desktop PCs without a USB webcam (v2.4.0 log fix!)
-    try:
-        import time as _t_cam
-        from core.mobile.mobile_bridge import get_mobile_bridge
-        _mb = get_mobile_bridge()
-        mob_jpg2, mob_meta2 = _mb.get_latest_frame(max_age_sec=30.0)
-        if mob_jpg2 and _frame_matches_source(str((mob_meta2 or {}).get("source") or ""), "camera"):
-            return mob_jpg2
-        if _mb.has_connected_mobile(max_idle_sec=20.0):
-            _mb.send_command("switch_camera", {"facing": "front"}, wait_timeout=1.5)
-            deadline = _t_cam.time() + 2.8
-            while _t_cam.time() < deadline:
-                mob_jpg3, mob_meta3 = _mb.get_latest_frame(max_age_sec=8.0)
-                if mob_jpg3 and _frame_matches_source(str((mob_meta3 or {}).get("source") or ""), "camera"):
-                    return mob_jpg3
-                _t_cam.sleep(0.25)
-    except Exception:
-        pass
-
+    if source is None:
+        source, selected_device, selected_index = _selected_visual_source("camera")
+        device_id = selected_device
+        camera_index = selected_index
+    source = str(source or "").strip().lower()
+    device_id = str(device_id or "").strip()
+    if source in ("mobile_camera_front", "mobile_camera_back"):
+        frame, meta = _capture_mobile_frame("camera", source, device_id)
+        return (frame, meta) if return_meta else frame
+    if source != "webcam":
+        raise RuntimeError(f"Unsupported pinned camera source: {source!r}")
+    if not _visual_pin_is_current("camera", source, camera_index=camera_index):
+        raise RuntimeError("The selected webcam source/index changed; no alternate source was used.")
+    if device_id:
+        raise RuntimeError("A paired-device ID is invalid for the webcam source.")
     if cv2 is None:
-        raise RuntimeError("OpenCV (cv2) is not available for camera capture.")
-    raise RuntimeError(f"Camera could not be opened on indices {indices}")
+        raise RuntimeError("OpenCV (cv2) is not available for the pinned webcam source.")
+
+    from core.vision.camera_broker import capture_verified_frame
+    frame, captured_at = capture_verified_frame(
+        cv2_mod=cv2,
+        preferred_index=camera_index,
+        max_age_sec=5.0,
+        return_timestamp=True,
+    )
+    if frame is None:
+        raise RuntimeError("Pinned webcam source returned no fresh frame.")
+    if not _visual_pin_is_current("camera", source, camera_index=camera_index):
+        raise RuntimeError("The selected webcam source/index changed during capture; no alternate source was used.")
+    jpeg = _encode_frame_jpeg(frame, balance_exposure=True)
+    meta = {"source": source, "device_id": "", "camera_index": camera_index, "timestamp": captured_at}
+    return (jpeg, meta) if return_meta else jpeg
 
 
 def _find_referenced_local_photo_jpeg(user_text: str, win_title: str) -> tuple[bytes | None, str]:
@@ -374,13 +406,26 @@ def _analyze_image_text(
     user_text: str,
     model: str = "gemini-3.8-flash",
     angle: str = "screen",
+    image_source: str | None = None,
+    capture_timestamp: float | None = None,
+    image_device_id: str | None = None,
+    camera_index: int | None = None,
 ) -> str:
-    """Synchronous vision: send image + question to Gemini, return the text answer.
-    This is the path that feeds vision results BACK into the main conversation.
+    """Build a visual request; the shared provider boundary sanitizes every image.
 
-    Uses vision_generate(): retries 503/high-demand spikes with backoff,
-    rotates keys on quota, then falls back to lighter models / Groq Vision.
+    Capture time and source pins travel with the image to ``vision_generate``,
+    which fails closed if freshness, consent, source identity, or local face
+    privacy processing cannot be verified.
     """
+    ok, missing = _visual_consent(angle)
+    if not ok:
+        return "Visual analysis was not sent because required Privacy settings are OFF: " + ", ".join(missing)
+    source = str(image_source or ("webcam" if angle == "camera" else "desktop"))
+    if not _visual_pin_is_current(
+        angle, source, image_device_id or "", camera_index=camera_index
+    ):
+        return "Visual analysis was blocked because the selected source/device changed; no image was sent."
+
     import google.genai.types as gtypes
     from api_keys import vision_generate
     win_ctx = ""
@@ -427,17 +472,26 @@ def _analyze_image_text(
     if hi_res_bytes:
         contents.append(gtypes.Part.from_bytes(data=hi_res_bytes, mime_type="image/jpeg"))
     contents.append(prompt)
+    ok, missing = _visual_consent(angle)
+    if not ok:
+        return "Visual analysis was not sent because required Privacy settings were revoked: " + ", ".join(missing)
     try:
         resp = vision_generate(
             model,
             contents,
             fallback_model="gemini-3.6-flash",
-            source="camera" if angle == "camera" else "screen",
+            source=source,
+            captured_at=capture_timestamp,
+            pinned_source=source,
+            device_id=image_device_id,
+            camera_index=camera_index,
         )
         text = (resp.text or "").strip()
         if not text:
             return "I looked at the image but couldn't make out an answer, sir."
         return text
+    except PermissionError as e:
+        return f"Visual analysis was blocked before cloud upload: {str(e)[:180]}"
     except Exception as e:
         msg = str(e)
         if win_ctx:
@@ -556,23 +610,56 @@ def screen_process(
             "Enable them in Settings → Privacy before requesting screen or camera analysis."
         )
     print(f"[ScreenProcess] angle={angle!r}  text={user_text!r}")
+    image_source, pinned_device, pinned_camera_index = _selected_visual_source(angle)
 
     try:
         if angle == "camera":
-            image_bytes = _capture_camera()
-            mime_type   = "image/jpeg"
-            print("[ScreenProcess] 📷 Camera captured")
+            image_bytes, capture_meta = _capture_camera(
+                source=image_source,
+                device_id=pinned_device,
+                camera_index=pinned_camera_index,
+                return_meta=True,
+            )
+            mime_type = "image/jpeg"
+            print("[ScreenProcess] 📷 Pinned camera source captured")
         else:
-            image_bytes = _capture_screenshot(user_text)
-            mime_type   = "image/jpeg" if _PIL_OK else "image/png"
-            print("[ScreenProcess] 🖥️ Screen captured")
+            image_bytes, capture_meta = _capture_screenshot(
+                user_text,
+                source=image_source,
+                device_id=pinned_device,
+                return_meta=True,
+            )
+            mime_type = "image/jpeg" if _PIL_OK else "image/png"
+            print("[ScreenProcess] 🖥️ Pinned screen source captured")
     except Exception as e:
-        import traceback; traceback.print_exc()
-        print(f"[ScreenProcess] ❌ Capture error: {e}")
-        return f"Screen capture failed: {e}"
+        print(f"[ScreenProcess] ❌ Capture error: {type(e).__name__}")
+        return f"Visual capture failed: {e}"
 
-    print(f"[ScreenProcess] 📦 {len(image_bytes)} bytes → analyzing")
-    answer = _analyze_image_text(image_bytes, mime_type, user_text, angle=angle)
+    allowed, missing = _visual_consent(angle)
+    if not allowed:
+        return "Visual analysis was blocked because required Privacy settings changed during capture: " + ", ".join(missing)
+    image_source = str((capture_meta or {}).get("source") or image_source)
+    image_device_id = str((capture_meta or {}).get("device_id") or pinned_device or "")
+    capture_timestamp = (capture_meta or {}).get("timestamp")
+    capture_camera_index = (capture_meta or {}).get("camera_index", pinned_camera_index)
+    if not _visual_pin_is_current(
+        angle,
+        image_source,
+        image_device_id,
+        camera_index=capture_camera_index if angle == "camera" else None,
+    ):
+        return "Visual analysis was blocked because the selected source/device changed; no image was sent."
+    print(f"[ScreenProcess] 📦 {len(image_bytes)} bytes from pinned {image_source} source → provider privacy gate")
+    answer = _analyze_image_text(
+        image_bytes,
+        mime_type,
+        user_text,
+        angle=angle,
+        image_source=image_source,
+        capture_timestamp=capture_timestamp,
+        image_device_id=image_device_id,
+        camera_index=capture_camera_index if angle == "camera" else None,
+    )
     if player:
         player.write_log(f"SonuAI: {answer}")
     print(f"[ScreenProcess] 💬 {answer}")

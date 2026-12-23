@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -148,7 +149,7 @@ class CameraAndVisionFixesTest(unittest.TestCase):
         class FakeCam:
             is_running = True
             def latest(self):
-                return fake_frame, 1.0
+                return fake_frame, time.time()
 
         from core.privacy import consent
         profile = {

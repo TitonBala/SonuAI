@@ -194,7 +194,10 @@ class FrozenGuardsAndLazyToolsTest(unittest.TestCase):
         import importlib
         from unittest import mock
         py_files = sorted(p for p in ROOT.rglob("*.py")
-                          if not any(x in p.parts for x in ("__pycache__", ".pytest_cache", "dist", "build", "tests")))
+                          if not any(x in p.parts for x in (
+                              "__pycache__", ".pytest_cache", ".venv", "venv",
+                              "dist", "build", "tests",
+                          )))
         for p in py_files:
             rel = p.relative_to(ROOT)
             if rel.name.startswith("test_"):

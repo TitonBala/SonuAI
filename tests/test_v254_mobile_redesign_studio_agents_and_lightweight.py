@@ -34,7 +34,9 @@ def test_strict_zero_offline_tts_and_zero_local_llm():
     )
     checked = 0
     for py in ROOT.rglob("*.py"):
-        if "tests" in py.parts or "__pycache__" in py.parts:
+        if any(part in py.parts for part in (
+            "tests", "__pycache__", ".venv", "venv", ".tox", ".nox", "site-packages",
+        )):
             continue
         src = py.read_text(encoding="utf-8", errors="ignore")
         checked += 1

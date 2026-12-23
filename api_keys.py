@@ -305,9 +305,212 @@ def _expand_vision_model_chain(model, fallback_model=None) -> list[str]:
     return seq
 
 
-def vision_generate(model, contents, fallback_model=None, *, source=None):
-    """Cloud vision inference; optionally recheck screen/camera consent per request."""
+def _inline_image_payload(part):
+    """Return inline image bytes and MIME from a Google Part/dict, or None."""
+    inline = None
+    if isinstance(part, dict):
+        inline = part.get("inline_data") or part.get("inlineData")
+    else:
+        inline = getattr(part, "inline_data", None)
+    if inline is None:
+        return None
+    if isinstance(inline, dict):
+        raw = inline.get("data")
+        mime = inline.get("mime_type") or inline.get("mimeType") or "image/jpeg"
+    else:
+        raw = getattr(inline, "data", None)
+        mime = getattr(inline, "mime_type", None) or "image/jpeg"
+    if not str(mime).lower().startswith("image/"):
+        return None
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        raise PermissionError("Visual upload is not locally decodable; no image was sent.")
+    return bytes(raw), str(mime)
+
+
+def _has_remote_image_payload(part) -> bool:
+    if isinstance(part, dict):
+        return bool(part.get("file_data") or part.get("fileData"))
+    return getattr(part, "file_data", None) is not None
+
+
+def _require_selected_visual_pin(
+    *, source: str,
+    pinned_source: str | None,
+    device_id: str | None,
+    camera_index: int | None,
+) -> None:
+    """Fail closed if the profile's selected source/device changed mid-flight."""
+    try:
+        from core.privacy import frame_source_control
+        from core.vision.source_selection import selected_device_id, selected_source
+        control = frame_source_control(source)
+        if control not in {"screen", "camera"}:
+            raise PermissionError("Visual source is unknown; no image was sent.")
+        kind = control
+        expected = str(pinned_source or "").strip().lower()
+        if not expected:
+            raise PermissionError("The captured image has no verified source pin; no image was sent.")
+        import user_profile as _up
+        profile = _up.get_profile()
+        if selected_source(profile, kind) != expected:
+            raise PermissionError("The selected visual source changed; no image was sent.")
+        if expected.startswith("mobile_"):
+            expected_device = str(device_id or "").strip()
+            if not expected_device or selected_device_id(profile, kind) != expected_device:
+                raise PermissionError("The selected paired device changed or is unpinned; no image was sent.")
+        if kind == "camera":
+            current_index = profile.get("vision_camera_index")
+            if camera_index is not None:
+                try:
+                    if int(current_index) != int(camera_index):
+                        raise PermissionError("The selected webcam index changed; no image was sent.")
+                except (TypeError, ValueError, OverflowError):
+                    raise PermissionError("The selected webcam index changed; no image was sent.")
+            elif current_index not in (None, ""):
+                raise PermissionError("The selected webcam index is not pinned to this capture; no image was sent.")
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise PermissionError("The visual source pin could not be verified; no image was sent.") from exc
+
+
+def _sanitize_visual_contents(
+    contents,
+    *,
+    source: str | None,
+    captured_at: float | None,
+    pinned_source: str | None,
+    device_id: str | None,
+    camera_index: int | None,
+):
+    """Replace every inline image with a fresh local face-blurred JPEG.
+
+    Sensor images require an explicit capture timestamp and a still-current
+    source/device pin. User-provided image parts use the same best-effort local
+    face-privacy pass but are not treated as sensor captures.
+    """
+    sensor_control = None
+    if source is not None:
+        try:
+            from core.privacy import frame_source_control
+            sensor_control = frame_source_control(source)
+        except Exception:
+            sensor_control = None
+
+    image_count = 0
+    remote_image = False
+
+    def _count(item):
+        nonlocal image_count, remote_image
+        if isinstance(item, (list, tuple)):
+            for child in item:
+                _count(child)
+            return
+        if _has_remote_image_payload(item):
+            remote_image = True
+            return
+        if _inline_image_payload(item) is not None:
+            image_count += 1
+
+    _count(contents)
+    if remote_image:
+        raise PermissionError("Remote image references cannot be locally privacy-checked; no image was sent.")
+    if image_count == 0:
+        return contents, False
+
+    if sensor_control:
+        if captured_at is None:
+            raise PermissionError("Capture time could not be verified; no image was sent.")
+        _require_selected_visual_pin(
+            source=source or "",
+            pinned_source=pinned_source,
+            device_id=device_id,
+            camera_index=camera_index,
+        )
+        privacy_source = str(source or "")
+        timestamp = captured_at
+        max_age = 5.0
+    else:
+        # Cloud consent is checked by vision_generate; this label only signals
+        # an explicitly supplied still image to the local sanitizer.
+        privacy_source = "user_image"
+        timestamp = time.time()
+        max_age = 24 * 60 * 60
+
+    try:
+        from google.genai import types as gtypes
+        from vision.cloud_sanitizer import sanitize_image_for_cloud
+    except Exception as exc:
+        raise PermissionError("Local visual privacy processing is unavailable; no image was sent.") from exc
+
+    def _replace(item):
+        if isinstance(item, (list, tuple)):
+            mapped = [_replace(child) for child in item]
+            return tuple(mapped) if isinstance(item, tuple) else mapped
+        payload = _inline_image_payload(item)
+        if payload is None:
+            return item
+        raw, _mime = payload
+        safe, state = sanitize_image_for_cloud(
+            raw,
+            source=privacy_source,
+            timestamp=timestamp,
+            max_age_sec=max_age,
+        )
+        if not safe:
+            raise PermissionError(
+                f"Local visual privacy processing failed ({state}); no image was sent."
+            )
+        return gtypes.Part.from_bytes(data=safe, mime_type="image/jpeg")
+
+    sanitized = _replace(contents)
+    if sensor_control:
+        _require_selected_visual_pin(
+            source=source or "",
+            pinned_source=pinned_source,
+            device_id=device_id,
+            camera_index=camera_index,
+        )
+    return sanitized, True
+
+
+def vision_generate(
+    model,
+    contents,
+    fallback_model=None,
+    *,
+    source=None,
+    captured_at: float | None = None,
+    pinned_source: str | None = None,
+    device_id: str | None = None,
+    camera_index: int | None = None,
+):
+    """Send visual content only after consent, pin, freshness, and local privacy checks."""
     _require_visual_source_consent(source)
+    contents, has_inline_images = _sanitize_visual_contents(
+        contents,
+        source=source,
+        captured_at=captured_at,
+        pinned_source=pinned_source,
+        device_id=device_id,
+        camera_index=camera_index,
+    )
+
+    def _check_egress_policy():
+        _require_visual_source_consent(source)
+        if has_inline_images and source is not None:
+            try:
+                age = time.time() - float(captured_at)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise PermissionError("Capture time could not be verified; no image was sent.") from exc
+            if age < -60.0 or age > 5.0:
+                raise PermissionError("The captured image is stale; no image was sent.")
+            _require_selected_visual_pin(
+                source=source,
+                pinned_source=pinned_source,
+                device_id=device_id,
+                camera_index=camera_index,
+            )
 
     # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
     # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
@@ -323,17 +526,17 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
     for m in seq:
         if (time.monotonic() - t_start) > 15.5:
             break
-        _require_visual_source_consent(source)
+        _check_egress_policy()
         for idx, k in enumerate(keys):
             if _is_model_cooling(k, m):
                 continue
-            _require_visual_source_consent(source)
+            _check_egress_policy()
             try:
                 client = genai.Client(
                     api_key=k,
                     http_options={"api_version": "v1beta", "timeout": 7500},
                 )
-                _require_visual_source_consent(source)
+                _check_egress_policy()
                 resp = client.models.generate_content(
                     model=m, contents=contents)
                 _record_provider_usage(resp, provider="google", kind="vision", model=m)
@@ -359,15 +562,15 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
     if last_err is None:
         # Second pass ignoring transient cooldowns (fixes "vision_generate: no response"!)
         for m in seq[:2]:
-            _require_visual_source_consent(source)
+            _check_egress_policy()
             for k in keys[:2]:
-                _require_visual_source_consent(source)
+                _check_egress_policy()
                 try:
                     client = genai.Client(
                         api_key=k,
                         http_options={"api_version": "v1beta", "timeout": 7500},
                     )
-                    _require_visual_source_consent(source)
+                    _check_egress_policy()
                     resp = client.models.generate_content(
                         model=m, contents=contents)
                     _record_provider_usage(resp, provider="google", kind="vision", model=m)
@@ -377,7 +580,7 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                     if _is_invalid_key_error(e):
                         mark_exhausted(k)
     # Cloud fallback to Groq Llama-4 Vision when Gemini daily free-tier quota is exhausted
-    _require_visual_source_consent(source)
+    _check_egress_policy()
     try:
         import base64
         import urllib.request
@@ -396,7 +599,7 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                         img_b64 = base64.b64encode(raw_d).decode("ascii")
             if img_b64 and q_txt:
                 for g_vis_model in ("meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-90b-vision-preview"):
-                    _require_visual_source_consent(source)
+                    _check_egress_policy()
                     try:
                         body = json.dumps({
                             "model": g_vis_model,
@@ -419,7 +622,7 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                             },
                             method="POST",
                         )
-                        _require_visual_source_consent(source)
+                        _check_egress_policy()
                         with urllib.request.urlopen(req, timeout=25) as r:
                             j = json.loads(r.read().decode("utf-8", errors="replace"))
                         ans = (((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
@@ -436,7 +639,7 @@ def vision_generate(model, contents, fallback_model=None, *, source=None):
                         continue
     except Exception:
         pass
-    _require_visual_source_consent(source)
+    _check_egress_policy()
     if last_err is not None:
         raise last_err
     raise RuntimeError("Vision models are temporarily cooling down; please retry in a few seconds.")

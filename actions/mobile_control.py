@@ -2,11 +2,12 @@
 
 Allows SONU AI on PC to inspect, remember, and fully control a QR-paired Android smartphone
 over Wi-Fi, Hotspot, or 4G/5G Mobile Data without blocking Music, Video, or Phone Calls:
-- Launch & operate all 29 flagship Social, Productivity & System Apps (`TikTok`, `YouTube`,
+- Launch & operate the 29 flagship Social, Productivity & System Apps (`TikTok`, `YouTube`,
   `WhatsApp`, `Facebook`, `Messenger`, `Instagram`, `Threads`, `Telegram`, `X (Twitter)`,
   `Discord`, `LinkedIn`, `Chrome`, `Gmail`, `Google Maps`, `CapCut`, `Camera`, `Gallery`,
   `Files`, `Settings`, `Google Home`, `Clock`, `Fiverr`, `Calendar`, `Phone`, `Play Store`,
-  `Drive`, `Contacts`, `Music`) plus 100% of synced installed apps on the user's phone!
+  `Drive`, `Contacts`, `Music`) plus eligible non-financial installed apps. Mobile-payment and
+  financial apps are excluded from discovery, sync, launch, search, and remote control.
 - Tap by coordinates or visible button text (`tap` / `click_text`), long-press, swipe, & scroll
 - Type Unicode Bangla (`বাংলা`), Hindi (`हिन्दी`), or English text & send messages/chats
 - Capture high-res photos (`take_photo`) & record MP4 video (`start_video_record` / `stop_video_record`)
@@ -24,6 +25,10 @@ from core.mobile.mobile_memory_ingestor import (
     ingest_mobile_screen_or_vision_memory,
     resolve_calibrated_mobile_app,
     search_mobile_memories,
+)
+from core.mobile.payment_app_policy import (
+    PAYMENT_APP_BLOCK_MESSAGE,
+    is_mobile_payment_app,
 )
 
 COMMON_ANDROID_PACKAGES: dict[str, str] = {
@@ -178,11 +183,6 @@ COMMON_ANDROID_PACKAGES: dict[str, str] = {
     "messages": "com.google.android.apps.messaging",
     "sms": "com.google.android.apps.messaging",
     "calculator": "com.google.android.calculator",
-    "bkash": "com.bKash.customerapp",
-    "বিকাশ": "com.bKash.customerapp",
-    "nagad": "com.konasl.nagad",
-    "নগদ": "com.konasl.nagad",
-    "rocket": "com.dbbl.mbs.apps.main",
     "snapchat": "com.snapchat.android",
 }
 
@@ -270,8 +270,33 @@ MULTI_PACKAGE_CANDIDATES: dict[str, list[str]] = {
 }
 
 
+_APP_TARGET_ACTIONS = frozenset({
+    "open_app", "launch_app", "start_app", "search_in_app", "app_search",
+    "send_message", "chat_message", "reply_message", "message_contact",
+})
+
+
+def _requests_payment_app(action: str, params: dict[str, Any]) -> bool:
+    if action not in _APP_TARGET_ACTIONS:
+        return False
+    fields = ["app_name", "package", "target_app", "target_package"]
+    if action in {"open_app", "launch_app", "start_app"}:
+        # These are app-name aliases in the legacy tool schema, not message/search text.
+        fields.extend(("text", "value"))
+    for field in fields:
+        value = str(params.get(field) or "").strip()
+        if value and is_mobile_payment_app(package=value, name=value):
+            return True
+    candidates = params.get("candidates") or params.get("packages") or []
+    if isinstance(candidates, (list, tuple, set)):
+        return any(is_mobile_payment_app(package=str(value), name=str(value)) for value in candidates)
+    return False
+
+
 def resolve_android_package(app_name: str) -> str:
     clean = (app_name or "").strip()
+    if is_mobile_payment_app(package=clean, name=clean):
+        raise ValueError(PAYMENT_APP_BLOCK_MESSAGE)
     low = clean.lower()
     if low in COMMON_ANDROID_PACKAGES:
         return COMMON_ANDROID_PACKAGES[low]
@@ -298,6 +323,8 @@ def mobile_control(
     social/chat operation, or lifelong mobile memory query."""
     params = dict(parameters or {})
     raw_action = str(params.get("action") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if _requests_payment_app(raw_action, params):
+        return PAYMENT_APP_BLOCK_MESSAGE
     if raw_action in ("read_screen", "get_screen", "ui_tree", "inspect_screen"):
         try:
             from core.privacy import is_enabled

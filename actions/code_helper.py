@@ -17,6 +17,8 @@ from winhidden import run_hidden
 import sys
 import re
 import time
+import os
+import tempfile
 from pathlib import Path
 
 
@@ -113,18 +115,39 @@ def _screen_vision_consent() -> bool:
         return False
 
 
+def _desktop_screen_source_selected() -> bool:
+    try:
+        import user_profile as _up
+        from core.vision.source_selection import selected_source
+        return selected_source(_up.get_profile(), "screen") == "desktop"
+    except Exception:
+        return False
+
+
 def _take_screenshot() -> Path | None:
-    if not _screen_vision_consent():
+    if not _screen_vision_consent() or not _desktop_screen_source_selected():
         return None
+    path = None
     try:
         import pyautogui
-        screenshot_path = Path.home() / "Desktop" / f"sonuai_debug_{int(time.time())}.png"
-        screenshot = pyautogui.screenshot()
-        screenshot.save(str(screenshot_path))
-        print(f"[Code] 📸 Screenshot: {screenshot_path}")
-        return screenshot_path
+        from core.storage.paths import get_cache_dir
+        cache_dir = get_cache_dir("vision", create=True)
+        fd, name = tempfile.mkstemp(prefix="debug_screen_", suffix=".png", dir=str(cache_dir))
+        os.close(fd)
+        path = Path(name)
+        pyautogui.screenshot().save(str(path))
+        if not _screen_vision_consent() or not _desktop_screen_source_selected():
+            path.unlink(missing_ok=True)
+            return None
+        print("[Code] 📸 Captured a consented desktop frame for local privacy processing")
+        return path
     except Exception as e:
-        print(f"[Code] ⚠️ Screenshot failed: {e}")
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        print(f"[Code] ⚠️ Screenshot failed: {type(e).__name__}")
         return None
 
 
@@ -468,6 +491,8 @@ Optimized code:"""
 def _screen_debug_action(description, file_path, player, speak=None) -> str:
     if not _screen_vision_consent():
         return "Screen debug is blocked: enable screen capture and Cloud vision in Settings → Privacy."
+    if not _desktop_screen_source_selected():
+        return "Screen debug is unavailable because the selected screen source is not desktop; no alternate source was used."
 
     if player:
         player.write_log("[Code] Taking screenshot for analysis...")
@@ -487,12 +512,11 @@ def _screen_debug_action(description, file_path, player, speak=None) -> str:
             print(f"[Code] ⚠️ Could not read file: {err}")
 
     try:
-        from google import genai
         from google.genai import types
+        from api_keys import vision_generate
 
-        client = genai.Client(api_key=_get_api_key())
-
-        image_bytes  = screenshot_path.read_bytes()
+        image_bytes = screenshot_path.read_bytes()
+        capture_timestamp = screenshot_path.stat().st_mtime
 
         user_question = description or "What error or problem do you see on the screen? How can it be fixed?"
 
@@ -517,12 +541,15 @@ Be specific and actionable. If you see an error message, quote it exactly."""
             analysis_prompt,
         ]
 
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=contents,
+        response = vision_generate(
+            "gemini-3.8-flash",
+            contents,
+            source="desktop",
+            captured_at=capture_timestamp,
+            pinned_source="desktop",
         )
 
-        analysis = response.text.strip()
+        analysis = str(getattr(response, "text", "") or "").strip()
         print("[Code] ✅ Screen analysis complete")
 
         try:

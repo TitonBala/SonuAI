@@ -16,7 +16,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -86,24 +86,26 @@ class ReconnectRingBufferTest(unittest.TestCase):
         live._out_queue = None            # session down (reconnect gap)
         frame_a = b"\x01" * 64
         frame_b = b"\x02" * 64
-        live._safe_put_mic(frame_a)       # should land in the ring buffer
-        self.assertEqual(len(live._mic_ring), 1)
+        # Buffering is permitted only after explicit microphone opt-in.
+        with patch("core.privacy.is_enabled", side_effect=lambda name: name == "microphone"):
+            live._safe_put_mic(frame_a)   # should land in the ring buffer
+            self.assertEqual(len(live._mic_ring), 1)
 
-        # session rebuilt: a fresh queue is attached
-        loop = asyncio.new_event_loop()
-        try:
-            q: asyncio.Queue = asyncio.Queue(maxsize=64)
-            live.out_queue = q
-            live._out_queue = q
-            live._safe_put_mic(frame_b)   # flushes ring + enqueues new frame
-            async def _drain():
-                items = []
-                while not q.empty():
-                    items.append(await q.get())
-                return items
-            items = loop.run_until_complete(_drain())
-        finally:
-            loop.close()
+            # session rebuilt: a fresh queue is attached
+            loop = asyncio.new_event_loop()
+            try:
+                q: asyncio.Queue = asyncio.Queue(maxsize=64)
+                live.out_queue = q
+                live._out_queue = q
+                live._safe_put_mic(frame_b)   # flushes ring + enqueues new frame
+                async def _drain():
+                    items = []
+                    while not q.empty():
+                        items.append(await q.get())
+                    return items
+                items = loop.run_until_complete(_drain())
+            finally:
+                loop.close()
         payloads = [it["data"] for it in items]
         self.assertEqual(payloads, [frame_a, frame_b],
                          "buffered speech must arrive BEFORE the live frame")
@@ -112,7 +114,8 @@ class ReconnectRingBufferTest(unittest.TestCase):
     def test_silent_frames_are_not_buffered(self):
         live = main.SonuAILive(MagicMock())
         live._out_queue = None
-        live._safe_put_mic(b"\x00" * 64)  # pure digital silence
+        with patch("core.privacy.is_enabled", side_effect=lambda name: name == "microphone"):
+            live._safe_put_mic(b"\x00" * 64)  # pure digital silence
         self.assertEqual(len(live._mic_ring), 0)
 
 

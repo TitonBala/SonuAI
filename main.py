@@ -342,6 +342,36 @@ def _get_voice_from_memory(memory: dict | None) -> str:
     return up.SINGLE_VOICE
 
 
+def _romantic_style_allowed(profile: dict | None) -> bool:
+    profile = profile if isinstance(profile, dict) else {}
+    return (
+        str(profile.get("active_character") or "").strip().lower() == "girlfriend"
+        and up.registered_user_is_adult(profile.get("user") or {})
+    )
+
+
+def _character_runtime_style(profile: dict | None, memory: dict | None) -> tuple[str, str, str]:
+    """Resolve per-character style defaults while enforcing the relationship age guard."""
+    profile = profile if isinstance(profile, dict) else {}
+    mode, mood = _get_style_from_memory(memory)
+    voice = _get_voice_from_memory(memory)
+    prefs = memory.get("preferences", {}) if isinstance(memory, dict) else {}
+    prefs = prefs if isinstance(prefs, dict) else {}
+    character = up.character_of(profile)
+    if "assistant_voice" not in prefs and character.get("voice") in VOICE_NAMES:
+        voice = character["voice"]
+    if "assistant_mode" not in prefs and character.get("mode"):
+        mode = _normalize_mode(character.get("mode")) or mode
+    if "assistant_mood" not in prefs and character.get("mood"):
+        mood = str(character.get("mood") or mood).strip().lower()
+    if not _romantic_style_allowed(profile):
+        if mode == "girlfriend":
+            mode = "friend"
+        if mood == "romantic":
+            mood = "calm"
+    return mode, mood, voice
+
+
 def _get_api_key() -> str:
     from api_keys import next_key
     return next_key()
@@ -710,6 +740,35 @@ TOOL_DECLARATIONS = [
             },
             "required": []
         }
+    },
+    {
+        "name": "set_vision_source",
+        "description": (
+            "Pins the visual source used by screen/camera inspection and the optional live feed. "
+            "This only selects a source; it does NOT grant screen, camera, or cloud-vision consent. "
+            "For kind=screen choose desktop or mobile_screen; for kind=camera choose webcam, "
+            "mobile_camera_front, or mobile_camera_back; for kind=live choose off, screen, or camera. "
+            "A missing or stale pinned source is reported without silently substituting another source."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "kind": {"type": "STRING", "description": "screen | camera | live"},
+                "source": {"type": "STRING", "description": "Source valid for kind: desktop | mobile_screen | webcam | mobile_camera_front | mobile_camera_back | off | screen | camera"},
+                "device_id": {"type": "STRING", "description": "Optional exact paired-phone device ID for mobile sources"},
+                "camera_index": {"type": "INTEGER", "description": "Optional PC webcam device index 0-16 when source=webcam"}
+            },
+            "required": ["kind", "source"]
+        }
+    },
+    {
+        "name": "voice_status",
+        "description": (
+            "Reports current microphone consent and PC/mobile audio route, whether the Live session is connected, "
+            "wake-word model/listener availability, the actual energy/echo gate type, and local voice-identity readiness. "
+            "Status does not capture audio and voiceprint matching is not authentication."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}, "required": []}
     },
     {
         "name": "computer_settings",
@@ -1393,7 +1452,8 @@ TOOL_DECLARATIONS = [
             "'open_app' (all 29 flagship apps: TikTok, YouTube, WhatsApp, Facebook, Messenger, Instagram, "
             "Threads, Telegram, X/Twitter, Discord, LinkedIn, Chrome, Gmail, Google Maps, CapCut, Camera, "
             "Gallery, Files, Settings, Google Home, Clock, Fiverr, Calendar, Phone, Play Store, Drive, "
-            "Contacts, Music — plus every installed app synced from the phone!), "
+            "Contacts, Music, plus eligible installed apps. Payment and financial apps are excluded "
+            "from discovery, sync, launch, search, and remote control), "
             "'search_in_app' (YouTube/TikTok/Maps/Play Store/Music/Fiverr), "
             "'send_message' (WhatsApp/Messenger/Telegram/Instagram/SMS chat in Bangla/Hindi/English), "
             "'compose_email' (Gmail), 'navigate_maps' (Google Maps), 'set_alarm', 'set_timer', "
@@ -2783,10 +2843,9 @@ class SonuAILive:
     def _persona_info(self) -> tuple[str, str, str]:
         """Return (mode, mood, voice) for the UI header badges."""
         try:
-            memory       = load_memory()
-            mode, mood   = _get_style_from_memory(memory)
-            voice        = _get_voice_from_memory(memory)
-            return (mode, mood, voice)
+            memory = load_memory()
+            profile = up.get_profile()
+            return _character_runtime_style(profile, memory)
         except Exception:
             return ("normal", "calm", up.SINGLE_VOICE)
 
@@ -3308,34 +3367,106 @@ class SonuAILive:
             pass
 
     def _capture_latest_visual_reference(self) -> str:
-        """Return an opted-in, ephemeral visual reference for Studio inspection."""
+        """Return a fresh, consented, locally face-blurred image for Studio."""
         try:
             from core.privacy import is_enabled, is_frame_source_enabled
             if not is_enabled("cloud_vision"):
                 return ""
         except Exception:
             return ""
+        path = ""
         try:
-            from core.mobile.mobile_bridge import get_mobile_bridge
-            bridge = get_mobile_bridge()
-            mobile_jpg, mobile_meta = bridge.get_latest_frame(max_age_sec=15.0)
-            if mobile_jpg and is_frame_source_enabled(str(mobile_meta.get("source") or "")):
-                mob_p = bridge.get_latest_frame_path(max_age_sec=15.0)
-                if mob_p is not None and mob_p.is_file():
-                    return str(mob_p)
-        except Exception:
-            pass
-        try:
+            from core.vision.source_selection import (
+                remember_mobile_device_if_unset,
+                selected_device_id,
+                selected_source,
+            )
+            profile = up.get_profile()
+            kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+            if kind not in {"screen", "camera"}:
+                return ""
+            source = selected_source(profile, kind)
+            pinned_device = selected_device_id(profile, kind)
+            camera_index = profile.get("vision_camera_index") if kind == "camera" else None
+            frame = None
+            captured_at = 0.0
+            if not source or not is_frame_source_enabled(source):
+                return ""
+            if kind == "screen" and source == "desktop":
+                frame = _capture_screen_frame()
+                captured_at = time.time()
+            elif source == "mobile_screen" or source in {"mobile_camera_front", "mobile_camera_back"}:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                frame, meta = get_mobile_bridge().get_latest_frame(
+                    max_age_sec=4.5,
+                    source=source,
+                    device_id=pinned_device or None,
+                )
+                if not frame:
+                    return ""
+                observed_device = str((meta or {}).get("device_id") or "").strip()
+                if not observed_device:
+                    return ""
+                if pinned_device and pinned_device != observed_device:
+                    return ""
+                if not pinned_device:
+                    pinned_device = remember_mobile_device_if_unset(kind, source, observed_device)
+                if not pinned_device or pinned_device != observed_device:
+                    return ""
+                captured_at = float((meta or {}).get("ts") or 0.0)
+            elif kind == "camera" and source == "webcam":
+                from core.vision.camera_broker import capture_verified_frame, encode_bgr_to_jpeg
+                bgr, captured_at = capture_verified_frame(
+                    preferred_index=camera_index,
+                    max_age_sec=5.0,
+                    return_timestamp=True,
+                )
+                frame = encode_bgr_to_jpeg(bgr) if bgr is not None else None
+            if not frame or not captured_at:
+                return ""
+
+            def _pin_is_current() -> bool:
+                current = up.get_profile()
+                if (
+                    current.get("vision_live_source") != kind
+                    or selected_source(current, kind) != source
+                    or not is_frame_source_enabled(source)
+                    or not is_enabled("cloud_vision")
+                ):
+                    return False
+                if source.startswith("mobile_"):
+                    return bool(pinned_device) and selected_device_id(current, kind) == pinned_device
+                if kind == "camera" and current.get("vision_camera_index") != camera_index:
+                    return False
+                return True
+
+            if not _pin_is_current():
+                return ""
+            from vision.cloud_sanitizer import sanitize_image_for_cloud
+            safe_frame, _state = sanitize_image_for_cloud(
+                frame, source=source, timestamp=captured_at, max_age_sec=5.0
+            )
+            if not safe_frame or not _pin_is_current():
+                return ""
+
+            # Keep only the blurred, user-consented still in the private app cache.
             import tempfile
-            if screen_visible_from_profile(up.get_profile()).__bool__():
-                jpg_b = _capture_screen_frame()
-                if jpg_b and len(jpg_b) > 512:
-                    snap_p = Path(tempfile.gettempdir()) / "sonu_live_desktop_ref.jpg"
-                    snap_p.write_bytes(jpg_b)
-                    return str(snap_p)
+            from core.storage.paths import get_cache_dir
+            cache_dir = get_cache_dir("vision", create=True)
+            fd, path = tempfile.mkstemp(prefix="studio_visual_", suffix=".jpg", dir=str(cache_dir))
+            with os.fdopen(fd, "wb") as output:
+                output.write(safe_frame)
+            if not _pin_is_current():
+                Path(path).unlink(missing_ok=True)
+                return ""
+            return path
         except Exception:
-            pass
-        return ""
+            if path:
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except Exception:
+                    pass
+            return ""
 
     def _log_tool_error(self, tool_name: str, tr: ToolResult):
         short = str(tr.content)[:120]
@@ -3519,6 +3650,8 @@ class SonuAILive:
             if not mode:
                 return ("Invalid mode. Use: normal, girlfriend, crazy_friend, "
                         "butler, friend, casual.")
+            if mode == "girlfriend" and not _romantic_style_allowed(up.get_profile()):
+                return "Girlfriend mode is available only for the girlfriend character with a consistently registered age of 18 or older."
             if mode == self._persona_info()[0]:
                 return f"Mode already set to: {mode}."
             update_memory({"preferences": {"assistant_mode": {"value": mode}}})
@@ -3541,6 +3674,8 @@ class SonuAILive:
             valid = {"calm", "playful", "romantic", "strict"}
             if mood not in valid:
                 return f"Invalid mood '{mood}'. Use: calm, playful, romantic, strict."
+            if mood == "romantic" and not _romantic_style_allowed(up.get_profile()):
+                return "Romantic mood is available only for the girlfriend character with a consistently registered age of 18 or older."
             update_memory({"preferences": {"assistant_mood": {"value": mood}}})
             self.ui.set_persona(*self._persona_info())
             return f"Mood set to: {mood}."
@@ -3550,6 +3685,147 @@ class SonuAILive:
 
         def _set_character(args):
             return self._switch_character(args.get("character") or args.get("name"))
+
+        def _set_vision_source(args):
+            import re as _re
+            kind = str((args or {}).get("kind") or "").strip().lower()
+            source = str((args or {}).get("source") or "").strip().lower().replace("-", "_").replace(" ", "_")
+            profile = up.get_profile()
+            updates = {}
+            device = str((args or {}).get("device_id") or "").strip()
+            if device and (len(device) > 96 or not _re.fullmatch(r"[A-Za-z0-9._:-]+", device)):
+                return "Invalid device_id; use only letters, digits, dot, underscore, colon, or hyphen (up to 96 characters)."
+            if kind == "screen":
+                if source not in up.SCREEN_SOURCE_CHOICES:
+                    return "For kind=screen use source=desktop or mobile_screen."
+                updates["vision_screen_source"] = source
+                old_source = str(profile.get("vision_screen_source") or "desktop")
+                old_device = str(profile.get("vision_screen_device_id") or "")
+                if source == "mobile_screen":
+                    updates["vision_screen_device_id"] = device or (old_device if old_source == source else "")
+                elif device:
+                    return "device_id is only valid for mobile_screen."
+                else:
+                    updates["vision_screen_device_id"] = ""
+            elif kind == "camera":
+                if source not in up.CAMERA_SOURCE_CHOICES:
+                    return "For kind=camera use webcam, mobile_camera_front, or mobile_camera_back."
+                updates["vision_camera_source"] = source
+                old_source = str(profile.get("vision_camera_source") or "webcam")
+                old_device = str(profile.get("vision_camera_device_id") or "")
+                mobile_source = source.startswith("mobile_camera_")
+                if mobile_source:
+                    updates["vision_camera_device_id"] = device or (old_device if old_source == source else "")
+                elif device:
+                    return "device_id is only valid for a mobile camera source."
+                else:
+                    updates["vision_camera_device_id"] = ""
+                if (args or {}).get("camera_index") is not None:
+                    if source != "webcam":
+                        return "camera_index is only valid with source=webcam."
+                    try:
+                        camera_index = int(args["camera_index"])
+                    except (TypeError, ValueError, OverflowError):
+                        return "camera_index must be an integer from 0 to 16."
+                    if not 0 <= camera_index <= 16:
+                        return "camera_index must be an integer from 0 to 16."
+                    updates["vision_camera_index"] = camera_index
+            elif kind == "live":
+                if source not in up.LIVE_SOURCE_CHOICES:
+                    return "For kind=live use source=off, screen, or camera."
+                if device:
+                    return "device_id is set on the screen/camera source, not kind=live."
+                updates["vision_live_source"] = source
+            else:
+                return "Choose kind=screen, camera, or live."
+
+            camera_pin_changed = kind == "camera" and (
+                updates.get("vision_camera_source") != profile.get("vision_camera_source")
+                or updates.get("vision_camera_device_id") != profile.get("vision_camera_device_id")
+                or (
+                    "vision_camera_index" in updates
+                    and updates.get("vision_camera_index") != profile.get("vision_camera_index")
+                )
+            )
+            if camera_pin_changed:
+                try:
+                    from actions.vision_gesture import _service as _vision_service
+                    if _vision_service.is_running:
+                        _vision_service.stop()
+                except Exception:
+                    pass
+            saved = up.save_profile(updates)
+            persisted = up.get_profile()
+            if any(persisted.get(key) != value for key, value in updates.items()):
+                return "Could not verify the visual source preference was saved; no capture was started."
+            saved = persisted
+            if camera_pin_changed:
+                try:
+                    from core.vision.camera_broker import reset_camera_pin_cache
+                    reset_camera_pin_cache()
+                except Exception:
+                    pass
+            if kind == "live":
+                return f"Optional live visual feed pinned to: {saved['vision_live_source']}. Separate screen/camera and cloud-vision consent is still required."
+            field = "vision_screen_source" if kind == "screen" else "vision_camera_source"
+            device_field = "vision_screen_device_id" if kind == "screen" else "vision_camera_device_id"
+            chosen = saved[field]
+            chosen_device = saved.get(device_field) or ""
+            camera_idx = saved.get("vision_camera_index") if kind == "camera" and chosen == "webcam" else None
+            extra = f" on paired device {chosen_device}" if chosen_device else " (first fresh matching phone will be pinned on use)" if chosen.startswith("mobile_") else ""
+            if camera_idx is not None:
+                extra += f" (webcam index {camera_idx})"
+            return f"{kind.title()} source pinned to {chosen}{extra}. This does not enable capture/cloud consent; unavailable or stale sources will not fall back."
+
+        def _voice_status(_args):
+            from core.privacy import is_enabled as _privacy_enabled
+            mic_allowed = bool(_privacy_enabled("microphone"))
+            session = getattr(self, "session", None)
+            reconnecting = bool(getattr(self, "_reconnecting", False))
+            now_m = time.monotonic()
+            route = "none"
+            if not mic_allowed:
+                input_status = "microphone consent is OFF; no capture/transmission is permitted"
+                identity_status = "not checked (microphone consent is OFF)"
+            else:
+                pc_stream_obj = getattr(self, "_mic_stream", None)
+                try:
+                    pc_stream = pc_stream_obj is not None and bool(getattr(pc_stream_obj, "active", True))
+                except Exception:
+                    pc_stream = False
+                target = str(getattr(self, "_active_audio_target", "pc") or "pc").lower()
+                mobile_pkt_age = now_m - float(getattr(self, "_last_mobile_pkt_ts", -100.0) or -100.0)
+                mobile_speech_age = now_m - float(getattr(self, "_last_mobile_speech_ts", -100.0) or -100.0)
+                if target == "mobile" and mobile_pkt_age <= 4.5:
+                    route = "mobile"
+                    input_status = f"paired mobile microphone stream active; recent speech {mobile_speech_age:.1f}s ago"
+                elif pc_stream:
+                    route = "pc"
+                    input_status = "PC microphone stream open"
+                else:
+                    input_status = "consent is ON, but no live microphone stream is currently confirmed"
+                try:
+                    from vision.voice_identity import get_voice_tracker
+                    tracker = get_voice_tracker()
+                    enrolled = len(tracker.store.list_profiles())
+                    identity_status = (
+                        f"local voice-identity pipeline available; {enrolled} enrolled profile(s); "
+                        "voiceprint is not an authentication factor"
+                    )
+                except Exception:
+                    identity_status = "local voice identity status unavailable"
+            try:
+                from actions.wake_word import wake_word as _wake_status
+                wake_status = _wake_status({"action": "status"})
+            except Exception as exc:
+                wake_status = f"status unavailable ({type(exc).__name__})"
+            session_state = "connected" if session is not None and not reconnecting else "reconnecting" if reconnecting else "offline"
+            return (
+                f"Voice status: mic consent={'ON' if mic_allowed else 'OFF'}; input={input_status}; "
+                f"Live provider session={session_state}; current input route={route}; "
+                "speech gate=RMS/noise-floor thresholds with echo/barge-in heuristics (not a dedicated neural VAD); "
+                f"wake word={wake_status}; identity={identity_status}."
+            )
 
         def _api_add_key(args):
             import api_keys
@@ -3652,6 +3928,8 @@ class SonuAILive:
             "youtube_video":     (_lazy("actions.youtube_video", "youtube_video", response=None, player=ui), 90),
             "screen_process":    (_lazy("actions.screen_processor", "screen_process", player=ui), 120),
             "camera_vision":     (_lazy("actions.screen_processor", "camera_vision", player=ui), 120),
+            "set_vision_source": (_set_vision_source, 15),
+            "voice_status":      (_voice_status, 15),
             "computer_settings": (_lazy("actions.computer_settings", "computer_settings", response=None, player=ui), 120),
             "cmd_control":       (_lazy("actions.cmd_control", "cmd_control", player=ui), 120),
             "desktop_control":   (_lazy("actions.desktop", "desktop_control", player=ui), 60),
@@ -3855,20 +4133,14 @@ class SonuAILive:
         voice      = _get_voice_from_memory(memory)
         sys_prompt = _load_system_prompt()
 
-        # ── Character defaults + language lock + user identity ──────────────
-        # Applied only when the user hasn't explicitly chosen for THIS
-        # character yet (preferences live inside the scoped memory file).
+        # ── Character defaults + age-safe mode/mood + language lock ────────
+        # Defaults are scoped to the selected character; romantic mode/mood
+        # are downgraded unless the active role is girlfriend and registered
+        # age is consistently adult.
         _extras = ""
         try:
-            _prof  = up.get_profile()
-            _prefs = memory.get("preferences", {}) if isinstance(memory, dict) else {}
-            _ch    = up.character_of(_prof)
-            if "assistant_voice" not in _prefs and _ch.get("voice") in VOICE_NAMES:
-                voice = _ch["voice"]
-            if "assistant_mode" not in _prefs and _ch.get("mode"):
-                mode = _normalize_mode(_ch.get("mode")) or mode
-            if "assistant_mood" not in _prefs and _ch.get("mood"):
-                mood = str(_ch.get("mood"))
+            _prof = up.get_profile()
+            mode, mood, voice = _character_runtime_style(_prof, memory)
             _extras = up.prompt_extras(_prof)
         except Exception as _e:
             print(f"[SONUAI] ⚠️ prompt extras: {_e}")
@@ -4070,6 +4342,11 @@ class SonuAILive:
                     response={"result": ("Invalid mode. Use: normal, girlfriend, "
                                          "crazy_friend, butler, friend, casual.")}
                 )
+            if mode == "girlfriend" and not _romantic_style_allowed(up.get_profile()):
+                return types.FunctionResponse(
+                    id=fc.id, name=name,
+                    response={"result": "Girlfriend mode is available only for the girlfriend character with a consistently registered age of 18 or older."}
+                )
             if mode == self._persona_info()[0]:
                 return types.FunctionResponse(
                     id=fc.id, name=name,
@@ -4108,6 +4385,11 @@ class SonuAILive:
                 return types.FunctionResponse(
                     id=fc.id, name=name,
                     response={"result": f"Invalid mood '{mood}'. Use: calm, playful, romantic, strict."}
+                )
+            if mood == "romantic" and not _romantic_style_allowed(up.get_profile()):
+                return types.FunctionResponse(
+                    id=fc.id, name=name,
+                    response={"result": "Romantic mood is available only for the girlfriend character with a consistently registered age of 18 or older."}
                 )
             update_memory({"preferences": {"assistant_mood": {"value": mood}}})
             if not self.ui.muted:
@@ -5203,10 +5485,13 @@ class SonuAILive:
     # near-real-time — mouse/keyboard action happens through
     # computer_control exactly as instructed.
     async def _watch_screen(self):
-        """Multiplex opted-in desktop/mobile screen and camera frames to Live."""
+        """Send only the explicitly pinned live visual source after local redaction."""
         from core.vision.screen_feed import should_send_frame
-
-        _feed_toggle = 0
+        from core.vision.source_selection import (
+            selected_device_id,
+            selected_source,
+            remember_mobile_device_if_unset,
+        )
 
         def _allowed(source: str, session_obj) -> bool:
             try:
@@ -5232,74 +5517,123 @@ class SonuAILive:
                 sess = getattr(self, "session", None)
                 if sess is None or getattr(self, "_reconnecting", False):
                     continue
-                # Keep the voice lane ahead of visual traffic.
+                # Voice always wins the shared Live connection.
                 if (time.monotonic() - getattr(self, "_last_user_voice_ts", 0.0)) < 1.45:
                     continue
                 if getattr(self, "_is_speaking", False):
                     continue
-                _oq = getattr(self, "out_queue", None)
-                if _oq is not None and not _oq.empty():
+                out_q = getattr(self, "out_queue", None)
+                if out_q is not None and not out_q.empty():
                     continue
 
-                try:
-                    from core.privacy import privacy_snapshot
-                    prefs = privacy_snapshot()
-                except Exception:
-                    prefs = {"screen": False, "camera": False, "cloud_vision": False}
-                if not prefs.get("cloud_vision", False) or not (
-                    prefs.get("screen", False) or prefs.get("camera", False)
-                ):
-                    _HEALTH.inc("screen_frames_skipped")
+                profile = up.get_profile()
+                live_kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+                if live_kind == "off":
+                    continue
+                if live_kind not in {"screen", "camera"}:
+                    continue
+                pinned_source = selected_source(profile, live_kind)
+                pinned_device = selected_device_id(profile, live_kind)
+                if not pinned_source:
                     continue
 
                 frame = None
-                source = ""
-                feed_kind = ""
-                _feed_toggle = (_feed_toggle + 1) % 3
-
-                # Paired phone frames are already labelled at ingress; never
-                # reinterpret a camera frame as a screen fallback (or vice versa).
-                if _feed_toggle == 2:
-                    try:
+                source = pinned_source
+                captured_at = time.time()
+                if live_kind == "screen" and pinned_source == "desktop":
+                    if _allowed(source, sess):
+                        frame = await asyncio.to_thread(_capture_screen_frame)
+                        captured_at = time.time()
+                elif live_kind == "screen" and pinned_source == "mobile_screen":
+                    if _allowed(source, sess):
                         from core.mobile.mobile_bridge import get_mobile_bridge
-                        mob_frame, meta = get_mobile_bridge().get_latest_frame(max_age_sec=4.5)
-                        mob_source = str((meta or {}).get("source") or "")
-                        if mob_frame and _allowed(mob_source, sess):
-                            frame = mob_frame
-                            source = mob_source
-                            feed_kind = "mobile_camera" if "camera" in mob_source or "photo" in mob_source else "mobile_screen"
-                    except Exception:
-                        pass
-
-                # Camera capture is allowed only when both camera capture and
-                # cloud vision are opted in; there is no screen fallback on denial.
-                if frame is None and _feed_toggle == 1 and _allowed("camera", sess):
-                    try:
-                        from actions.vision_gesture import _service as _vg_svc
-                        if getattr(_vg_svc, "_running", False):
+                        frame, meta = await asyncio.to_thread(
+                            lambda: get_mobile_bridge().get_latest_frame(
+                                max_age_sec=4.5,
+                                source=pinned_source,
+                                device_id=pinned_device or None,
+                            )
+                        )
+                        if frame:
+                            captured_at = float((meta or {}).get("ts") or 0.0)
+                            observed_device = str((meta or {}).get("device_id") or "").strip()
+                            if not observed_device:
+                                frame = None
+                            elif not pinned_device:
+                                pinned_device = remember_mobile_device_if_unset(
+                                    "screen", pinned_source, observed_device
+                                )
+                            if not pinned_device or pinned_device != observed_device:
+                                frame = None
+                elif live_kind == "camera" and pinned_source in {"mobile_camera_front", "mobile_camera_back"}:
+                    if _allowed(source, sess):
+                        from core.mobile.mobile_bridge import get_mobile_bridge
+                        frame, meta = await asyncio.to_thread(
+                            lambda: get_mobile_bridge().get_latest_frame(
+                                max_age_sec=4.5,
+                                source=pinned_source,
+                                device_id=pinned_device or None,
+                            )
+                        )
+                        if frame:
+                            captured_at = float((meta or {}).get("ts") or 0.0)
+                            observed_device = str((meta or {}).get("device_id") or "").strip()
+                            if not observed_device:
+                                frame = None
+                            elif not pinned_device:
+                                pinned_device = remember_mobile_device_if_unset(
+                                    "camera", pinned_source, observed_device
+                                )
+                            if not pinned_device or pinned_device != observed_device:
+                                frame = None
+                elif live_kind == "camera" and pinned_source == "webcam":
+                    if _allowed(source, sess):
+                        def _capture_pinned_webcam():
                             from core.vision.camera_broker import capture_verified_frame, encode_bgr_to_jpeg
-                            cam_frm = await asyncio.to_thread(capture_verified_frame)
-                            if cam_frm is not None:
-                                frame = await asyncio.to_thread(encode_bgr_to_jpeg, cam_frm)
-                                if frame:
-                                    source = "camera"
-                                    feed_kind = "webcam"
-                    except Exception:
-                        pass
-
-                # Desktop capture remains a screen source and is never used as
-                # a workaround for camera denial.
-                if frame is None and _allowed("screen", sess):
-                    frame = await asyncio.to_thread(_capture_screen_frame)
-                    if frame:
-                        source = "desktop"
-                        feed_kind = "desktop"
+                            bgr, captured_ts = capture_verified_frame(
+                                preferred_index=profile.get("vision_camera_index"),
+                                max_age_sec=5.0,
+                                return_timestamp=True,
+                            )
+                            return (encode_bgr_to_jpeg(bgr), captured_ts) if bgr is not None else (None, 0.0)
+                        frame, captured_at = await asyncio.to_thread(_capture_pinned_webcam)
 
                 if not frame or not _allowed(source, sess):
                     _HEALTH.inc("screen_frames_skipped")
                     continue
-                if getattr(self, "_agent_off", False) or self.session is not sess:
+
+                # Face blurring is local and best-effort. If the local pipeline
+                # cannot decode, blur, or re-verify consent, fail closed.
+                try:
+                    from vision.cloud_sanitizer import sanitize_image_for_cloud
+                    safe_frame, sanitize_state = await asyncio.to_thread(
+                        sanitize_image_for_cloud,
+                        frame,
+                        source=source,
+                        timestamp=captured_at,
+                        max_age_sec=5.0,
+                    )
+                except Exception:
+                    safe_frame, sanitize_state = None, "privacy_pipeline_failed"
+                if not safe_frame:
+                    _HEALTH.inc("screen_frames_skipped")
                     continue
+                frame = safe_frame
+
+                # Re-read the source pin and both capture/cloud consents after
+                # processing, before waiting on the send lock, and at egress.
+                current_profile = up.get_profile()
+                if (
+                    current_profile.get("vision_live_source") != live_kind
+                    or selected_source(current_profile, live_kind) != pinned_source
+                    or (pinned_device and selected_device_id(current_profile, live_kind) != pinned_device)
+                    or getattr(self, "_agent_off", False)
+                    or self.session is not sess
+                    or not _allowed(source, sess)
+                ):
+                    _HEALTH.inc("screen_frames_skipped")
+                    continue
+                feed_kind = pinned_source
                 try:
                     from core.studio.token_optimizer import get_frame_diff_vision_gate
                     should_tx, _tx_reason = get_frame_diff_vision_gate().should_transmit(
@@ -5317,9 +5651,14 @@ class SonuAILive:
                 lock = getattr(self, "_send_lock", None)
                 if lock is not None:
                     async with lock:
-                        # Re-read after waiting for voice/audio traffic so a
-                        # revoked checkbox cannot leave a queued image behind.
-                        if self.session is not sess or not _allowed(source, sess):
+                        current_profile = up.get_profile()
+                        if (
+                            self.session is not sess
+                            or current_profile.get("vision_live_source") != live_kind
+                            or selected_source(current_profile, live_kind) != pinned_source
+                            or (pinned_device and selected_device_id(current_profile, live_kind) != pinned_device)
+                            or not _allowed(source, sess)
+                        ):
                             _HEALTH.inc("screen_frames_skipped")
                             continue
                         await asyncio.wait_for(
@@ -5328,7 +5667,14 @@ class SonuAILive:
                             timeout=FRAME_TIMEOUT_S,
                         )
                 else:
-                    if self.session is not sess or not _allowed(source, sess):
+                    current_profile = up.get_profile()
+                    if (
+                        self.session is not sess
+                        or current_profile.get("vision_live_source") != live_kind
+                        or selected_source(current_profile, live_kind) != pinned_source
+                        or (pinned_device and selected_device_id(current_profile, live_kind) != pinned_device)
+                        or not _allowed(source, sess)
+                    ):
                         _HEALTH.inc("screen_frames_skipped")
                         continue
                     await asyncio.wait_for(
@@ -5338,7 +5684,7 @@ class SonuAILive:
                     )
                 _HEALTH.inc("screen_frames_sent")
             except Exception:
-                # Never let visual capture or transmission kill the live session.
+                # Vision capture must not terminate the voice session; don't log frames or user content.
                 await asyncio.sleep(1.0)
 
     # ── Advanced customization (Settings §7 → live audio tuning) ─────
@@ -5818,8 +6164,23 @@ class SonuAILive:
 
     def _safe_put_mic(self, data):
         try:
-            if getattr(self, "_agent_off", False):
-                self._mic_ring = None
+            from core.privacy import is_enabled as _mic_consent_enabled
+            if not _mic_consent_enabled("microphone") or getattr(self, "_agent_off", False):
+                ring = getattr(self, "_mic_ring", None)
+                if ring is not None:
+                    ring.clear()
+                q = getattr(self, "out_queue", None)
+                if q is not None:
+                    while True:
+                        try:
+                            q.get_nowait()
+                        except Exception:
+                            break
+                try:
+                    from vision.voice_identity import get_voice_tracker
+                    get_voice_tracker().clear_recent_audio()
+                except Exception:
+                    pass
                 return
             hw_sr = int(getattr(self, "_mic_hw_rate", SEND_SAMPLE_RATE) or SEND_SAMPLE_RATE)
             data = self._normalize_and_resample_mic(data, hw_sr)

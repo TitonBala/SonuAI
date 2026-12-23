@@ -23,7 +23,8 @@
     "mood": "romantic",
     "theme": "sunset",
     "face": "assets/faces/sonu.png",
-    "overlay": "core/persona/girlfriend.txt"
+    "overlay": "core/persona/girlfriend.txt",
+    "min_age_guard": 18
   },
   "daughter": {
     "display": {

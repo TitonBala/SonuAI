@@ -203,7 +203,8 @@ def test_v253_multilingual_mobile_app_resolver_and_mobile_task_supervisor(tmp_pa
     assert resolve_android_package("टिकटॉक") == "com.zhiliaoapp.musically"
     assert "com.ss.android.ugc.trill" in MULTI_PACKAGE_CANDIDATES["com.zhiliaoapp.musically"]
     assert resolve_android_package("ইউটিউব") == "com.google.android.youtube"
-    assert resolve_android_package("বিকাশ") == "com.bKash.customerapp"
+    with pytest.raises(ValueError, match="Mobile-payment"):
+        resolve_android_package("বিকাশ")
     assert resolve_android_package("মেসেঞ্জার") == "com.facebook.orca"
 
     calls: list[dict] = []

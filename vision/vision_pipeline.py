@@ -38,6 +38,9 @@ class PipelineResult:
     cache_hit: bool = False
     skipped_reason: str | None = None
     caption: str | None = None
+    # Present only when a local privacy processor successfully produced a safe
+    # copy; never stores or returns the original captured frame.
+    sanitized_frame: Any | None = None
 
 
 class VisionPipeline:
@@ -185,6 +188,9 @@ class VisionPipeline:
         return hashlib.blake2b("\x00".join(parts).encode("utf-8", errors="replace"), digest_size=16).hexdigest()
 
     def _cache_key(self, packet: FramePacket) -> str | None:
+        # A cached event result cannot substitute for a fresh sanitized image.
+        if self.privacy is not None:
+            return None
         if not self.runtime.cache_enabled or self.runtime.cache_max_entries <= 0:
             return None
         if self.runtime.cache_ttl_seconds <= 0 or not self._sensor_control(packet.source):
@@ -232,7 +238,8 @@ class VisionPipeline:
 
     def _result(self, packet: FramePacket, *, events: list[VisionEvent] | None = None,
                 errors: tuple[tuple[str, str], ...] = (), cache_hit: bool = False,
-                skipped_reason: str | None = None, caption: str | None = None) -> PipelineResult:
+                skipped_reason: str | None = None, caption: str | None = None,
+                sanitized_frame: Any | None = None) -> PipelineResult:
         result = PipelineResult(
             sequence=packet.sequence,
             timestamp=packet.timestamp,
@@ -241,6 +248,7 @@ class VisionPipeline:
             cache_hit=cache_hit,
             skipped_reason=skipped_reason,
             caption=caption,
+            sanitized_frame=sanitized_frame,
         )
         with self._state_lock:
             self._last_source = packet.source
@@ -408,6 +416,7 @@ class VisionPipeline:
                 errors=tuple(errors),
                 skipped_reason="privacy_processing_failed" if privacy_failed else None,
                 caption=caption,
+                sanitized_frame=(frame if self.privacy is not None and not privacy_failed else None),
             )
             if cache_key:
                 self._cache_put(cache_key, result)

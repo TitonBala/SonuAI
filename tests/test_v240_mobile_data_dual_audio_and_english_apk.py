@@ -270,8 +270,9 @@ def test_v240_strict_dual_audio_isolation_pc_vs_mobile(tmp_path):
         assert loop_obj._active_audio_target == "pc"
 
 
-def test_v240_webcamless_pc_falls_back_to_mobile_camera(tmp_path):
+def test_v240_explicit_mobile_camera_pin_uses_only_the_paired_front_camera(tmp_path, monkeypatch):
     import actions.screen_processor as sp_mod
+    import user_profile
     from core.mobile.mobile_bridge import SonuMobileBridge
     from core.privacy import consent
 
@@ -280,7 +281,11 @@ def test_v240_webcamless_pc_falls_back_to_mobile_camera(tmp_path):
     profile = {
         "privacy_camera_enabled": True,
         "privacy_cloud_vision_enabled": True,
+        "vision_camera_source": "mobile_camera_front",
+        "vision_camera_device_id": "phone1",
+        "vision_camera_index": None,
     }
+    monkeypatch.setattr(user_profile, "get_profile", lambda: dict(profile))
     with patch.object(consent, "_load_profile", return_value=profile):
         assert bridge.ingest_mobile_frame({
             "device_id": "phone1",
