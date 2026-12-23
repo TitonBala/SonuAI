@@ -63,8 +63,8 @@ final class MobileAppSafety {
     private MobileAppSafety() {}
 
     static boolean isPaymentApp(String packageName, String label, int category) {
-        if (category == ApplicationInfo.CATEGORY_FINANCE) return true;
-
+        // Android's ApplicationInfo categories do not include a finance category;
+        // classify financial apps by package and visible label instead.
         String pkg = normalize(packageName);
         String name = normalize(label);
         if (PAYMENT_PACKAGES.contains(pkg)) return true;

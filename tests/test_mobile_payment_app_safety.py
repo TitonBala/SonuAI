@@ -194,7 +194,8 @@ def test_android_companion_filters_discovery_and_guards_remote_ui_operations():
     assert "isPaymentResolveInfo(candidate)" in service
     assert "Only HTTP and HTTPS links can be opened remotely." in service
     assert "MobileAppSafety.CATEGORY_FINANCE" not in service  # category handled by the shared Java policy
-    assert "ApplicationInfo.CATEGORY_FINANCE" in safety
+    assert "ApplicationInfo.CATEGORY_FINANCE" not in safety
+    assert "Android's ApplicationInfo categories do not include a finance category" in safety
     assert "UsageStatsManager" in safety and "hasUsageAccess" in safety
     assert "resumedPackages.size() == 1" in safety
     assert "foregroundCacheAtMs" not in safety  # protected actions query fresh foreground state
