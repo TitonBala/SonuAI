@@ -152,7 +152,11 @@ class DualProviderAndSixAgentProjectsV161Test(unittest.TestCase):
                 elif "BUILDER" in sys_prompt:
                     txt = json.dumps({"commands": [], "files": [], "notes": "Syntax clean"})
                 elif "REVIEWER" in sys_prompt:
-                    txt = "APPROVED - clean PHP & CSS."
+                    txt = json.dumps({
+                        "status": "pass",
+                        "findings": [],
+                        "evidence_refs": ["sonuai_build_check.md"],
+                    })
                 else:
                     txt = "PHP Storefront built successfully with automatic FreeLLMAPI failover!"
                 return {"choices": [{"message": {"content": txt}}]}

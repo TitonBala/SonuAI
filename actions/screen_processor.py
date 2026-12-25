@@ -1,6 +1,7 @@
 from core.storage.paths import get_config_path
 import io
 import json
+import re
 import sys
 import time
 try:
@@ -175,7 +176,11 @@ def _selected_visual_source(kind: str) -> tuple[str, str, int | None]:
     profile = _up.get_profile()
     source = selected_source(profile, kind)
     device_id = selected_device_id(profile, kind)
-    camera_index = profile.get("vision_camera_index") if kind == "camera" else None
+    camera_index = (
+        profile.get("vision_camera_index")
+        if kind == "camera" and source == "webcam"
+        else None
+    )
     return source, device_id, camera_index
 
 
@@ -194,7 +199,9 @@ def _visual_pin_is_current(
         if source.startswith("mobile_"):
             if not device_id or selected_device_id(profile, kind) != device_id:
                 return False
-        if kind == "camera" and profile.get("vision_camera_index") != camera_index:
+        # A webcam device index is not part of a paired-phone camera pin. Old
+        # persisted webcam indices must not invalidate a valid mobile source.
+        if kind == "camera" and source == "webcam" and profile.get("vision_camera_index") != camera_index:
             return False
         return True
     except Exception:
@@ -208,10 +215,16 @@ def _capture_mobile_frame(kind: str, source: str, device_id: str, max_age_sec: f
         max_age_sec=max_age_sec, source=source, device_id=device_id or None
     )
     if not frame:
-        pinned = f" on paired device {device_id}" if device_id else ""
+        if source == "mobile_screen":
+            next_step = "Open Sonu Mobile Connect, start Screen Share, and accept Android's screen-capture prompt."
+        elif source == "mobile_camera_front":
+            next_step = "Select the phone's front camera in Sonu Mobile Connect and keep its live camera feed on."
+        else:
+            next_step = "Select the phone's rear camera in Sonu Mobile Connect and keep its live camera feed on."
+        pinned = f" on paired device {device_id}" if device_id else " on the selected paired phone"
         raise RuntimeError(
-            f"Pinned mobile source '{source}'{pinned} is unavailable or stale; "
-            "no alternate source was used."
+            f"Pinned mobile source '{source}'{pinned} has no fresh frame. {next_step} "
+            "No alternate source was used."
         )
     observed_device = str((meta or {}).get("device_id") or "").strip()
     if not observed_device:
@@ -585,6 +598,75 @@ def _is_non_visual_chat(user_text: str, explicit_angle: str) -> bool:
     return not any(tok in t for tok in _VISUAL_INTENT_TOKENS)
 
 
+_MOBILE_DEVICE_PATTERN = (
+    r"(?:mobile|smartphone|cell\s+phone|phone|android|"
+    r"মোবাইল|ফোন|স্মার্টফোন|मोबाइल|फ़ोन|फोन|स्मार्टफोन)"
+)
+_DESKTOP_DEVICE_PATTERN = (
+    r"(?:desktop|computer|\bpc\b|laptop|monitor|"
+    r"কম্পিউটার|পিসি|ল্যাপটপ|মনিটর|कंप्यूटर|पीसी|लैपटॉप|मॉनिटर)"
+)
+_SCREEN_WORD_PATTERN = r"(?:screen|display|স্ক্রিন|পর্দা|স্ক্রীন|स्क्रीन|डिस्प्ले)"
+_CAMERA_WORD_PATTERN = r"(?:camera|webcam|ক্যামেরা|कैमरा)"
+
+
+def _device_target_mentioned(text: str, device_pattern: str, target_pattern: str) -> bool:
+    """Match device + sensor together, not incidental context like 'on mobile'."""
+    gap = r"[\w'’ -]{0,32}?"
+    return bool(
+        re.search(rf"{device_pattern}{gap}{target_pattern}|{target_pattern}{gap}{device_pattern}", text, re.IGNORECASE)
+    )
+
+
+def _source_request_mismatch(angle: str, user_text: str, selected: str) -> str:
+    """Prevent an explicit phone/PC request from silently using another sensor."""
+    text = str(user_text or "").strip().lower()
+    source = str(selected or "").strip().lower()
+    sensor_pattern = _SCREEN_WORD_PATTERN if angle == "screen" else _CAMERA_WORD_PATTERN
+    mobile_requested = _device_target_mentioned(text, _MOBILE_DEVICE_PATTERN, sensor_pattern)
+    desktop_requested = _device_target_mentioned(text, _DESKTOP_DEVICE_PATTERN, sensor_pattern)
+    if angle == "camera" and re.search(r"\bwebcam\b", text, re.IGNORECASE):
+        desktop_requested = True
+    if mobile_requested and desktop_requested:
+        return (
+            "The request names both a phone and PC visual source. Choose which device to inspect, "
+            "then pin that exact source with set_vision_source. No screen or camera was opened."
+        )
+    if angle == "screen":
+        if mobile_requested and source != "mobile_screen":
+            return (
+                "The request names the phone screen, but the selected screen source is not the paired phone. "
+                "Use vision_status, then set_vision_source(kind='screen', source='mobile_screen'); "
+                "start Screen Share on the phone and accept Android's permission prompt. "
+                "No screen was captured or substituted."
+            )
+        if desktop_requested and source != "desktop":
+            return (
+                "The request names the computer screen, but the selected screen source is not the PC display. "
+                "Use set_vision_source(kind='screen', source='desktop') and retry. "
+                "No other screen was captured."
+            )
+    elif angle == "camera":
+        if mobile_requested and source not in {"mobile_camera_front", "mobile_camera_back"}:
+            return (
+                "The request names the phone camera, but a paired-phone camera is not selected. "
+                "Use vision_status, then set_vision_source(kind='camera', source='mobile_camera_front' "
+                "or 'mobile_camera_back'); start that camera in Sonu Mobile Connect. "
+                "No alternate camera was opened."
+            )
+        if desktop_requested and source != "webcam":
+            return (
+                "The request names the PC webcam, but the selected camera source is not the PC webcam. "
+                "Use set_vision_source(kind='camera', source='webcam') and retry. "
+                "No other camera was opened."
+            )
+        if mobile_requested and ("rear" in text or "back camera" in text or "পিছনের" in text or "पीछे" in text) and source != "mobile_camera_back":
+            return "The request asks for the phone's rear camera, but the rear camera is not selected. No camera was opened."
+        if mobile_requested and ("front camera" in text or "সামনের" in text or "सामने" in text) and source != "mobile_camera_front":
+            return "The request asks for the phone's front camera, but the front camera is not selected. No camera was opened."
+    return ""
+
+
 def screen_process(
     parameters:     dict,
     response:       str | None = None,
@@ -611,6 +693,9 @@ def screen_process(
         )
     print(f"[ScreenProcess] angle={angle!r}  text={user_text!r}")
     image_source, pinned_device, pinned_camera_index = _selected_visual_source(angle)
+    source_mismatch = _source_request_mismatch(angle, user_text, image_source)
+    if source_mismatch:
+        return source_mismatch
 
     try:
         if angle == "camera":
@@ -682,9 +767,16 @@ def camera_vision(
         or "Clearly describe who and what is currently visible in front of the webcam."
     ).strip()
     if bool(params.get("show_preview", False)):
+        allowed, missing = _visual_consent("camera")
+        if not allowed:
+            return "Camera preview is blocked because these Privacy settings are OFF: " + ", ".join(missing)
         try:
-            from actions.vision_gesture import vision_gesture as _vg
-            _vg({"action": "start_camera"}, player=player)
+            selected_camera, _device_id, _camera_index = _selected_visual_source("camera")
+            # The local preview owner only opens the PC webcam. Never open it
+            # as a side effect when inspection is pinned to the paired phone.
+            if selected_camera == "webcam":
+                from actions.vision_gesture import vision_gesture as _vg
+                _vg({"action": "start_camera"}, player=player)
         except Exception:
             pass
     return screen_process({"angle": "camera", "text": question}, response=response, player=player, session_memory=session_memory)

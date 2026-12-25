@@ -708,11 +708,12 @@ TOOL_DECLARATIONS = [
     {
         "name": "screen_process",
         "description": (
-            "Captures and analyzes the computer/mobile screen or webcam image and RETURNS the analysis "
-            "as text — ONLY use THIS tool when the user EXPLICITLY asks to look at, read, or describe "
-            "what is currently visible on their screen (angle='screen') or camera (angle='camera'). "
-            "NEVER call this tool for greetings ('hi', 'how are you'), normal chat, or non-visual questions! "
-            "After it returns, speak the result naturally."
+            "Captures and analyzes the currently pinned PC/phone screen or camera source and RETURNS the analysis "
+            "as text — ONLY use THIS tool when the user EXPLICITLY asks to inspect current visual input. "
+            "For phone-specific requests, first verify the pin with `vision_status`; if needed, call `set_vision_source` "
+            "for mobile_screen or mobile_camera_front/back. Do not silently substitute the PC display/webcam for a phone. "
+            "Phone screen sharing and phone camera streaming must be started by the user in Sonu Mobile Connect, "
+            "with Android's own permission prompt where applicable. NEVER call this for greetings or normal chat."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -726,11 +727,10 @@ TOOL_DECLARATIONS = [
     {
         "name": "camera_vision",
         "description": (
-            "Captures a verified live HD frame from the user's webcam/camera and answers any "
-            "visual question about who is in front of the camera, what object/paper/product they "
-            "are holding, their expression, surroundings, or lighting. ALWAYS use `camera_vision` "
-            "(or `screen_process(angle='camera')`) for ANY camera/webcam visual question — NEVER "
-            "use `document_qa` for camera questions!"
+            "Analyzes a fresh frame from the explicitly pinned PC webcam or paired-phone camera and answers "
+            "visual questions. Use only after `camera` and `cloud_vision` consent; phone frames must already be "
+            "streaming from the user's selected phone camera. For a phone-specific ask, do not substitute the PC webcam; "
+            "check `vision_status` and pin mobile_camera_front/back if needed. NEVER use `document_qa` for camera input."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -742,13 +742,24 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "vision_status",
+        "description": (
+            "Reports the selected PC/phone screen and camera sources, independent capture/cloud consent, "
+            "local dependencies, and freshness of already-received phone frames. This is metadata-only: "
+            "it does not start capture, open a device, or contact a provider. Use it to diagnose why an "
+            "explicit screen/camera inspection is unavailable."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}, "required": []}
+    },
+    {
         "name": "set_vision_source",
         "description": (
-            "Pins the visual source used by screen/camera inspection and the optional live feed. "
-            "This only selects a source; it does NOT grant screen, camera, or cloud-vision consent. "
-            "For kind=screen choose desktop or mobile_screen; for kind=camera choose webcam, "
+            "Pins the visual source used by one-shot screen/camera inspection and the optional live feed. "
+            "This only selects a source; it does NOT grant screen, camera, or cloud-vision consent and does not "
+            "start a phone stream. For kind=screen choose desktop or mobile_screen; for kind=camera choose webcam, "
             "mobile_camera_front, or mobile_camera_back; for kind=live choose off, screen, or camera. "
-            "A missing or stale pinned source is reported without silently substituting another source."
+            "For phone input, the user must also start Screen Share or a camera in Sonu Mobile Connect. "
+            "A missing/stale pin is reported without silently substituting another source."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -3382,7 +3393,7 @@ class SonuAILive:
                 selected_source,
             )
             profile = up.get_profile()
-            kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+            kind = str(profile.get("vision_live_source") or "off").strip().lower()
             if kind not in {"screen", "camera"}:
                 return ""
             source = selected_source(profile, kind)
@@ -3686,6 +3697,13 @@ class SonuAILive:
         def _set_character(args):
             return self._switch_character(args.get("character") or args.get("name"))
 
+        def _vision_status(_args):
+            try:
+                from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+                return format_vision_status(vision_status_snapshot())
+            except Exception as exc:
+                return f"Vision status is unavailable ({type(exc).__name__}); no capture was started."
+
         def _set_vision_source(args):
             import re as _re
             kind = str((args or {}).get("kind") or "").strip().lower()
@@ -3716,6 +3734,9 @@ class SonuAILive:
                 mobile_source = source.startswith("mobile_camera_")
                 if mobile_source:
                     updates["vision_camera_device_id"] = device or (old_device if old_source == source else "")
+                    updates["vision_camera_index"] = None
+                elif old_source != source and (args or {}).get("camera_index") is None:
+                    updates["vision_camera_index"] = None
                 elif device:
                     return "device_id is only valid for a mobile camera source."
                 else:
@@ -3928,6 +3949,7 @@ class SonuAILive:
             "youtube_video":     (_lazy("actions.youtube_video", "youtube_video", response=None, player=ui), 90),
             "screen_process":    (_lazy("actions.screen_processor", "screen_process", player=ui), 120),
             "camera_vision":     (_lazy("actions.screen_processor", "camera_vision", player=ui), 120),
+            "vision_status":     (_vision_status, 10),
             "set_vision_source": (_set_vision_source, 15),
             "voice_status":      (_voice_status, 15),
             "computer_settings": (_lazy("actions.computer_settings", "computer_settings", response=None, player=ui), 120),
@@ -5527,7 +5549,7 @@ class SonuAILive:
                     continue
 
                 profile = up.get_profile()
-                live_kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+                live_kind = str(profile.get("vision_live_source") or "off").strip().lower()
                 if live_kind == "off":
                     continue
                 if live_kind not in {"screen", "camera"}:

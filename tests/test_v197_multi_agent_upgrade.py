@@ -113,8 +113,12 @@ def test_precoder_brand_logo_and_asset_bridge_runs_before_coder(tmp_path: Path):
             })
         elif "Agent 3 — BUILDER" in sys_txt:
             reply = json.dumps({"commands": [], "notes": "All checks green."})
-        elif "Agent 4 — REVIEWER" in sys_txt:
-            reply = "APPROVED\nAll contract files and brand assets verified."
+        elif "READ-ONLY REVIEWER" in sys_txt:
+            reply = json.dumps({
+                "status": "pass",
+                "findings": [],
+                "evidence_refs": ["sonuai_build_check.md"],
+            })
         else:
             reply = "# Delivery Summary\nReady to launch."
 

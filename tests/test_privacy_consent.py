@@ -22,6 +22,7 @@ def test_privacy_choices_and_frame_sources_fail_closed():
         "screen": False,
         "camera": False,
         "cloud_vision": False,
+        "cloud_project_documents": False,
         "cloud_memory": False,
         "memory": False,
         "pc_inventory": False,
@@ -131,7 +132,7 @@ def test_mobile_frame_ingress_rejects_missing_unknown_and_wrongly_labeled_source
         {"source": "camera_" + "x" * 40, "jpeg_b64": frame_b64}
     )
     assert bridge.ingest_mobile_frame(
-        {"source": "camera_front", "jpeg_b64": frame_b64}
+        {"device_id": "test-device", "source": "camera_front", "jpeg_b64": frame_b64}
     )
     image, meta = bridge.get_latest_frame()
     assert image == b"x" * 256

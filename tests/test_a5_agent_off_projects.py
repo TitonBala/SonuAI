@@ -447,9 +447,36 @@ class ProjectBestConfigTest(unittest.TestCase):
         self.assertIn("REFERENCE CONTENT:", src)
         self.assertIn(".pdf", src)
 
-    def test_approve_skips_fixer(self):
+    def test_fixer_skip_requires_structured_reviewer_and_builder_evidence(self):
+        from core.studio.review_evidence import parse_review_report
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "sonuai_build_check.md").write_text(
+                "Syntax and contract checks passed.\n", encoding="utf-8"
+            )
+            common = {
+                "workspace": ws,
+                "known_paths": ["index.html"],
+                "require_builder_evidence": True,
+                "builder_report": "Syntax and contract checks passed.",
+            }
+            # A bare APPROVED string is not evidence in the production parser.
+            bare = parse_review_report("APPROVED", **common)
+            self.assertEqual(bare["status"], "review_needed")
+
+            structured = json.dumps({
+                "status": "pass",
+                "findings": [],
+                "evidence_refs": ["sonuai_build_check.md"],
+            })
+            verified = parse_review_report(structured, **common)
+            self.assertEqual(verified["status"], "pass")
+            self.assertIn("sonuai_build_check.md", verified["evidence_refs"])
+
         src = (ROOT / "projects.py").read_text(encoding="utf-8")
-        self.assertIn('startswith("APPROVED")', src)
+        self.assertIn("parse_review_report", src)
         self.assertIn("Fixer skipped", src)
 
     def test_retry_and_big_code_budget(self):

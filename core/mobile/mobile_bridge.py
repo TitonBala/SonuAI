@@ -1286,6 +1286,8 @@ class SonuMobileBridge:
                         return
 
                     if parsed.path == "/api/mobile/frame":
+                        if post_dev_id:
+                            body.setdefault("device_id", post_dev_id)
                         ok_f = bridge_ref.ingest_mobile_frame(body)
                         self._send_json({"ok": ok_f})
                         return
@@ -1877,7 +1879,11 @@ class SonuMobileBridge:
         except Exception:
             return False
 
-        dev_id = str(payload.get("device_id") or "default")
+        dev_id = str(payload.get("device_id") or "").strip()
+        if not dev_id or len(dev_id) > 96 or not re.fullmatch(r"[A-Za-z0-9._:-]+", dev_id):
+            # Source/device identity is part of the privacy pin. Never turn a
+            # missing phone identity into a shared "default" device slot.
+            return False
         self._touch_device(dev_id)
         if not _frame_consent_enabled(source):
             return False
@@ -1975,6 +1981,55 @@ class SonuMobileBridge:
             self.clear_disallowed_frame_cache()
             return None, {}
         return raw, meta
+
+    def get_latest_frame_status(
+        self,
+        max_age_sec: float = 6.0,
+        *,
+        source: str,
+        device_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Report availability/freshness of a cached frame without returning image bytes.
+
+        This is intentionally metadata-only for UI/tool diagnostics. It never
+        captures a device and does not expose the paired device ID.
+        """
+        try:
+            max_age = max(0.0, float(max_age_sec))
+            labels = __import__(
+                "core.vision.source_selection", fromlist=["mobile_source_aliases"]
+            ).mobile_source_aliases(source)
+        except Exception:
+            return {"state": "invalid_source", "age_seconds": None}
+        if not labels:
+            return {"state": "invalid_source", "age_seconds": None}
+        requested_device = str(device_id or "").strip()
+        with self._lock:
+            selected_meta = None
+            for (cached_device, cached_source), (_raw, cached_meta) in reversed(self._frame_slots.items()):
+                if requested_device and cached_device != requested_device:
+                    continue
+                if cached_source not in labels:
+                    continue
+                selected_meta = dict(cached_meta)
+                break
+        if selected_meta is None:
+            return {"state": "unavailable", "age_seconds": None}
+        observed_source = str(selected_meta.get("source") or "")
+        if not _frame_consent_enabled(observed_source):
+            self.clear_disallowed_frame_cache()
+            return {"state": "capture_consent_off", "age_seconds": None}
+        try:
+            age = time.time() - float(selected_meta.get("ts") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            return {"state": "stale", "age_seconds": None}
+        if age < -60.0:
+            return {"state": "stale", "age_seconds": None}
+        age = max(0.0, age)
+        return {
+            "state": "fresh" if age <= max_age else "stale",
+            "age_seconds": round(age, 2),
+        }
 
     def get_latest_frame_path(
         self,
@@ -2269,7 +2324,9 @@ class SonuMobileBridge:
                     elif mtype == "cmd_result":
                         self.record_command_result(msg)
                     elif mtype == "frame":
-                        self.ingest_mobile_frame(msg)
+                        frame_msg = dict(msg)
+                        frame_msg.setdefault("device_id", dev_box[0])
+                        self.ingest_mobile_frame(frame_msg)
                     elif mtype == "req_pc_screen":
                         self._touch_device(dev_box[0])
                         try:

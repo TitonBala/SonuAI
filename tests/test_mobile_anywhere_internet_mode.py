@@ -59,3 +59,30 @@ def test_anywhere_mode_is_explicit_and_remote_pairing_waits_for_https_tunnel(tmp
         assert bridge._cfg["anywhere_internet_mode"] is False
     finally:
         bridge.stop()
+
+
+def test_single_qr_uses_https_primary_across_any_wifi_with_lan_fallback():
+    source = (
+        __import__("pathlib").Path("mobile_app/src/ai/sonu/companion/MainActivity.java")
+        .read_text(encoding="utf-8")
+    )
+    start = source.index("// A Wi-Fi connection does not prove")
+    route_block = source[start : source.index("boolean unsafeCleartextEndpoint", start)]
+    assert 'if (wanParam != null && !wanParam.isEmpty())' in route_block
+    assert 'BridgeUrlPolicy.isAllowed(wanParam)' in source
+    assert 'BridgeUrlPolicy.isAllowed(fullLan)' in source
+    assert 'boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base);' in source
+    assert 'base = wanParam;' in route_block
+    assert 'else if (lanParam != null && !lanParam.isEmpty())' in route_block
+    assert 'base = lanParam;' in route_block
+    assert 'onWifi' not in route_block
+
+    desktop_ui = __import__("pathlib").Path("ui.py").read_text(encoding="utf-8")
+    assert 'One QR · any network' in desktop_ui
+    assert 'bridge.set_anywhere_internet_mode(True)' in desktop_ui
+    assert 'threading.Thread(target=_enable_remote_worker' in desktop_ui
+    modal_start = desktop_ui.index("def open_mobile_connect_modal")
+    modal_end = desktop_ui.index("def _settings_rerun_wizard", modal_start)
+    modal = desktop_ui[modal_start:modal_end]
+    assert 'if remote_pending["value"]:\n            _start_cross_network_pairing(already_confirmed=True)' in modal
+    assert 'No LAN-only QR was substituted.' in modal

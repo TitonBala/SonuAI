@@ -273,6 +273,48 @@ def classify_primary_domain(project: dict) -> tuple[str, bool]:
     return "code", False
 
 
+def classify_primary_domain_with_confidence(project: dict) -> dict[str, Any]:
+    """Report explicit/clear/ambiguous intent without treating the code fallback as confidence."""
+    raw_kind = str((project or {}).get("project_kind") or (project or {}).get("app_kind") or "auto").strip().lower()
+    if raw_kind and raw_kind != "auto":
+        domain, social_handoff = classify_primary_domain(project or {})
+        return {"domain": domain, "confidence": "explicit", "reason": f"Explicit project kind: {raw_kind}", "social_handoff": social_handoff}
+
+    title = str((project or {}).get("title") or "")
+    text = " ".join(str((project or {}).get(key) or "") for key in ("intro", "last_task", "task", "description")).lower()
+    signals = {
+        "video": ("video", "reel", "teaser", "animation", "ভিডিও", "রিল", "টিজার", "वीडियो", "रील"),
+        "image": ("image", "poster", "banner", "logo", "thumbnail", "illustration", "photo", "ছবি", "পোস্টার", "ব্যানার", "লোগো", "पोस्टर", "फोटो"),
+        "office": (".docx", ".xlsx", ".pptx", ".pdf", "pdf", "word document", "spreadsheet", "excel", "presentation", "report", "document", "ডকুমেন্ট", "রিপোর্ট", "এক্সেল", "প্রেজেন্টেশন", "পিডিএফ"),
+        "social": ("social media", "facebook post", "instagram post", "linkedin post", "tweet", "সোশ্যাল মিডিয়া", "ফেসবুক পোস্ট", "ইনস্টাগ্রাম পোস্ট"),
+        "android_apk": ("android app", "android apk", "apk", "অ্যান্ড্রয়েড অ্যাপ", "অ্যান্ড্রয়েড apk"),
+        "code": ("website", "web app", "webpage", "landing page", "dashboard", "software", "application", "app", "mobile app", "desktop", "source code", "program", "script", "api", "database", "calculator", "server", "ওয়েবসাইট", "ওয়েব অ্যাপ", "সফটওয়্যার", "অ্যাপ তৈরি", "অ্যান্ড্রয়েড অ্যাপ", "वेबसाइट", "सॉफ्टवेयर", "ऐप बनाओ"),
+    }
+    def _has_route_marker(marker: str) -> bool:
+        if re.search(r"[\u0980-\u09ff\u0900-\u097f]", marker) or any(ch in marker for ch in (".", "+", "#")):
+            return marker in text
+        return re.search(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", text) is not None
+    found = [domain for domain, markers in signals.items() if any(_has_route_marker(marker) for marker in markers)]
+    if not found:
+        return {
+            "domain": "",
+            "confidence": "low",
+            "reason": "No explicit deliverable domain was detected; ask the user before routing.",
+            "social_handoff": False,
+        }
+    # Android is a specialized software route, not a competing product domain.
+    if "android_apk" in found and set(found).issubset({"android_apk", "code"}):
+        return {"domain": "android_apk", "confidence": "clear", "reason": "Android APK intent is explicit.", "social_handoff": False}
+    if len(found) != 1:
+        return {
+            "domain": "",
+            "confidence": "mixed",
+            "reason": "Multiple primary deliverable domains were detected: " + ", ".join(found),
+            "social_handoff": False,
+        }
+    return {"domain": found[0], "confidence": "clear", "reason": f"Clear {found[0]} deliverable intent was detected.", "social_handoff": False}
+
+
 def plan_creative_brief_with_thinker(
     project: dict,
     domain: str,

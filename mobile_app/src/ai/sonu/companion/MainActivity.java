@@ -2884,32 +2884,30 @@ public class MainActivity extends AppCompatActivity {
                     String tr = ipItem.trim();
                     if (tr.isEmpty()) continue;
                     String fullLan = tr.startsWith("http") ? tr : ("http://" + tr + ":" + portNum);
+                    // Ignore unsafe optional LAN hints instead of rejecting a valid HTTPS QR.
+                    if (!BridgeUrlPolicy.isAllowed(fullLan)) continue;
                     if (sbLans.length() > 0) sbLans.append(",");
                     sbLans.append(fullLan);
                 }
                 extraLanUrlsCsv = sbLans.toString();
             }
 
-            boolean onWifi = isCurrentlyOnWifi();
-            if (!onWifi && wanParam != null && !wanParam.isEmpty()) {
+            // A Wi-Fi connection does not prove that the phone is on the PC's LAN.
+            // Prefer the authenticated HTTPS route from the single QR whenever it
+            // exists; retain only private-LAN endpoints as race/fallback candidates.
+            if (lanParam != null && !lanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(lanParam)) {
+                lanParam = "";
+            }
+            if (wanParam != null && !wanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(wanParam)) {
+                wanParam = "";
+            }
+            if (wanParam != null && !wanParam.isEmpty()) {
                 base = wanParam;
-            } else if (onWifi && lanParam != null && !lanParam.isEmpty()) {
+            } else if (lanParam != null && !lanParam.isEmpty()) {
                 base = lanParam;
-            } else if (base.isEmpty()) {
-                base = (wanParam != null && !wanParam.isEmpty()) ? wanParam : (lanParam != null ? lanParam : "");
             }
 
-            boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base)
-                    || (lanParam != null && !lanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(lanParam))
-                    || (wanParam != null && !wanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(wanParam));
-            if (!unsafeCleartextEndpoint && !extraLanUrlsCsv.isEmpty()) {
-                for (String candidate : extraLanUrlsCsv.split(",")) {
-                    if (!BridgeUrlPolicy.isAllowed(candidate)) {
-                        unsafeCleartextEndpoint = true;
-                        break;
-                    }
-                }
-            }
+            boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base);
             if (unsafeCleartextEndpoint) {
                 Toast.makeText(this,
                         "For safety, HTTP pairing is limited to private LAN IPs; public endpoints must use HTTPS.",

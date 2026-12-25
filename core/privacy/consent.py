@@ -33,6 +33,10 @@ PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
         "privacy_cloud_vision_enabled",
         "Allow visual data to be sent to the configured AI provider",
     ),
+    "cloud_project_documents": (
+        "privacy_cloud_project_documents_enabled",
+        "Allow attached project documents to be processed by the configured AI provider",
+    ),
     "cloud_memory": (
         "privacy_cloud_memory_enabled",
         "Allow selected conversation and saved-memory text in provider prompts, automatic extraction, and semantic embeddings",
@@ -60,6 +64,7 @@ PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
 CAPABILITY_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "screen_process": ("screen", "cloud_vision"),
     "camera_vision": ("camera", "cloud_vision"),
+    "project_document_processing": ("cloud_project_documents",),
     "vision_gesture": ("camera",),
     "wake_word": ("microphone",),
     "voice_identity": ("microphone",),

@@ -236,9 +236,15 @@ class SettingsDialogStandardTest(unittest.TestCase):
         b = self.src.index("def _settings_pick_lang(")
         return self.src[a:b]
 
-    def test_dialog_is_projects_sized(self):
-        # v1.5.0 work order: Settings window = Projects size (900x600)
-        self.assertIn("w, h = 900, 600", self._settings_fn())
+    def test_dialog_is_responsive_and_larger_than_the_legacy_fixed_window(self):
+        fn = self._settings_fn()
+        self.assertIn("win.resizable(True, True)", fn)
+        self.assertIn("screen_w * 0.88", fn)
+        self.assertIn("screen_h * 0.88", fn)
+        self.assertIn("max(1024", fn)
+        self.assertIn("max(720", fn)
+        self.assertIn("win.minsize", fn)
+        self.assertIn('win.geometry(f"{w}x{h}+', fn)
 
     def test_appearance_motion_row_removed(self):
         # v1.5.0 work order: Appearance section removed from Settings
@@ -246,13 +252,15 @@ class SettingsDialogStandardTest(unittest.TestCase):
         self.assertNotIn("Live visual motion", fn)
         self.assertNotIn("_motion_var", fn)
 
-    def test_dialog_has_no_scroll(self):
-        # v1.5.1 work order: NO scroll system — fixed 900x600 page
+    def test_tabs_scroll_and_fullscreen_controls_are_available(self):
         fn = self._settings_fn()
-        self.assertNotIn("tk.Canvas(holder", fn)
-        self.assertNotIn("Scrollbar(holder", fn)
-        self.assertNotIn("_settings_wheel", fn)
-        self.assertIn('win.resizable(False, False)', fn)
+        self.assertIn("def _scrollable_tab_content()", fn)
+        self.assertIn("tk.Canvas(shell", fn)
+        self.assertIn("tk.Scrollbar(shell", fn)
+        self.assertIn("canvas.configure(yscrollcommand=vbar.set)", fn)
+        self.assertIn("def _toggle_settings_maximize()", fn)
+        self.assertIn('win.attributes("-fullscreen", True)', fn)
+        self.assertIn('win.bind("<Escape>", _settings_escape', fn)
 
     def test_desc_fonts_readable(self):
         fn = self._settings_fn()

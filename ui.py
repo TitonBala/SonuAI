@@ -1953,6 +1953,278 @@ class SonuAIUI:
                           font=("Consolas", 9))
         ws_val.pack(anchor="w", pady=(2, 8))
 
+        # v2.7.7 Project Charter: visible draft/status, registered attachments,
+        # revision-pinned approval, edit, reject, and local blueprint access.
+        charter_status = str(it.get("charter_status") or "not_started").lower()
+        charter_box = tk.Frame(inner, bg="#121f2d", highlightthickness=1,
+                               highlightbackground=col["mid"], padx=10, pady=8)
+        charter_box.pack(fill="x", pady=(0, 10))
+        tk.Label(charter_box, text="PROJECT CHARTER · USER APPROVAL GATE",
+                 bg="#121f2d", fg=col["pri"], font=("Consolas", 8, "bold"),
+                 anchor="w").pack(fill="x")
+        charter_revision = int(it.get("charter_revision") or 0)
+        charter_state_color = "#34d399" if charter_status == "approved" else "#fbbf24" if charter_status == "draft" else "#f87171" if charter_status in {"stale", "failed", "rejected"} else col["dim"]
+        tk.Label(charter_box,
+                 text=f"Status: {charter_status.upper()}  ·  Revision: {charter_revision or '—'}" + ("  ·  APPROVED REVISION MATCHES" if charter_status == "approved" and int(it.get("charter_approved_revision") or 0) == charter_revision else ""),
+                 bg="#121f2d", fg=charter_state_color,
+                 font=("Consolas", 8, "bold"), anchor="w").pack(fill="x", pady=(3, 4))
+        if it.get("charter_error"):
+            tk.Label(charter_box, text=str(it.get("charter_error"))[:420],
+                     bg="#121f2d", fg="#fbbf24", wraplength=500,
+                     justify="left", font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 4))
+
+        def _current_charter():
+            try:
+                charter_ws = mod.resolve_workspace_path(it.get("workspace") or "", it.get("title", ""))
+                from core.studio.project_charter import load_project_charter
+                return charter_ws, load_project_charter(charter_ws, str(it.get("charter_path") or ""))
+            except Exception:
+                return None, None
+
+        charter_ws, charter_doc = _current_charter()
+        if isinstance(charter_doc, dict):
+            summary_lines = [
+                f"Title: {charter_doc.get('refined_title') or charter_doc.get('original_title') or it.get('title', '')}",
+                f"Goal: {charter_doc.get('project_goal') or 'Not specified'}",
+                "Deliverables: " + "; ".join(str(x) for x in charter_doc.get("required_deliverables", [])[:6]),
+                "Acceptance: " + "; ".join(str(x) for x in charter_doc.get("acceptance_criteria", [])[:5]),
+                "Citations: " + (", ".join(
+                    f"{x.get('filename', 'reference')} p.{x.get('page_number')}"
+                    for x in charter_doc.get("source_citations", [])
+                    if isinstance(x, dict) and x.get("page_number") is not None
+                ) or "none recorded"),
+            ]
+            tk.Label(charter_box, text="\n".join(summary_lines), bg="#121f2d",
+                     fg=col["text"], wraplength=500, justify="left",
+                     font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 6))
+        attachment_rows = it.get("project_attachments") or []
+        if isinstance(attachment_rows, list) and attachment_rows:
+            shown_rows = [x for x in attachment_rows if isinstance(x, dict)][-6:]
+            tk.Label(charter_box,
+                     text="Attachments: " + " · ".join(
+                         f"{str(x.get('display_name') or x.get('kind') or 'file')} [{str(x.get('status') or 'unknown')}]"
+                         for x in shown_rows
+                     ), bg="#121f2d", fg=col["dim"], wraplength=500,
+                     justify="left", font=("Segoe UI", 7)).pack(anchor="w", pady=(0, 6))
+
+        charter_btns = tk.Frame(charter_box, bg="#121f2d")
+        charter_btns.pack(anchor="w", fill="x")
+
+        def _open_charter_pdf():
+            ws_now, doc_now = _current_charter()
+            if not ws_now or not isinstance(doc_now, dict):
+                _plog("ℹ️ No current Charter PDF is available.")
+                return
+            raw_rel = str(doc_now.get("blueprint_pdf_path") or "")
+            try:
+                pdf_path = (ws_now / raw_rel).resolve()
+                pdf_path.relative_to(ws_now.resolve())
+                if not pdf_path.is_file():
+                    raise FileNotFoundError(pdf_path)
+                if hasattr(self._proj_os, "startfile"):
+                    self._proj_os.startfile(str(pdf_path))
+                else:
+                    import webbrowser
+                    webbrowser.open(pdf_path.as_uri())
+                _plog(f"📄 Opened Charter Blueprint PDF v{charter_revision}: {pdf_path.name}")
+            except Exception as exc:
+                _plog(f"❌ Could not open Charter PDF: {type(exc).__name__}: {exc}")
+
+        def _refresh_charter():
+            it["charter_required"] = True
+            it["schema_version"] = max(2, int(it.get("schema_version") or 1))
+            try:
+                result = mod.prepare_project_charter(it["id"], ui=self, wait=False)
+                if result.get("clarification_required"):
+                    _plog("❓ " + str(result.get("error") or "Clarification required."))
+                elif result.get("charter_approval_required"):
+                    _plog("🛑 Review the current Charter draft; product agents remain inactive.")
+                else:
+                    _plog("🧭 Charter draft preparation started; no product build was launched.")
+            except Exception as exc:
+                _plog(f"❌ Charter preparation failed: {type(exc).__name__}: {exc}")
+            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+
+        def _decide_charter(decision: str):
+            from tkinter import messagebox
+            verb = "approve" if decision == "approved" else "reject"
+            if not messagebox.askyesno(
+                "Confirm Project Charter decision",
+                f"{verb.title()} exactly Charter revision {charter_revision} for '{it.get('title', 'Project')}'?\n\n"
+                "Approval allows product agents to start only within this approved scope.",
+                parent=self._proj_win,
+            ):
+                return
+            try:
+                mod.decide_project_charter(it["id"], charter_revision, decision, actor="user_ui")
+                _plog(f"✅ Charter revision {charter_revision} {decision}." if decision == "approved" else f"⛔ Charter revision {charter_revision} rejected.")
+                self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+            except Exception as exc:
+                messagebox.showerror("Charter decision failed", str(exc), parent=self._proj_win)
+
+        def _edit_charter():
+            ws_now, doc_now = _current_charter()
+            if not isinstance(doc_now, dict):
+                _plog("❌ Current Charter draft could not be loaded.")
+                return
+            win = tk.Toplevel(self._proj_win)
+            win.title(f"Edit Project Charter v{charter_revision}")
+            win.configure(bg=col["panel"])
+            win.geometry("720x760")
+            win.transient(self._proj_win)
+            win.grab_set()
+            body = tk.Frame(win, bg=col["panel"])
+            body.pack(fill="both", expand=True, padx=16, pady=12)
+            tk.Label(body, text=f"EDIT DRAFT CHARTER · REVISION {charter_revision}",
+                     bg=col["panel"], fg=col["pri"], font=("Consolas", 10, "bold")).pack(anchor="w")
+            tk.Label(body, text="Saving creates a new draft revision; citations and original inputs remain unchanged.",
+                     bg=col["panel"], fg=col["dim"], wraplength=670, justify="left",
+                     font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 8))
+            editors = {}
+            fields = (
+                ("refined_title", "Refined title", "single"),
+                ("refined_introduction", "Refined introduction", "multi"),
+                ("project_goal", "Project goal", "multi"),
+                ("target_audience", "Target audience", "single"),
+                ("in_scope", "In scope (one item per line)", "list"),
+                ("out_of_scope", "Out of scope (one item per line)", "list"),
+                ("required_deliverables", "Required deliverables (one item per line)", "list"),
+                ("acceptance_criteria", "Acceptance criteria (one item per line)", "list"),
+                ("open_questions", "Open questions (one item per line)", "list"),
+            )
+            for key, label_text, kind in fields:
+                tk.Label(body, text=label_text, bg=col["panel"], fg=col["dim"],
+                         font=("Consolas", 8, "bold")).pack(anchor="w", pady=(4, 1))
+                if kind == "single":
+                    widget = tk.Entry(body, bg=col["input"], fg=col["text"], relief="flat",
+                                      insertbackground=col["text"], font=("Segoe UI", 9))
+                    widget.insert(0, str(doc_now.get(key) or ""))
+                    widget.pack(fill="x", ipady=4)
+                else:
+                    widget = tk.Text(body, height=3 if kind == "multi" else 2,
+                                     bg=col["input"], fg=col["text"], relief="flat",
+                                     insertbackground=col["text"], wrap="word", font=("Segoe UI", 8))
+                    value = doc_now.get(key) or []
+                    widget.insert("1.0", "\n".join(str(x) for x in value) if isinstance(value, list) else str(value))
+                    widget.pack(fill="x")
+                editors[key] = (widget, kind)
+
+            def _save_charter_edits():
+                updates = {}
+                for key, (widget, kind) in editors.items():
+                    if kind == "single":
+                        updates[key] = widget.get()
+                    elif kind == "multi":
+                        updates[key] = widget.get("1.0", "end-1c")
+                    else:
+                        updates[key] = widget.get("1.0", "end-1c").splitlines()
+                try:
+                    mod.edit_project_charter(it["id"], charter_revision, updates)
+                    win.destroy()
+                    _plog(f"✎ Charter edits saved as a new draft revision after v{charter_revision}.")
+                    self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+                except Exception as exc:
+                    from tkinter import messagebox
+                    messagebox.showerror("Could not save Charter draft", str(exc), parent=win)
+
+            tk.Button(body, text="SAVE AS NEW DRAFT REVISION", command=_save_charter_edits,
+                      bg=col["pri"], fg=col["bg"], relief="flat", padx=10, pady=6,
+                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(10, 0))
+
+        def _charter_button(label, command, bg=None, fg=None):
+            tk.Button(charter_btns, text=label, command=command,
+                      bg=bg or col["input"], fg=fg or col["text"], relief="flat",
+                      borderwidth=0, cursor="hand2", padx=7, pady=4,
+                      activebackground=col["pri"], activeforeground=col["bg"],
+                      font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 5), pady=2)
+
+        if isinstance(charter_doc, dict):
+            _charter_button("OPEN BLUEPRINT PDF", _open_charter_pdf)
+        if charter_status == "draft" and charter_doc:
+            _charter_button("EDIT DRAFT", _edit_charter)
+            _charter_button("APPROVE THIS REVISION", lambda: _decide_charter("approved"), "#14532d", "#86efac")
+            _charter_button("REJECT", lambda: _decide_charter("rejected"), "#3b1620", "#fca5a5")
+        elif charter_status in {"not_started", "stale", "rejected", "failed"} or not charter_doc:
+            _charter_button("PREPARE / REFRESH CHARTER DRAFT", _refresh_charter, col["pri"], col["bg"])
+        elif charter_status == "approved":
+            tk.Label(charter_btns, text="Production agents may start only for this approved revision.",
+                     bg="#121f2d", fg="#86efac", font=("Segoe UI", 8)).pack(side="left", padx=(4, 0))
+
+        # Goal profiles are planned config; ledger status is runtime state. Keep
+        # those concepts visibly distinct and project-scoped across reopen.
+        roster_rows = it.get("agent_goal_roster") or (charter_doc.get("agent_goal_roster") if isinstance(charter_doc, dict) else []) or []
+        ledger_data = None
+        if it.get("charter_status") == "approved" and it.get("workspace"):
+            try:
+                from core.studio.project_agent_store import load_project_ledger
+                ledger_data = load_project_ledger(it["id"], mod.resolve_workspace_path(it.get("workspace") or "", it.get("title", "")))
+            except Exception:
+                ledger_data = None
+        if isinstance(roster_rows, list) and roster_rows:
+            roster_box = tk.Frame(inner, bg="#121f2d", highlightthickness=1,
+                                  highlightbackground=col["mid"], padx=10, pady=8)
+            roster_box.pack(fill="x", pady=(0, 10))
+            tk.Label(roster_box, text="PROJECT AGENT GOALS · PLANNED ≠ RUNNING",
+                     bg="#121f2d", fg="#c084fc", font=("Consolas", 8, "bold"),
+                     anchor="w").pack(fill="x")
+            ledger_agents = ledger_data.get("agents", {}) if isinstance(ledger_data, dict) else {}
+            for profile in roster_rows[:16]:
+                if not isinstance(profile, dict):
+                    continue
+                aid = str(profile.get("agent_id") or "")
+                runtime = ledger_agents.get(aid, {}) if isinstance(ledger_agents, dict) else {}
+                runtime_status = str(runtime.get("status") or "planned / not activated")
+                goal_version = runtime.get("goal_version") or profile.get("goal_version") or 1
+                card = tk.Frame(roster_box, bg=col["panel"], padx=7, pady=5)
+                card.pack(fill="x", pady=(5, 0))
+                tk.Label(card,
+                         text=f"{str(profile.get('display_name') or aid)} · {runtime_status.upper()} · GOAL v{goal_version}",
+                         bg=col["panel"], fg=("#34d399" if runtime_status == "done" else col["acc2"]),
+                         font=("Consolas", 7, "bold"), anchor="w").pack(fill="x")
+                mission = str(runtime.get("long_goal") or profile.get("mission") or "")
+                tk.Label(card, text=mission[:600], bg=col["panel"], fg=col["text"],
+                         wraplength=490, justify="left", font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 0))
+                owned = runtime.get("write_scopes") or profile.get("write_scopes") or []
+                tk.Label(card,
+                         text="Owned write scope: " + (", ".join(str(x) for x in owned) if owned else "read-only / evidence-only"),
+                         bg=col["panel"], fg=col["dim"], wraplength=490,
+                         justify="left", font=("Segoe UI", 7)).pack(anchor="w", pady=(2, 0))
+                if ledger_data and charter_status == "approved" and aid:
+                    def _edit_goal(agent_id=aid, current_goal=mission, current_version=int(goal_version)):
+                        from tkinter import messagebox, simpledialog
+                        new_goal = simpledialog.askstring(
+                            "Edit project agent goal",
+                            f"New long-term goal for {agent_id} (current v{current_version}):",
+                            initialvalue=current_goal,
+                            parent=self._proj_win,
+                        )
+                        if not new_goal or new_goal.strip() == current_goal.strip():
+                            return
+                        if not messagebox.askyesno(
+                            "Approve goal change",
+                            "This creates a new goal version for this project only. Continue?",
+                            parent=self._proj_win,
+                        ):
+                            return
+                        try:
+                            from core.studio.project_agent_store import load_project_ledger, request_goal_change
+                            project_ws = mod.resolve_workspace_path(it.get("workspace") or "", it.get("title", ""))
+                            request_goal_change(it["id"], project_ws, agent_id, new_goal, approved_by_user=True)
+                            latest = load_project_ledger(it["id"], project_ws)
+                            it["agent_goal_roster"] = [
+                                {key: value for key, value in row.items() if key in {"agent_id", "display_name", "domain", "mission", "long_goal", "goal_version", "profile_version", "read_scopes", "write_scopes", "allowed_tools", "prohibited_actions", "owned_artifact_types", "handoff_contract", "memory_scope", "approval_rules"}}
+                                for row in latest.get("agents", {}).values()
+                                if isinstance(row, dict) and row.get("planned", True)
+                            ]
+                            mod.upsert_project(it)
+                            _plog(f"✅ {agent_id} goal updated to v{current_version + 1}; project ledger event saved.")
+                            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+                        except Exception as exc:
+                            messagebox.showerror("Goal change failed", str(exc), parent=self._proj_win)
+                    tk.Button(card, text="EDIT GOAL VERSION", command=_edit_goal,
+                              bg=col["input"], fg=col["pri"], relief="flat",
+                              font=("Segoe UI", 7, "bold"), padx=6, pady=3).pack(anchor="w", pady=(4, 0))
+
         def _sync_scroll_region(_ev=None):
             try:
                 if detail_cv.winfo_exists():
@@ -2031,7 +2303,9 @@ class SonuAIUI:
         def _run():
             if not it.get("workspace"):
                 it["workspace"] = str(mod.resolve_workspace_path("", it.get("title", "")))
-                mod.upsert_project(it)
+            it["charter_required"] = True
+            it["schema_version"] = max(2, int(it.get("schema_version") or 1))
+            mod.upsert_project(it)
             try:
                 rp, rk, _rb, rm = mod._effective_provider(it)
             except Exception:
@@ -2041,7 +2315,11 @@ class SonuAIUI:
                 gem_ready = bool(_ak2.get_all_keys())
             except Exception:
                 gem_ready = False
-            if dom_spec.get("domain") in ("code", "android_apk") and rp != "freellmapi" and not rk and not gem_ready:
+            if (
+                it.get("charter_status") == "approved"
+                and dom_spec.get("domain") in ("code", "android_apk")
+                and rp != "freellmapi" and not rk and not gem_ready
+            ):
                 _plog("❌ No API key saved — open Settings → 5 · Project AI provider "
                       "(or add a free Gemini API key) first.")
                 return
@@ -2052,10 +2330,19 @@ class SonuAIUI:
                 wait=False,
             )
             if build_result.get("clarification_required"):
-                # start_project_build has already surfaced the full question in
-                # chat and this project's log; do not claim the build started.
+                _plog("❓ Charter/domain clarification required: " + str(build_result.get("error") or build_result.get("clarification") or "confirm the primary deliverable type."))
                 return
-            _plog(f"▶ {dom_spec['team_name']} started — Strict Domain Isolation active")
+            if build_result.get("charter_approval_required"):
+                _plog(
+                    f"🛑 Build blocked: review Charter draft v{build_result.get('charter_revision')} "
+                    "and explicitly approve that exact revision."
+                )
+                self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+                return
+            if build_result.get("started"):
+                _plog("🧭 Chief Researcher is preparing a Charter draft only; product agents will remain inactive until approval.")
+                return
+            _plog(f"▶ {dom_spec['team_name']} started — approved Charter gate passed")
 
         def _open_deliverable():
             ok_l, msg_l = mod.launch_project_app(dict(it), ui=self)
@@ -2380,6 +2667,8 @@ class SonuAIUI:
                 "app_type": rec.get("app_type", ""),
                 "project_kind": p_kind_var.get(),
                 "linked_project_id": rec.get("linked_project_id", ""),
+                "charter_required": True,
+                "schema_version": 2,
             }
             self._proj_items = mod.upsert_project(new)
             titles = [x["id"] for x in self._proj_items]
@@ -3703,7 +3992,7 @@ class SonuAIUI:
                              daemon=True).start()
 
     def _open_settings(self, initial_tab: str = "general"):
-        """Settings dialog: General/AI keys + Telegram Bot + Connected Apps (900x600)."""
+        """Open a resizable, scrollable Settings workspace with maximize/full-screen controls."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_settings, initial_tab)
             return
@@ -3724,16 +4013,19 @@ class SonuAIUI:
         win.title("Sonu AI Agent \u2014 Settings")
         _apply_window_identity(win, win.title())
         win.configure(bg=col["bg"])
-        win.resizable(False, False)
-        w, h = 900, 600      # v1.5.0: same page size as Projects
-        win.geometry(f"{w}x{h}+{max(20, self.W // 2 - w // 2)}+"
-                     f"{max(12, self.H // 2 - h // 2)}")
+        win.resizable(True, True)
+        screen_w = max(640, int(win.winfo_screenwidth()))
+        screen_h = max(480, int(win.winfo_screenheight()))
+        w = min(1400, max(1024, int(screen_w * 0.88)), screen_w - 32)
+        h = min(900, max(720, int(screen_h * 0.88)), screen_h - 48)
+        win.minsize(min(760, w), min(520, h))
+        win.geometry(f"{w}x{h}+{max(12, (screen_w - w) // 2)}+{max(12, (screen_h - h) // 2)}")
         try:
             win.transient(self.root)
         except Exception:
             pass
 
-        # ── 900×600 fixed page — two columns, NO scrollbar (v1.6.0) ──
+        # Responsive Settings page; content tabs can scroll and the window can maximize/full-screen.
         head = tk.Frame(win, bg=col["bg"])
         head.pack(fill="x", padx=16, pady=(6, 1))
         tk.Label(head, text="SETTINGS", bg=col["bg"], fg=col["pri"],
@@ -3819,8 +4111,128 @@ class SonuAIUI:
                   font=("Segoe UI", 9, "bold"), cursor="hand2",
                   padx=18, pady=2).pack(side="right")
 
+        view_controls = tk.Frame(drow, bg=col["bg"])
+        view_controls.pack(side="right", padx=(0, 8))
+        fullscreen_state = {"on": False, "geometry": "", "was_zoomed": False}
+
+        def _toggle_settings_maximize():
+            try:
+                win.state("normal" if str(win.state()) == "zoomed" else "zoomed")
+            except Exception:
+                try:
+                    win.attributes("-zoomed", not bool(win.attributes("-zoomed")))
+                except Exception:
+                    pass
+
+        def _toggle_settings_fullscreen():
+            try:
+                if fullscreen_state["on"]:
+                    win.attributes("-fullscreen", False)
+                    if fullscreen_state["was_zoomed"]:
+                        win.state("zoomed")
+                    elif fullscreen_state["geometry"]:
+                        win.geometry(fullscreen_state["geometry"])
+                    fullscreen_state["on"] = False
+                    fullscreen_btn.configure(text="⛶ Full screen")
+                else:
+                    fullscreen_state["geometry"] = win.geometry()
+                    fullscreen_state["was_zoomed"] = str(win.state()) == "zoomed"
+                    win.attributes("-fullscreen", True)
+                    fullscreen_state["on"] = True
+                    fullscreen_btn.configure(text="↙ Exit full screen")
+            except Exception:
+                pass
+
+        def _settings_escape(_event=None):
+            if fullscreen_state["on"]:
+                _toggle_settings_fullscreen()
+                return "break"
+            return None
+
+        tk.Button(view_controls, text="□ Maximize / restore",
+                  command=_toggle_settings_maximize, bg=col["input"],
+                  fg=col["text"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  highlightthickness=1, highlightbackground=col["mid"],
+                  font=("Segoe UI", 8, "bold"), cursor="hand2",
+                  padx=9, pady=2).pack(side="left", padx=(0, 5))
+        fullscreen_btn = tk.Button(view_controls, text="⛶ Full screen",
+                  command=_toggle_settings_fullscreen, bg=col["input"],
+                  fg=col["text"], activebackground=col["pri"],
+                  activeforeground=col["bg"], relief="flat", borderwidth=0,
+                  highlightthickness=1, highlightbackground=col["mid"],
+                  font=("Segoe UI", 8, "bold"), cursor="hand2",
+                  padx=9, pady=2)
+        fullscreen_btn.pack(side="left")
+        win.bind("<Escape>", _settings_escape, add="+")
+
         body = tk.Frame(win, bg=col["bg"])
         body.pack(fill="both", expand=True)
+
+        def _scrollable_tab_content():
+            shell = tk.Frame(body, bg=col["bg"])
+            shell.pack(fill="both", expand=True)
+            canvas = tk.Canvas(shell, bg=col["bg"], highlightthickness=0, borderwidth=0)
+            vbar = tk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+            content = tk.Frame(canvas, bg=col["bg"])
+            window_id = canvas.create_window((0, 0), window=content, anchor="nw")
+            canvas.configure(yscrollcommand=vbar.set)
+            canvas.pack(side="left", fill="both", expand=True)
+            vbar.pack(side="right", fill="y")
+
+            def _sync_scroll(_event=None):
+                try:
+                    canvas.configure(scrollregion=canvas.bbox("all"))
+                except Exception:
+                    pass
+
+            def _sync_width(event):
+                try:
+                    canvas.itemconfigure(window_id, width=event.width)
+                except Exception:
+                    pass
+
+            def _wheel(event):
+                try:
+                    if getattr(event, "num", None) == 4:
+                        delta = -1
+                    elif getattr(event, "num", None) == 5:
+                        delta = 1
+                    else:
+                        delta = -int(float(getattr(event, "delta", 0)) / 120)
+                        if delta == 0 and getattr(event, "delta", 0):
+                            delta = -1 if event.delta > 0 else 1
+                    canvas.yview_scroll(delta, "units")
+                    return "break"
+                except Exception:
+                    return None
+
+            scroll_tag = f"SonuSettingsScroll{id(canvas)}"
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.bind_class(scroll_tag, sequence, _wheel)
+
+            def _tag_descendants(widget):
+                try:
+                    tags = widget.bindtags()
+                    if scroll_tag not in tags:
+                        widget.bindtags((scroll_tag, *tags))
+                    for child in widget.winfo_children():
+                        _tag_descendants(child)
+                except Exception:
+                    pass
+
+            def _cleanup(event):
+                if event.widget is canvas:
+                    for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                        try:
+                            canvas.unbind_class(scroll_tag, sequence)
+                        except Exception:
+                            pass
+
+            content.bind("<Configure>", _sync_scroll)
+            canvas.bind("<Configure>", _sync_width)
+            canvas.bind("<Destroy>", _cleanup, add="+")
+            return content, _tag_descendants
 
         def _switch_tab(tab_name: str):
             for ch in body.winfo_children():
@@ -3838,24 +4250,27 @@ class SonuAIUI:
                     bg=col["pri"] if on else col["input"],
                     fg="#120b14" if on else col["text"],
                 )
-            if tname == "telegram":
-                self._build_settings_telegram_tab(body)
-            elif tname == "apps":
+            if tname == "apps":
                 self._build_settings_apps_tab(body)
-            elif tname == "privacy":
-                self._build_settings_privacy_tab(body)
             else:
-                _build_general_tab()
+                tab_content, tag_scroll_widgets = _scrollable_tab_content()
+                if tname == "telegram":
+                    self._build_settings_telegram_tab(tab_content)
+                elif tname == "privacy":
+                    self._build_settings_privacy_tab(tab_content)
+                else:
+                    _build_general_tab(tab_content)
+                tag_scroll_widgets(tab_content)
 
         self._settings_switch_tab = _switch_tab
 
-        def _build_general_tab():
-            body.columnconfigure(0, weight=1, uniform="scol")
-            body.columnconfigure(1, weight=1, uniform="scol")
-            body.rowconfigure(0, weight=1)
-            left_col = tk.Frame(body, bg=col["bg"])
+        def _build_general_tab(tab_body):
+            tab_body.columnconfigure(0, weight=1, uniform="scol")
+            tab_body.columnconfigure(1, weight=1, uniform="scol")
+            tab_body.rowconfigure(0, weight=1)
+            left_col = tk.Frame(tab_body, bg=col["bg"])
             left_col.grid(row=0, column=0, sticky="nsew", padx=(16, 7))
-            right_col = tk.Frame(body, bg=col["bg"])
+            right_col = tk.Frame(tab_body, bg=col["bg"])
             right_col.grid(row=0, column=1, sticky="nsew", padx=(7, 16))
             self._populate_general_settings(left_col, right_col)
 
@@ -4568,6 +4983,57 @@ class SonuAIUI:
         _toggle(capture, "camera",
                 "PC and paired-phone cameras, including local gesture/preview actions.")
 
+        source_box = _section(left, "Visual input source · pin only, not permission")
+        try:
+            import user_profile as _vision_up
+            _vision_profile = _vision_up.get_profile()
+        except Exception:
+            _vision_up = None
+            _vision_profile = {}
+        self._vision_source_vars = {}
+
+        def _source_selector(parent, label, key, choices, fallback):
+            row = tk.Frame(parent, bg=col["panel"])
+            row.pack(fill="x", padx=10, pady=(1, 4))
+            tk.Label(row, text=label, bg=col["panel"], fg=col["text"],
+                     font=("Segoe UI", 9), width=12, anchor="w").pack(side="left")
+            selected = str(_vision_profile.get(key) or fallback)
+            if selected not in choices:
+                selected = fallback
+            var = tk.StringVar(master=self.root, value=selected)
+            self._vision_source_vars[key] = var
+            menu = tk.OptionMenu(
+                row, var, *choices,
+                command=lambda value, _key=key: self._settings_save_vision_source(_key, value),
+            )
+            menu.configure(
+                bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
+                activeforeground=col["bg"], relief="flat", borderwidth=0,
+                highlightthickness=1, highlightbackground=col["mid"],
+                font=("Segoe UI", 8, "bold"), width=21, anchor="w",
+            )
+            try:
+                menu["menu"].configure(
+                    bg=col["input"], fg=col["text"], activebackground=col["pri"],
+                    activeforeground=col["bg"], font=("Segoe UI", 9),
+                )
+            except Exception:
+                pass
+            menu.pack(side="left", fill="x", expand=True)
+
+        _source_selector(source_box, "Screen", "vision_screen_source",
+                         ("desktop", "mobile_screen"), "desktop")
+        _source_selector(source_box, "Camera", "vision_camera_source",
+                         ("webcam", "mobile_camera_front", "mobile_camera_back"), "webcam")
+        _source_selector(source_box, "Live feed", "vision_live_source",
+                         ("off", "screen", "camera"), "off")
+        tk.Label(
+            source_box,
+            text="Phone input needs its own local Screen Share or camera toggle. Live feed defaults OFF; one-shot inspection still requires an explicit request and the separate capture + Cloud vision opt-ins.",
+            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
+            wraplength=360, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 6))
+
         collection = _section(left, "Local memory and local data collection")
         _toggle(collection, "memory",
                 "Local mobile-screen observations and automatic memory capture. Conversation fact extraction also requires the separate Cloud memory opt-in; explicit save/forget requests remain available.")
@@ -4579,6 +5045,8 @@ class SonuAIUI:
         transmission = _section(right, "Cloud processing and proactive behavior")
         _toggle(transmission, "cloud_vision",
                 "Allows screen/camera images to be sent to the configured AI provider for visual analysis.")
+        _toggle(transmission, "cloud_project_documents",
+                "Separate, default-OFF approval for attached project PDF/DOCX/reference contents to enter Project Studio provider prompts. Local PDF extraction remains on-device; disabling this blocks project builds that need those attachments.")
         _toggle(transmission, "cloud_memory",
                 "Allows saved facts, mobile observations, and selected conversation text to enter provider prompts or be sent for automatic extraction/semantic embeddings. OFF keeps persistent memory local and blocks cloud-assisted recall; separate from image consent.")
         _toggle(transmission, "proactive",
@@ -4612,6 +5080,51 @@ class SonuAIUI:
         self._privacy_save_status.pack(side="right")
         self._refresh_privacy_status()
 
+    def _settings_save_vision_source(self, key, value):
+        """Persist an explicit visual-source pin without granting capture consent."""
+        try:
+            import user_profile as _up
+            choices_by_key = {
+                "vision_screen_source": set(_up.SCREEN_SOURCE_CHOICES),
+                "vision_camera_source": set(_up.CAMERA_SOURCE_CHOICES),
+                "vision_live_source": set(_up.LIVE_SOURCE_CHOICES),
+            }
+            if key not in choices_by_key or value not in choices_by_key[key]:
+                return
+            current = _up.get_profile()
+            updates = {key: value}
+            if key == "vision_screen_source" and current.get(key, "desktop") != value:
+                updates["vision_screen_device_id"] = ""
+            if key == "vision_camera_source" and current.get(key, "webcam") != value:
+                updates["vision_camera_device_id"] = ""
+                updates["vision_camera_index"] = None
+                try:
+                    from actions.vision_gesture import _service as _vision_service
+                    if _vision_service.is_running:
+                        _vision_service.stop()
+                except Exception:
+                    pass
+                try:
+                    from core.vision.camera_broker import reset_camera_pin_cache
+                    reset_camera_pin_cache()
+                except Exception:
+                    pass
+            _up.save_profile(updates)
+            persisted = _up.get_profile()
+            if any(persisted.get(field) != saved for field, saved in updates.items()):
+                raise RuntimeError("source preference could not be verified")
+            self._refresh_privacy_status()
+            try:
+                self.write_log("SYS: Vision source pin saved; no capture consent was changed.")
+            except Exception:
+                pass
+        except Exception as exc:
+            print(f"[UI] visual source save failed: {type(exc).__name__}")
+            try:
+                self._refresh_privacy_status()
+            except Exception:
+                pass
+
     def _refresh_privacy_status(self):
         """Refresh the visible consent/session summary without exposing notification contents."""
         label = getattr(self, "_privacy_live_status", None)
@@ -4631,10 +5144,26 @@ class SonuAIUI:
             except Exception:
                 pass
             onoff = lambda key: "ON" if prefs.get(key, False) else "OFF"
+            vision_line = "Visual source status unavailable; no devices were probed."
+            try:
+                from core.vision.diagnostics import vision_status_snapshot
+                visual = vision_status_snapshot()
+                screen_v = visual.get("screen", {})
+                camera_v = visual.get("camera", {})
+                screen_name = str(screen_v.get("source_name") or "unknown")
+                camera_name = str(camera_v.get("source_name") or "unknown")
+                vision_line = (
+                    f"Vision: {screen_name} ({screen_v.get('state', 'unknown')}) · "
+                    f"{camera_name} ({camera_v.get('state', 'unknown')}) · "
+                    f"live feed {visual.get('live_source', 'off')} · no capture started."
+                )
+            except Exception:
+                pass
             text = (
-                f"Agent {agent} · session {session} · mobile bridge {mobile}\\n"
-                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')} · cloud memory {onoff('cloud_memory')}\\n"
-                f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}"
+                f"Agent {agent} · session {session} · mobile bridge {mobile}\n"
+                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')} · project docs {onoff('cloud_project_documents')} · cloud memory {onoff('cloud_memory')}\n"
+                f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}\n"
+                f"{vision_line}"
             )
             label.configure(text=text)
         except Exception:
@@ -5492,7 +6021,7 @@ class SonuAIUI:
 
         tk.Label(
             c_mob,
-            text="One-time pairing. For a phone on cellular or another network, first enable Anywhere Internet Mode and wait for the HTTPS tunnel; LAN-only pairing needs the same local network. This does not enable screen, camera, or microphone capture.",
+            text="One-time pairing with one QR. Enable Any Network here or when scanning to use a secure HTTPS route over mobile data or a different Wi-Fi; without it, pairing is LAN-only. This does not enable screen, camera, or microphone capture.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 4))
@@ -6020,9 +6549,7 @@ class SonuAIUI:
         self._safe_ui(_u)
 
     def open_mobile_connect_modal(self):
-        """Live SONU AI Mobile Connect QR Code Pairing & 1-to-1 Device Lock Modal (`v2.5.3`):
-        Displays a scannable ISO-18004 QR Code for first-time pairing, then permanently binds
-        to that single phone (1-to-1 Device Lock) with automatic zero-scan reconnection."""
+        """Show one QR for the authenticated phone bridge, with optional cross-network HTTPS routing."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self.open_mobile_connect_modal)
             return
@@ -6036,9 +6563,32 @@ class SonuAIUI:
             except Exception:
                 pass
 
+        from core.mobile.mobile_bridge import get_mobile_bridge
+        bridge = get_mobile_bridge()
+        try:
+            bridge.start()
+            initial_mobile_snapshot = bridge.get_status_snapshot()
+        except Exception:
+            initial_mobile_snapshot = {}
+        initial_remote_mode = bool(initial_mobile_snapshot.get("anywhere_internet_mode"))
+        remote_pending = {"value": False}
+        if (
+            not initial_remote_mode
+            and not bool(initial_mobile_snapshot.get("anywhere_internet_mode_user_opt_in"))
+        ):
+            try:
+                from tkinter import messagebox
+                remote_pending["value"] = bool(messagebox.askyesno(
+                    "One QR · any network",
+                    "To let this one QR connect when your phone is on mobile data or a different Wi-Fi, SonuAI can open an authenticated HTTPS tunnel to this PC. This exposes the paired bridge to the internet; screen, camera, and microphone capture still require separate consent. Enable cross-network pairing?",
+                    parent=self.root,
+                ))
+            except Exception:
+                remote_pending["value"] = False
+
         qwin = tk.Toplevel(self.root)
         self._mob_qr_win = qwin
-        qwin.title("SONU AI \u2014 Mobile Connect (1-to-1 Device Bond)")
+        qwin.title("SONU AI \u2014 Mobile Connect (One QR · Any Network)")
         _apply_window_identity(qwin, qwin.title())
         qwin.configure(bg=col["bg"])
         qwin.resizable(False, False)
@@ -6052,8 +6602,8 @@ class SonuAIUI:
         tk.Label(
             qwin,
             text=(
-                "Scan once to pair your phone. A cellular/remote scan requires Anywhere Internet Mode and an HTTPS route marked READY; LAN-only pairing needs the same local network.\n"
-                "Reconnect works while the PC, internet connection, and selected route are available. Capture permissions stay separate."
+                "One QR pairs the phone. When the secure HTTPS route is READY, it works over mobile data or any Wi-Fi; without that route, only the same local network can connect.\n"
+                "Reconnect needs the PC and internet to stay available. Screen, camera, and microphone capture still require separate consent."
             ),
             bg=col["bg"], fg=col["text"], font=("Segoe UI", 9),
             wraplength=435, justify="center",
@@ -6085,12 +6635,11 @@ class SonuAIUI:
         def _render_current_qr():
             try:
                 import io as _io
-                from core.mobile.mobile_bridge import get_mobile_bridge
                 mb = get_mobile_bridge()
                 mb.start()
                 snap_now = mb.get_status_snapshot()
                 wan_now = str(snap_now.get("wan_url") or "")
-                internet_mode_now = bool(snap_now.get("anywhere_internet_mode", False))
+                internet_mode_now = bool(snap_now.get("anywhere_internet_mode", False)) or bool(remote_pending["value"])
                 last_qr_wan["wan"] = wan_now
                 last_qr_wan["internet_mode"] = internet_mode_now
                 if internet_mode_now and not wan_now:
@@ -6101,7 +6650,7 @@ class SonuAIUI:
                     )
                     url_lbl.configure(text="")
                     st_lbl.configure(
-                        text="Internet Mode is enabled, but the secure remote route is not ready yet. This window will show the remote QR when it is live.",
+                        text="Waiting for the secure HTTPS route. The single QR will appear only when the cross-network address is ready.",
                         fg=col["acc2"],
                     )
                     return
@@ -6120,7 +6669,7 @@ class SonuAIUI:
                     )
                 else:
                     st_lbl.configure(
-                        text="LAN QR ready · the phone must be on the same local network. Enable Anywhere Internet Mode for cellular pairing.",
+                        text="LAN-only QR · the phone must be on the same local network. Enable Any Network for the HTTPS route.",
                         fg=col["acc2"],
                     )
             except Exception as _qe:
@@ -6137,7 +6686,19 @@ class SonuAIUI:
                 from core.mobile.mobile_bridge import get_mobile_bridge
                 snap = get_mobile_bridge().get_status_snapshot()
                 cur_wan = str(snap.get("wan_url") or "")
-                cur_remote_mode = bool(snap.get("anywhere_internet_mode", False))
+                if snap.get("anywhere_internet_mode"):
+                    remote_pending["value"] = False
+                cur_remote_mode = bool(snap.get("anywhere_internet_mode", False)) or bool(remote_pending["value"])
+                remote_button = remote_btn_ref.get("button")
+                if remote_button is not None:
+                    if snap.get("tunnel_active"):
+                        remote_button.configure(text="HTTPS ready", state="disabled")
+                    elif snap.get("anywhere_internet_mode") and str(snap.get("tunnel_provider") or "") == "lan_and_stun":
+                        remote_button.configure(text="Retry HTTPS", state="normal")
+                    elif cur_remote_mode:
+                        remote_button.configure(text="Waiting for HTTPS…", state="disabled")
+                    else:
+                        remote_button.configure(text="Enable Any Network", state="normal")
                 if (cur_wan != last_qr_wan["wan"]
                         or cur_remote_mode != last_qr_wan["internet_mode"]):
                     _render_current_qr()
@@ -6169,7 +6730,7 @@ class SonuAIUI:
                     if snap.get("tunnel_active"):
                         route_hint = " · HTTPS remote route READY (Wi-Fi / mobile data)"
                     elif snap.get("anywhere_internet_mode") and str(snap.get("tunnel_provider") or "") == "lan_and_stun":
-                        route_hint = " · Internet tunnel unavailable; LAN only"
+                        route_hint = " · HTTPS tunnel unavailable; cross-network QR withheld"
                     elif snap.get("anywhere_internet_mode"):
                         route_hint = " · secure internet tunnel starting"
                     else:
@@ -6195,19 +6756,80 @@ class SonuAIUI:
         qwin.protocol("WM_DELETE_WINDOW", _close_mob_qr)
 
         brow = tk.Frame(qwin, bg=col["bg"])
-        brow.pack(fill="x", padx=24, pady=(6, 10))
+        brow.pack(fill="x", padx=16, pady=(6, 10))
+        remote_btn_ref = {"button": None}
+
+        def _start_cross_network_pairing(already_confirmed=False):
+            if not already_confirmed:
+                try:
+                    from tkinter import messagebox
+                    confirmed = messagebox.askyesno(
+                        "Enable Any Network pairing",
+                        "Start an authenticated HTTPS tunnel so this single QR works over mobile data and different Wi-Fi networks? The PC bridge becomes internet-reachable; capture permissions remain separate.",
+                        parent=qwin,
+                    )
+                except Exception:
+                    confirmed = False
+                if not confirmed:
+                    return
+            remote_pending["value"] = True
+            last_qr_wan["internet_mode"] = True
+            qr_box.configure(image="", text="Waiting for HTTPS tunnel…", width=36, height=14, fg=col["acc2"])
+            url_lbl.configure(text="")
+            st_lbl.configure(text="Starting the authenticated cross-network route; the one QR will appear when ready.", fg=col["acc2"])
+            button = remote_btn_ref.get("button")
+            if button is not None:
+                try:
+                    button.configure(text="Starting…", state="disabled")
+                except Exception:
+                    pass
+
+            def _enable_remote_worker():
+                error = ""
+                result = {}
+                try:
+                    result = bridge.set_anywhere_internet_mode(True)
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+
+                def _finish_enable():
+                    if not qwin.winfo_exists():
+                        return
+                    if error:
+                        if button is not None:
+                            button.configure(text="Retry HTTPS", state="normal")
+                        st_lbl.configure(
+                            text=f"Could not start the cross-network route: {error[:180]}. No LAN-only QR was substituted.",
+                            fg=col["red"],
+                        )
+                        return
+                    remote_pending["value"] = False
+                    snap_enabled = result or bridge.get_status_snapshot()
+                    if button is not None:
+                        if snap_enabled.get("tunnel_active"):
+                            button.configure(text="HTTPS ready", state="disabled")
+                        else:
+                            button.configure(text="Waiting for HTTPS…", state="disabled")
+                    _render_current_qr()
+
+                self._safe_ui(_finish_enable)
+
+            threading.Thread(target=_enable_remote_worker, daemon=True, name="SonuMobileAnyNetworkPairing").start()
 
         def _copy_pair_url():
             try:
-                from core.mobile.mobile_bridge import get_mobile_bridge
-                u = get_mobile_bridge().get_pairing_url()
+                if remote_pending["value"]:
+                    st_lbl.configure(text="The universal HTTPS address is not ready yet; no link was copied.", fg=col["acc2"])
+                    return
+                u = bridge.get_pairing_url()
                 self.root.clipboard_clear()
                 self.root.clipboard_append(u)
-                st_lbl.configure(text="Pairing Link copied. Keep it private.", fg=col["green"])
+                st_lbl.configure(text="Pairing link copied. Keep it private.", fg=col["green"])
             except Exception as exc:
                 st_lbl.configure(text=f"Pairing link unavailable yet: {exc}", fg=col["acc2"])
 
         def _regen_qr():
+
             try:
                 from core.mobile.mobile_bridge import get_mobile_bridge
                 get_mobile_bridge().regenerate_pair_token()
@@ -6224,14 +6846,31 @@ class SonuAIUI:
         tk.Button(
             brow, text="Unbind / New QR", command=_regen_qr,
             bg=col["pri"], fg="#120b14", relief="flat", borderwidth=0,
-            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
-        ).pack(side="left", padx=(8, 0))
+            font=("Segoe UI", 9, "bold"), cursor="hand2", padx=8, pady=5,
+        ).pack(side="left", padx=(6, 0))
+        remote_btn = tk.Button(
+            brow,
+            text=("HTTPS ready" if initial_mobile_snapshot.get("tunnel_active") else "Waiting for HTTPS…")
+                 if initial_remote_mode else "Enable Any Network",
+            command=_start_cross_network_pairing,
+            bg="#0F766E", fg="#FFFFFF", activebackground="#0D9488",
+            activeforeground="#FFFFFF", relief="flat", borderwidth=0,
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=7, pady=5,
+        )
+        remote_btn.pack(side="left", padx=(6, 0))
+        remote_btn_ref["button"] = remote_btn
+        if initial_remote_mode or remote_pending["value"]:
+            remote_btn.configure(state="disabled")
+        if remote_pending["value"]:
+            remote_btn.configure(text="Starting…")
         tk.Button(
             brow, text="Close", command=_close_mob_qr,
             bg=col["input"], fg=col["text"], relief="flat", borderwidth=0,
             highlightthickness=1, highlightbackground=col["mid"],
             font=("Segoe UI", 9), cursor="hand2", padx=14, pady=5,
         ).pack(side="right")
+        if remote_pending["value"]:
+            _start_cross_network_pairing(already_confirmed=True)
 
     def _settings_rerun_wizard(self):
         try:
