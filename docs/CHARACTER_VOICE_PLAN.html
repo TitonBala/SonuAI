@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sonu AI — ক্যারেক্টার ফিমেল ভয়েস সিস্টেম প্ল্যান</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", "Nirmala UI", "Noto Sans Bengali", sans-serif;
+         background: #0b1220; color: #e2e8f0; line-height: 1.7; padding: 28px 18px 60px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { background: linear-gradient(135deg, #2a0f28 0%, #1a0f2e 55%, #0d1a2f 100%);
+           border: 1px solid #4c1d95; border-radius: 16px; padding: 28px 30px; margin-bottom: 26px; }
+  header h1 { font-size: 27px; color: #f472b6; }
+  header p { color: #cbd5e1; margin-top: 8px; font-size: 15px; }
+  .pill { display: inline-block; background: #1e1035; border: 1px solid #7c3aed; color: #ddd6fe;
+          font-size: 12.5px; padding: 3px 12px; border-radius: 999px; margin: 8px 6px 0 0; }
+  .pill.hi { background: #331a08; border-color: #f97316; color: #fed7aa; }
+  .card { background: #101a2e; border: 1px solid #1e2f4d; border-radius: 16px;
+          padding: 26px 28px; margin-bottom: 30px; }
+  .num { display: inline-flex; align-items: center; justify-content: center;
+         width: 34px; height: 34px; border-radius: 10px; font-weight: 700; font-size: 16px; margin-right: 10px; }
+  .n1 { background: #4c1d95; color: #ddd6fe; } .n2 { background: #831843; color: #fbcfe8; }
+  .n3 { background: #1e3a5f; color: #93c5fd; } .n4 { background: #14532d; color: #86efac; }
+  .n5 { background: #78350f; color: #fde68a; } .n6 { background: #0e7490; color: #a5f3fc; }
+  h2 { font-size: 21px; display: flex; align-items: center; margin-bottom: 4px; }
+  .tagline { color: #fbbf24; font-size: 15px; margin: 6px 0 16px; }
+  h3 { font-size: 16px; color: #67e8f9; margin: 24px 0 10px; }
+  .why { background: #0d1626; border-left: 3px solid #f472b6; padding: 12px 16px;
+         border-radius: 0 10px 10px 0; color: #cbd5e1; font-size: 14.5px; margin-bottom: 14px; }
+  svg { width: 100%; height: auto; display: block; border-radius: 12px; background: #0a111f;
+        border: 1px solid #1c2c49; margin: 6px 0 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+  th, td { border: 1px solid #24365a; padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: #16233d; color: #67e8f9; font-weight: 600; }
+  td { background: #0d1626; color: #cbd5e1; }
+  td:first-child { color: #e2e8f0; font-weight: 600; }
+  pre { background: #0a111f; border: 1px solid #1c2c49; border-radius: 10px;
+        padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.6;
+        color: #a5f3fc; font-family: Consolas, "Courier New", monospace; margin-top: 6px; }
+  .steps { counter-reset: s; list-style: none; margin-top: 6px; }
+  .steps li { counter-increment: s; position: relative; padding: 7px 0 7px 44px; font-size: 14.5px; color: #cbd5e1; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 7px;
+        width: 27px; height: 27px; border-radius: 50%; background: #3b1d5e; color: #ddd6fe;
+        font-weight: 700; font-size: 13.5px; display: flex; align-items: center; justify-content: center; }
+  .files { background: #0a111f; border: 1px dashed #a78bfa; border-radius: 10px;
+           padding: 12px 16px; font-family: Consolas, monospace; font-size: 13px;
+           color: #c4b5fd; white-space: pre-wrap; margin-top: 8px; }
+  .pros { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .pros span { background: #062c22; border: 1px solid #10b981; color: #6ee7b7;
+               font-size: 13px; padding: 5px 12px; border-radius: 999px; }
+  .phase { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+  .phase .p { flex: 1 1 230px; background: #0d1626; border: 1px solid #2e4a7a;
+              border-radius: 12px; padding: 14px 16px; }
+  .phase .p b { color: #93c5fd; display: block; margin-bottom: 6px; font-size: 15px; }
+  .phase .p span { color: #94a3b8; font-size: 13.5px; }
+  .verdict { background: #0d1626; border: 1px solid #f472b6; border-radius: 12px;
+             padding: 16px 20px; margin-top: 18px; font-size: 15px; color: #e2e8f0; }
+  .verdict b { color: #fbbf24; }
+  footer { color: #64748b; font-size: 13px; text-align: center; margin-top: 26px; }
+  .kbd { background: #1e293b; border: 1px solid #334155; border-bottom-width: 2px;
+         border-radius: 6px; padding: 1px 7px; font-family: Consolas, monospace; font-size: 12.5px; color: #e2e8f0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>👩 সোনু এআই — ক্যারেক্টার ফিমেল ভয়েস সিস্টেম · সম্পূর্ণ প্ল্যান</h1>
+  <p>৪টি ক্যারেক্টার · প্রতিটির আলাদা মেমরি · ফার্স্ট-রান ওয়ার্ডার · ৩ ভাষা লক (হিন্দি ডিফল্ট) · সুন্দর চেহারা ও ফন্ট সিস্টেম —
+     <b>বাস্তব কোডের সাথে মিলিয়ে</b> (ui.py · main.py · core/prompt.txt · memory_manager.py)।</p>
+  <span class="pill hi">हिन्दी = সবসময় ডিফল্ট</span>
+  <span class="pill">English · বাংলা — বাকি কোনো ভাষা নেই</span>
+  <span class="pill">Best Friend · Girlfriend · Daughter · Sister</span>
+  <span class="pill">প্রতিটির আলাদা memory + voice + face</span>
+</header>
+
+<!-- ══════════════ ০. বর্তমান অবস্থা ══════════════ -->
+<section class="card">
+  <h2><span class="num n1">০</span> বর্তমান অবস্থা — যা ইতিমধ্যে আছে</h2>
+  <div class="tagline">নতুন করে শূন্য থেকে নয় — বিদ্যমান কাঠামোর উপরেই বানানো হবে</div>
+  <table>
+    <tr><th>বিষয়</th><th>বর্তমান অবস্থা</th><th>যা যোগ হবে</th></tr>
+    <tr><td>পার্সোনা</td><td><code>core/prompt.txt</code>-এ modes: <b>girlfriend · crazy_friend</b> (≈best friend) · friend · casual · butler — ইতিমধ্যে আছে</td><td>৪টি ক্যারেক্টার-স্পেসিফিক overlay + বয়স-ভিত্তিক টোন</td></tr>
+    <tr><td>স্বর (Voice)</td><td><code>set_voice</code> টুল — ৩০টি Gemini প্রি-বিল্ট ভয়েস (Zephyr, Leda, Kore…)</td><td>প্রতি ক্যারেক্টারে ডিফল্ট ভয়েস বাইন্ড</td></tr>
+    <tr><td>মেমরি</td><td><code>memory/long_term.json</code> — <b>একটিমাত্র গ্লোবাল</b> ফাইল</td><td>ক্যারেক্টার-স্কোপড ফোল্ডার: <code>memory/characters/&lt;id&gt;/</code></td></tr>
+    <tr><td>চেহারা (UI)</td><td><code>SonuAIUI("face.png")</code> — অ্যানিমেটেড নিয়ন ফেস (রিং/হ্যালো/স্ক্যান), থিম: cyber · ocean · aurora · sunset</td><td>৪টি ক্যারেক্টার-ফেস আর্ট + অটো থিম সুইচ</td></tr>
+    <tr><td>ফন্ট</td><td>DPI-scaled, <code>Segoe UI</code> + <code>Consolas</code>, কোনো টোকেন নেই</td><td>কেন্দ্রীয় ফন্ট-টোকেন সিস্টেম + Indic fallback</td></tr>
+    <tr><td>ভাষা</td><td>শুধু <code>translate</code> টুল; কোনো নীতি নেই</td><td>৩-ভাষা লক (hi/en/bn), হিন্দি ডিফল্ট</td></tr>
+    <tr><td>ওয়ার্ডার</td><td>নেই — সরাসরি অ্যাপ চালু হয়</td><td>ফার্স্ট-রান সেটআপ উইজার্ড</td></tr>
+    <tr><td>সেশন রিস্টার্ট</td><td>mode/voice বদলালে live session অটো রিস্টার্ট (<code>main.py</code>)</td><td>ক্যারেক্টার/ভাষা সুইচে এটাই পুনর্ব্যবহার হবে</td></tr>
+  </table>
+</section>
+
+<!-- ══════════════ ১. চার ক্যারেক্টার ══════════════ -->
+<section class="card">
+  <h2><span class="num n2">১</span> চারটি ক্যারেক্টার — চেহারা, স্বর ও স্বরূপ</h2>
+  <div class="tagline">সবই মহিলা ভয়েস · প্রতিটির নিজের face, theme, voice, mode ও মেমরি</div>
+
+  <table>
+    <tr><th>আইডি</th><th>ক্যারেক্টার</th><th>বৈশিষ্ট্য / টোন</th><th>ডিফল্ট ভয়েস</th><th>mode (বিদ্যমান)</th><th>থিম / রঙ</th></tr>
+    <tr><td><code>bestfriend</code></td><td>💛 <b>Best Friend</b></td><td>আনন্দিত, খোলামেখা, টিজিং, জোকস — কখনো রুদ্ধ নয়</td><td><b>Zephyr</b> (bright female)</td><td><code>crazy_friend</code></td><td>নিয়ন গোলাপী + সায়ান (নতুন "neonrose")</td></tr>
+    <tr><td><code>girlfriend</code></td><td>💗 <b>Girlfriend</b></td><td>স্নেহশীল, যত্নশীল, রোমান্টিক (শালীন, non-explicit)</td><td><b>Leda</b> (youthful female)</td><td><code>girlfriend</code></td><td>sunset থিম (কমলা-গোলাপী)</td></tr>
+    <tr><td><code>daughter</code></td><td>🌿 <b>Daughter</b></td><td>ভদ্র, শিক্ষামূলক, উৎসাহজনক — বয়স অনুযায়ী টোন (১৩-এর নিচে কঠোর নিরাপত্তা)</td><td><b>Callirrhoe</b> (easy-going female)</td><td><code>friend</code> + বয়স-overlay</td><td>aurora থিম (সবুজ)</td></tr>
+    <tr><td><code>sister</code></td><td>🌊 <b>Sister</b></td><td>বন্ধুত্বপূর্ণ, সহানুভূতিশীল, হালকা খোঁচা, আত্মীয়তা</td><td><b>Enceladus</b> (breathy female)</td><td><code>casual</code> + <code>friend</code></td><td>ocean থিম (নীল)</td></tr>
+  </table>
+
+  <div class="why"><b>নোট:</b> ভয়েস বা mode বদলানো যাবে — <code>set_voice</code>/<code>set_mode</code> বিদ্যমান টুলই
+  ব্যবহার হবে, শুধু প্রতি ক্যারেক্টারে <b>ডিফল্টটি আলাদা</b> হবে। ক্যারেক্টার বদলালে সেই ডিফল্ট বসবে
+  (ইউজার পরিবর্তন করে থাকলে তার পছন্দ সেই ক্যারেক্টারে মনে থাকবে)।</div>
+
+  <h3>ক্যারেক্টার-স্পেসিফিক গার্ডরেল</h3>
+  <ul style="padding-left:22px; color:#cbd5e1; font-size:14.5px;">
+    <li><b>Daughter:</b> বয়স &lt; 13 হলে — mood শুধু <code>calm</code>, romantic mode সম্পূর্ণ বন্ধ, সামাজিক/শৈক্ষিক বিষয়ে সীমাবদ্ধ।</li>
+    <li><b>Girlfriend:</b> বিদ্যমান নিয়মই — respectful, non-explicit, কোনো manipulation নয়।</li>
+    <li><b>Best Friend / Sister:</b> humor চলবে, কিন্তু অপমানজনক নয়।</li>
+    <li>সব ক্যারেক্টারে <b>৩-ভাষা লক</b> ও <b>safety.py</b> অপরিবর্তিত থাকবে।</li>
+  </ul>
+</section>
+
+<!-- ══════════════ ২. আর্কিটেকচার ══════════════ -->
+<section class="card">
+  <h2><span class="num n3">২</span> সিস্টেম আর্কিটেকচার</h2>
+  <div class="tagline">ওয়ার্ডার → প্রোফাইল → ক্যারেক্টার ইঞ্জিন → স্কোপড মেমরি + প্রম্পট → মহিলা স্বরে উত্তর</div>
+
+  <svg viewBox="0 0 980 700" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="w1" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#f472b6"/></marker>
+      <marker id="w1d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#64748b"/></marker>
+    </defs>
+
+    <!-- wizard -->
+    <rect x="60" y="30" width="260" height="84" rx="12" fill="#2a1030" stroke="#f472b6" stroke-width="2"/>
+    <text x="190" y="62" fill="#f9a8d4" font-size="16" font-weight="700" text-anchor="middle">🪄 ফার্স্ট-রান ওয়ার্ডার</text>
+    <text x="190" y="88" fill="#cbd5e1" font-size="12.5" text-anchor="middle">ভাষা · ক্যারেক্টার · নাম · বয়স · ভয়েস</text>
+    <line x1="320" y1="72" x2="358" y2="72" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- profile -->
+    <rect x="362" y="30" width="260" height="84" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="492" y="62" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">📋 config/profile.json</text>
+    <text x="492" y="86" fill="#94a3b8" font-size="12" text-anchor="middle">name · age · language · active_character</text>
+    <line x1="492" y1="114" x2="492" y2="148" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- engine -->
+    <rect x="362" y="152" width="260" height="84" rx="12" fill="#1e1035" stroke="#a78bfa" stroke-width="2"/>
+    <text x="492" y="184" fill="#ddd6fe" font-size="15" font-weight="700" text-anchor="middle">🧩 Character Engine</text>
+    <text x="492" y="208" fill="#94a3b8" font-size="12" text-anchor="middle">সক্রিয় ক্যারেক্টার নির্বাচন · সুইচ · সেভ</text>
+
+    <!-- registry -->
+    <rect x="60" y="152" width="260" height="84" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="1.6"/>
+    <text x="190" y="184" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🎭 Character Registry</text>
+    <text x="190" y="208" fill="#94a3b8" font-size="12" text-anchor="middle">config/characters.json — ৪টি কার্ড</text>
+    <line x1="320" y1="194" x2="360" y2="194" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- face/theme -->
+    <rect x="700" y="152" width="230" height="84" rx="12" fill="#2a1608" stroke="#fbbf24" stroke-width="2"/>
+    <text x="815" y="184" fill="#fcd34d" font-size="15" font-weight="700" text-anchor="middle">🎭 চেহারা + থিম</text>
+    <text x="815" y="208" fill="#94a3b8" font-size="12" text-anchor="middle">face swap · halo রঙ · অ্যানিমেশন</text>
+    <line x1="622" y1="194" x2="698" y2="194" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- memory stack -->
+    <rect x="60" y="300" width="260" height="210" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="190" y="332" fill="#6ee7b7" font-size="15" font-weight="700" text-anchor="middle">🧠 আলাদা মেমরি (সম্পূর্ণ আলাদা)</text>
+    <rect x="84" y="352" width="212" height="34" rx="8" fill="#0a111f" stroke="#10b981"/>
+    <text x="190" y="374" fill="#a7f3d0" font-size="12.5" text-anchor="middle">characters/bestfriend/long_term.json</text>
+    <rect x="84" y="394" width="212" height="34" rx="8" fill="#0a111f" stroke="#10b981"/>
+    <text x="190" y="416" fill="#a7f3d0" font-size="12.5" text-anchor="middle">characters/girlfriend/long_term.json</text>
+    <rect x="84" y="436" width="212" height="34" rx="8" fill="#0a111f" stroke="#10b981"/>
+    <text x="190" y="458" fill="#a7f3d0" font-size="12.5" text-anchor="middle">characters/daughter/long_term.json</text>
+    <rect x="84" y="478" width="212" height="34" rx="8" fill="#0a111f" stroke="#10b981"/>
+    <text x="190" y="500" fill="#a7f3d0" font-size="12.5" text-anchor="middle">characters/sister/long_term.json</text>
+    <path d="M 320 420 C 345 420, 345 380, 360 378" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#w1)"/>
+
+    <!-- language lock -->
+    <rect x="700" y="300" width="230" height="96" rx="12" fill="#331a08" stroke="#f97316" stroke-width="2"/>
+    <text x="815" y="332" fill="#fed7aa" font-size="15" font-weight="700" text-anchor="middle">🔒 LANGUAGE LOCK</text>
+    <text x="815" y="358" fill="#cbd5e1" font-size="12.5" text-anchor="middle">हिन्दी (ডিফল্ট) · English · বাংলা</text>
+    <text x="815" y="382" fill="#94a3b8" font-size="12" text-anchor="middle">অন্য ভাষা: বলবে না · শুনবে না</text>
+    <line x1="700" y1="348" x2="624" y2="348" stroke="#f97316" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- assembler -->
+    <rect x="362" y="300" width="260" height="130" rx="12" fill="#0d1626" stroke="#a78bfa" stroke-width="2"/>
+    <text x="492" y="332" fill="#c4b5fd" font-size="15" font-weight="700" text-anchor="middle">🧱 Prompt Assembler</text>
+    <text x="492" y="360" fill="#cbd5e1" font-size="12.5" text-anchor="middle">core/prompt.txt (ভিত্তি)</text>
+    <text x="492" y="384" fill="#cbd5e1" font-size="12.5" text-anchor="middle">+ ক্যারেক্টার overlay + বয়স-টোন</text>
+    <text x="492" y="408" fill="#fcd34d" font-size="12.5" text-anchor="middle">+ 🔒 ভাষা-লক ব্লক + প্রোফাইল তথ্য</text>
+    <line x1="492" y1="430" x2="492" y2="464" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- live -->
+    <rect x="362" y="468" width="260" height="96" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="492" y="502" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🔊 Gemini Live · মহিলা স্বর</text>
+    <text x="492" y="528" fill="#94a3b8" font-size="12" text-anchor="middle">সক্রিয় ক্যারেক্টারের ভয়েসে কথা</text>
+    <text x="492" y="550" fill="#94a3b8" font-size="12" text-anchor="middle">+ টুল-ফলাফল সক্রিয় ভাষায় অনুবাদ</text>
+    <line x1="492" y1="564" x2="492" y2="596" stroke="#f472b6" stroke-width="2.2" marker-end="url(#w1)"/>
+
+    <!-- output -->
+    <rect x="362" y="600" width="260" height="70" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="492" y="630" fill="#6ee7b7" font-size="15" font-weight="700" text-anchor="middle">💬 শুধু ৩ ভাষায় উত্তর</text>
+    <text x="492" y="654" fill="#cbd5e1" font-size="12.5" text-anchor="middle">हिन्दी · English · বাংলা (হিন্দি = ডিফল্ট)</text>
+
+    <!-- side annotations -->
+    <rect x="700" y="468" width="230" height="96" rx="12" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="815" y="500" fill="#94a3b8" font-size="13.5" font-weight="700" text-anchor="middle">🔁 সুইচ = রিস্টার্ট</text>
+    <text x="815" y="526" fill="#94a3b8" font-size="12" text-anchor="middle">ক্যারেক্টার/ভাষা বদলালে</text>
+    <text x="815" y="548" fill="#94a3b8" font-size="12" text-anchor="middle">live session অটো রিস্টার্ট</text>
+    <text x="815" y="568" fill="#64748b" font-size="11" text-anchor="middle">(বিদ্যমান মেকানিজম)</text>
+    <line x1="700" y1="516" x2="624" y2="516" stroke="#64748b" stroke-dasharray="5 4" stroke-width="1.6" marker-end="url(#w1d)"/>
+
+    <rect x="60" y="560" width="260" height="110" rx="12" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="190" y="592" fill="#94a3b8" font-size="13.5" font-weight="700" text-anchor="middle">🌱 প্রথম তৈরিতে সিড</text>
+    <text x="190" y="618" fill="#94a3b8" font-size="12" text-anchor="middle">নাম · বয়স · ভাষা তথ্য</text>
+    <text x="190" y="640" fill="#94a3b8" font-size="12" text-anchor="middle">৪টি মেমরিতেই যুক্ত হয় —</text>
+    <text x="190" y="662" fill="#94a3b8" font-size="12" text-anchor="middle">যাতে প্রত্যেকেই আপনাকে চেনে</text>
+    <line x1="320" y1="615" x2="360" y2="615" stroke="#64748b" stroke-dasharray="5 4" stroke-width="1.6" marker-end="url(#w1d)"/>
+  </svg>
+</section>
+
+<!-- ══════════════ ৩. ওয়ার্ডার ══════════════ -->
+<section class="card">
+  <h2><span class="num n4">৩</span> ফার্স্ট-রান ওয়ার্ডার সিস্টেম</h2>
+  <div class="tagline">প্রথমবার ওপেন করলেই সামনে আসবে — নাম, বয়স, ভাষা, ক্যারেক্টার — সব একসাথে কনফিগার</div>
+
+  <svg viewBox="0 0 980 440" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="w2" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#34d399"/></marker>
+      <marker id="w2d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#94a3b8"/></marker>
+    </defs>
+
+    <!-- gate -->
+    <rect x="40" y="160" width="170" height="96" rx="12" fill="#0d1626" stroke="#94a3b8" stroke-width="2"/>
+    <text x="125" y="198" fill="#e2e8f0" font-size="14" font-weight="700" text-anchor="middle">profile.json</text>
+    <text x="125" y="222" fill="#94a3b8" font-size="13" text-anchor="middle">আছে কি?</text>
+    <text x="125" y="244" fill="#64748b" font-size="11.5" text-anchor="middle">(প্রথম রান চেক)</text>
+
+    <!-- yes path over top -->
+    <path d="M 125 160 V 80 H 755 V 300 H 560" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#w2d)"/>
+    <text x="440" y="70" fill="#94a3b8" font-size="12.5">হ্যাঁ — সেটআপ আছে → সরাসরি অ্যাপ চালু (ওয়ার্ডার স্কিপ)</text>
+
+    <!-- steps -->
+    <rect x="260" y="170" width="150" height="76" rx="12" fill="#331a08" stroke="#f97316" stroke-width="2"/>
+    <text x="335" y="200" fill="#fed7aa" font-size="14" font-weight="700" text-anchor="middle">১. ভাষা</text>
+    <text x="335" y="224" fill="#94a3b8" font-size="11.5" text-anchor="middle">हिन्दी (ডিফল্ট)</text>
+    <text x="335" y="240" fill="#94a3b8" font-size="11.5" text-anchor="middle">English · বাংলা</text>
+
+    <rect x="445" y="170" width="150" height="76" rx="12" fill="#2a1030" stroke="#f472b6" stroke-width="2"/>
+    <text x="520" y="200" fill="#f9a8d4" font-size="14" font-weight="700" text-anchor="middle">২. ক্যারেক্টার</text>
+    <text x="520" y="224" fill="#94a3b8" font-size="11.5" text-anchor="middle">৪টি কার্ড + মুখ</text>
+    <text x="520" y="240" fill="#94a3b8" font-size="11.5" text-anchor="middle">স্যাম্পল অভিবাদন 🔊</text>
+
+    <rect x="630" y="170" width="150" height="76" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="705" y="200" fill="#67e8f9" font-size="14" font-weight="700" text-anchor="middle">৩. নাম + বয়স</text>
+    <text x="705" y="224" fill="#94a3b8" font-size="11.5" text-anchor="middle">আপনার নাম ও বয়স</text>
+    <text x="705" y="240" fill="#94a3b8" font-size="11.5" text-anchor="middle">যাচাইসহ ইনপুট</text>
+
+    <rect x="815" y="170" width="140" height="76" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="885" y="200" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">৪. ভয়েস টেস্ট</text>
+    <text x="885" y="224" fill="#94a3b8" font-size="11.5" text-anchor="middle">স্বর শুনে</text>
+    <text x="885" y="240" fill="#94a3b8" font-size="11.5" text-anchor="middle">পছন্দ নিশ্চিত</text>
+
+    <line x1="410" y1="208" x2="443" y2="208" stroke="#34d399" stroke-width="2.2" marker-end="url(#w2)"/>
+    <line x1="595" y1="208" x2="628" y2="208" stroke="#34d399" stroke-width="2.2" marker-end="url(#w2)"/>
+    <line x1="780" y1="208" x2="813" y2="208" stroke="#34d399" stroke-width="2.2" marker-end="url(#w2)"/>
+
+    <!-- final -->
+    <path d="M 885 246 L 885 330 L 680 330" fill="none" stroke="#34d399" stroke-width="2.2" marker-end="url(#w2)"/>
+    <rect x="430" y="306" width="246" height="84" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2.4"/>
+    <text x="553" y="338" fill="#6ee7b7" font-size="15" font-weight="700" text-anchor="middle">✅ সব সেভ হয়</text>
+    <text x="553" y="362" fill="#cbd5e1" font-size="12.5" text-anchor="middle">profile.json + ৪টি মেমরি সিড</text>
+    <text x="553" y="384" fill="#cbd5e1" font-size="12.5" text-anchor="middle">→ স্বাগত বার্তা সক্রিয় ভাষায় 🔊</text>
+
+    <!-- re-run note -->
+    <rect x="40" y="306" width="330" height="84" rx="12" fill="#0d1626" stroke="#64748b" stroke-dasharray="5 4"/>
+    <text x="205" y="338" fill="#94a3b8" font-size="13.5" font-weight="700" text-anchor="middle">⚙️ যেকোনো সময় আবার চালানো যাবে</text>
+    <text x="205" y="364" fill="#94a3b8" font-size="12.5" text-anchor="middle">সেটিংস → “ওয়ার্ডার আবার চালান”</text>
+    <text x="205" y="386" fill="#64748b" font-size="11.5" text-anchor="middle">ভাষা/ক্যারেক্টার/নাম পরিবর্তনের জন্য</text>
+
+    <text x="490" y="428" fill="#64748b" font-size="12.5" text-anchor="middle">ওয়ার্ডার UI: নির্বাচিত ভাষায় পরবর্তী ধাপগুলো দেখাবে · প্রতিটি ধাপে “পেছনে / পরবর্তী” · হিন্দি সবসময় preselect</text>
+  </svg>
+
+  <h3>ওয়ার্ডারে কী কী কনফিগার হয়</h3>
+  <ol class="steps">
+    <li><b>ভাষা:</b> তিনটি বড় বাটন — <span class="kbd">हिन्दी</span> <span class="kbd">English</span> <span class="kbd">বাংলা</span> — হিন্দি সবসময় preselect; বাটনে ক্লিক করলে সেই ভাষায় একটি নমুনা বাক্য <b>শোনানো হয়</b>।</li>
+    <li><b>ক্যারেক্টার:</b> ৪টি কার্ড (মুখ + নাম + বৈশিষ্ট্য) — ক্লিক করলে সেই ক্যারেক্টারের স্বরে নিজের অভিবাদন শোনা যায়।</li>
+    <li><b>নাম + বয়স:</b> ইনপুট যাচাই (খালি/সংখ্যা নয়), বয়স 5–120 সীমা; নাম ভাষা-উদাসীন (যেকোনো ৩ ভাষায়)।</li>
+    <li><b>ভয়েস টেস্ট:</b> নির্বাচিত ক্যারেক্টারের ডিফল্ট স্বরে বাক্ট শুনে “এটাই রাখুন / বদলান”।</li>
+    <li><b>সেভ:</b> <code>config/profile.json</code> + চারটি মেমরি ফাইল তৈরি (সিড-তথ্যসহ) + স্বাগত বার্তা সক্রিয় ভাষায়।</li>
+  </ol>
+</section>
+
+<!-- ══════════════ ৪. মেমরি ══════════════ -->
+<section class="card">
+  <h2><span class="num n5">৪</span> প্রতি ক্যারেক্টার আলাদা মেমরি — কীভাবে কাজ করবে</h2>
+  <div class="tagline">ওপেন করলে সেই ক্যারেক্টারের মেমরি লোড → পরবর্তী কথায় সেই মেমরিই ব্যবহৃত হবে</div>
+
+  <div class="why"><b>নীতি:</b> এক ক্যারেক্টারের গোপন কথা অন্য ক্যারেক্টার জানবে না। শুধু ওয়ার্ডারের
+  <b>সিড-তথ্য</b> (নাম, বয়স, ভাষা) চারটিতেই যায় — যাতে প্রত্যেকেই আপনাকে চেনে।</div>
+
+  <svg viewBox="0 0 980 470" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="w3" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#38bdf8"/></marker>
+    </defs>
+
+    <!-- switcher -->
+    <rect x="300" y="24" width="380" height="64" rx="12" fill="#1e1035" stroke="#a78bfa" stroke-width="2"/>
+    <text x="490" y="52" fill="#ddd6fe" font-size="15" font-weight="700" text-anchor="middle">🎭 টুলবার সুইচার — ৪টি অ্যাভাটার চিপ</text>
+    <text x="490" y="76" fill="#94a3b8" font-size="12.5" text-anchor="middle">ক্লিক → নিশ্চিত → মেমরি সেভ → নতুনটি লোড → সেশন রিস্টার্ট</text>
+
+    <line x1="490" y1="88" x2="490" y2="122" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w3)"/>
+
+    <!-- load/save box -->
+    <rect x="330" y="126" width="320" height="76" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="490" y="156" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🔄 সুইচ প্রসেস</text>
+    <text x="490" y="182" fill="#cbd5e1" font-size="12.5" text-anchor="middle">বর্তমানটি save → নতুনটি load → face/theme/voice বদল</text>
+
+    <line x1="490" y1="202" x2="490" y2="236" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w3)"/>
+
+    <!-- four memory cards -->
+    <rect x="40" y="244" width="210" height="118" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="1.8"/>
+    <text x="145" y="274" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">💛 bestfriend</text>
+    <text x="145" y="300" fill="#94a3b8" font-size="11.5" text-anchor="middle">শুধু এই মেমরি লোড</text>
+    <text x="145" y="322" fill="#94a3b8" font-size="11.5" text-anchor="middle">জোকস · পছন্দ · গল্প</text>
+    <text x="145" y="346" fill="#64748b" font-size="11" text-anchor="middle">লোড → টেনশন: ২ ms</text>
+
+    <rect x="270" y="244" width="210" height="118" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="1.8"/>
+    <text x="375" y="274" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">💗 girlfriend</text>
+    <text x="375" y="300" fill="#94a3b8" font-size="11.5" text-anchor="middle">শুধু এই মেমরি লোড</text>
+    <text x="375" y="322" fill="#94a3b8" font-size="11.5" text-anchor="middle">অনুভূতি · রুটিন · যত্ন</text>
+    <text x="375" y="346" fill="#64748b" font-size="11" text-anchor="middle">লোড → টেনশন: ২ ms</text>
+
+    <rect x="500" y="244" width="210" height="118" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="1.8"/>
+    <text x="605" y="274" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">🌿 daughter</text>
+    <text x="605" y="300" fill="#94a3b8" font-size="11.5" text-anchor="middle">শুধু এই মেমরি লোড</text>
+    <text x="605" y="322" fill="#94a3b8" font-size="11.5" text-anchor="middle">পড়া · অগ্রগতি · সময়সূচি</text>
+    <text x="605" y="346" fill="#64748b" font-size="11" text-anchor="middle">লোড → টেনশন: ২ ms</text>
+
+    <rect x="730" y="244" width="210" height="118" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="1.8"/>
+    <text x="835" y="274" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">🌊 sister</text>
+    <text x="835" y="300" fill="#94a3b8" font-size="11.5" text-anchor="middle">শুধু এই মেমরি লোড</text>
+    <text x="835" y="322" fill="#94a3b8" font-size="11.5" text-anchor="middle">পারিবারিক · সহানুভূতি</text>
+    <text x="835" y="346" fill="#64748b" font-size="11" text-anchor="middle">লোড → টেনশন: ২ ms</text>
+
+    <line x1="490" y1="236" x2="145" y2="242" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#w3)"/>
+    <line x1="490" y1="236" x2="375" y2="242" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#w3)"/>
+    <line x1="490" y1="236" x2="605" y2="242" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#w3)"/>
+    <line x1="490" y1="236" x2="835" y2="242" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#w3)"/>
+
+    <!-- rules -->
+    <rect x="40" y="396" width="900" height="56" rx="12" fill="#0d1626" stroke="#fbbf24" stroke-width="1.6"/>
+    <text x="490" y="430" fill="#fcd34d" font-size="13.5" text-anchor="middle">নিয়ম: memory_manager-এ <tspan fill="#e2e8f0">character স্কোপ প্যারামিটার</tspan> যোগ → পুরনো <tspan fill="#e2e8f0">long_term.json</tspan> অপরিবর্তিত (backward compatible) · প্রতি ক্যারেক্টারের একই schema · অটো-সেভ চালু থাকে</text>
+  </svg>
+
+  <h3>কোড-পরিকল্পনা</h3>
+  <pre>memory/
+├── long_term.json                 ← পুরনো (অক্ষত, fallback)
+└── characters/
+    ├── bestfriend/long_term.json  ← শুধু বেস্ট ফ্রেন্ডের কথা
+    ├── girlfriend/long_term.json  ← শুধু গার্লফ্রেন্ডের কথা
+    ├── daughter/long_term.json    ← শুধু মেয়ের কথা
+    └── sister/long_term.json      ← শুধু বোনের কথা
+
+# memory_manager.py (পরিবর্তন — সর্বনিম্ন):
+MEMORY_PATH = BASE_DIR / "memory" / _scope_dir(character) / "long_term.json"
+#   _scope_dir(None) -> "."  (পুরনো আচরণ অপরিবর্তিত)
+#   _scope_dir("girlfriend") -> "characters/girlfriend"</pre>
+</section>
+
+<!-- ══════════════ ৫. ভাষা ══════════════ -->
+<section class="card">
+  <h2><span class="num n6">৫</span> ৩-ভাষা সিস্টেম — हिन्दी (ডিফল্ট) · English · বাংলা</h2>
+  <div class="tagline">এই তিনটি ছাড়া অন্য কোনো ভাষায় কথা বলবে না, কথাও শুনতে পারবে না</div>
+
+  <div class="why"><b>প্রয়োজনীয় নীতি:</b> হিন্দি সবসময় ডিফল্ট। ইউজার যেকোনো সময় ৩ ভাষার মধ্যে
+  পরিবর্তন করতে পারবে। চার-স্তরে প্রয়োগ হবে — শুধু প্রম্পটে নয়, টুল ও UI-তেও।</div>
+
+  <h3>স্তর ১ — প্রম্পট লক (প্রতিটি সেশনে system_instruction-এ)</h3>
+  <pre>🔒 LANGUAGE LOCK (mandatory):
+You may speak, write and understand ONLY these three languages:
+  1) हिन्दी  (DEFAULT — always used unless the user switched)
+  2) English
+  3) বাংলা
+Never use any other language — not in speech, not in text, not in tool narration.
+If the user speaks a language outside these three, DO NOT answer in it.
+Reply in हिन्दी with exactly: "मुझे केवल हिन्दी, English और बাংলा समझ है। कृपया इनमें से बोलें।"
+Active language right now: {{language}}  — everything you produce MUST be in it.</pre>
+
+  <h3>স্তর ২ — টুল ও কোড-স্তর (বাধ্যতামূলক)</h3>
+  <table>
+    <tr><th>যায়</th><th>কীভাবে বাধা পড়বে</th></tr>
+    <tr><td><code>set_language(lang)</code> <b>নতুন টুল</b></td><td>enum শুধু <code>["hi","en","bn"]</code> — অন্য কিছু হলে reject · profile.json-এ সেভ · সেশন রিস্টার্ট</td></tr>
+    <tr><td><code>translate</code> টুল</td><td><code>to</code> বা <code>from</code> ৩ ভাষার বাইরে হলে ব্লক + সক্রিয় ভাষায় জানায়</td></tr>
+    <tr><td>টুল-ফলাফল অনুবাদ</td><td>বিদ্যমান executor অনুবাদ → লক্ষ্য ভাষা সবসময় profile-এর ভাষা (hi/en/bn)</td></tr>
+    <tr><td>শনাক্তি-ফলব্যাক</td><td>ভাষা শনাক্তি ৩-এর বাইরে বললে → বর্তমান ভাষায় সমর্থনজনক জানানো (উপরের বাক্য)</td></tr>
+    <tr><td>UI ড্রপডাউন / চিপ</td><td>শুধু ৩টি অপশন — অন্য কোনো ভাষা দেখাবেই না</td></tr>
+    <tr><td>ওয়ার্ডার ধাপ</td><td>ভাষা ধাপ আগে (step ১) — পরবর্তী সব ধাপ নির্বাচিত ভাষায়</td></tr>
+  </table>
+
+  <h3>স্তর ৩ — কথা বলার সময় কী হয় (রানটাইম পাইপলাইন)</h3>
+  <svg viewBox="0 0 980 430" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Nirmala UI, sans-serif">
+    <defs>
+      <marker id="w4" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#38bdf8"/></marker>
+      <marker id="w4d" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+        <path d="M0,0 L7,3.2 L0,6.4 Z" fill="#f97316"/></marker>
+    </defs>
+
+    <!-- mic -->
+    <rect x="30" y="140" width="130" height="96" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="95" y="178" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🎤 অডিও</text>
+    <text x="95" y="204" fill="#94a3b8" font-size="12" text-anchor="middle">ইনপুট শোনা</text>
+    <text x="95" y="226" fill="#64748b" font-size="11" text-anchor="middle">Gemini Live</text>
+
+    <line x1="160" y1="188" x2="198" y2="188" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+
+    <!-- language gate -->
+    <rect x="202" y="140" width="160" height="96" rx="12" fill="#331a08" stroke="#f97316" stroke-width="2.4"/>
+    <text x="282" y="176" fill="#fed7aa" font-size="15" font-weight="700" text-anchor="middle">🔒 ভাষা গেট</text>
+    <text x="282" y="202" fill="#cbd5e1" font-size="12" text-anchor="middle">hi · en · bn?</text>
+    <text x="282" y="224" fill="#94a3b8" font-size="11.5" text-anchor="middle">ডিফল্ট: हिन्दी</text>
+
+    <!-- gate fail -->
+    <line x1="282" y1="236" x2="282" y2="310" stroke="#f97316" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#w4d)"/>
+    <rect x="140" y="314" width="440" height="66" rx="12" fill="#2a1608" stroke="#f97316" stroke-width="1.8"/>
+    <text x="360" y="342" fill="#fed7aa" font-size="13.5" text-anchor="middle">অন্য ভাষায় বললে → উত্তর দেওয়া হয় না</text>
+    <text x="360" y="366" fill="#cbd5e1" font-size="12.5" text-anchor="middle">বর্তমান ভাষায়: “मुझे केवल हिन्दी, English और बांলा समझ है।”</text>
+
+    <line x1="362" y1="170" x2="408" y2="136" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+    <line x1="362" y1="212" x2="408" y2="254" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+
+    <!-- persona -->
+    <rect x="412" y="80" width="190" height="92" rx="12" fill="#2a1030" stroke="#f472b6" stroke-width="2"/>
+    <text x="507" y="114" fill="#f9a8d4" font-size="14.5" font-weight="700" text-anchor="middle">🎭 ক্যারেক্টার পার্সোনা</text>
+    <text x="507" y="140" fill="#94a3b8" font-size="12" text-anchor="middle">সক্রিয় overlay + টোন</text>
+    <text x="507" y="162" fill="#94a3b8" font-size="12" text-anchor="middle">+ ভাষা-লক ব্লক</text>
+
+    <!-- memory -->
+    <rect x="412" y="230" width="190" height="92" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="507" y="264" fill="#6ee7b7" font-size="14.5" font-weight="700" text-anchor="middle">🧠 স্কোপড মেমরি</text>
+    <text x="507" y="290" fill="#94a3b8" font-size="12" text-anchor="middle">শুধু সক্রিয় ক্যারেক্টারের</text>
+    <text x="507" y="312" fill="#94a3b8" font-size="12" text-anchor="middle">তথ্য রিকল</text>
+
+    <line x1="602" y1="126" x2="646" y2="166" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+    <line x1="602" y1="276" x2="646" y2="220" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+
+    <!-- model -->
+    <rect x="650" y="140" width="170" height="96" rx="12" fill="#13233f" stroke="#38bdf8" stroke-width="2"/>
+    <text x="735" y="178" fill="#67e8f9" font-size="15" font-weight="700" text-anchor="middle">🧠 Gemini Live</text>
+    <text x="735" y="204" fill="#94a3b8" font-size="12" text-anchor="middle">সিদ্ধান্ত + টুল কল</text>
+    <text x="735" y="226" fill="#94a3b8" font-size="11.5" text-anchor="middle">safety/loop_guard চালু</text>
+
+    <line x1="820" y1="188" x2="856" y2="188" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#w4)"/>
+
+    <!-- reply -->
+    <rect x="860" y="140" width="100" height="96" rx="12" fill="#0f2e1e" stroke="#34d399" stroke-width="2"/>
+    <text x="910" y="180" fill="#6ee7b7" font-size="14.5" font-weight="700" text-anchor="middle">💬 উত্তর</text>
+    <text x="910" y="206" fill="#cbd5e1" font-size="12" text-anchor="middle">hi/en/bn</text>
+    <text x="910" y="226" fill="#94a3b8" font-size="11" text-anchor="middle">মহিলা স্বর</text>
+
+    <text x="490" y="416" fill="#64748b" font-size="12.5" text-anchor="middle">প্রতিটি উত্তরে: 🔊 সক্রিয় ক্যারেক্টারের ভয়েস · 🎭 মুখের অ্যানিমেশন · 🎨 ক্যারেক্টার থিমের রঙ</text>
+  </svg>
+
+  <h3>স্তর ৪ — ভাষা পরিবর্তন (ইউজার)</h3>
+  <ol class="steps">
+    <li>টুলবারে <b>🌐 ভাষা চিপ</b> — সবসময় দৃশ্যমান: <code>हिन्दी</code> / <code>English</code> / <code>বাংলা</code>।</li>
+    <li>ক্লিক → সেই ভাষায় একটি নমুনা বাক্য শোনানো → নিশ্চিত হলে profile-এ সেভ → সেশন রিস্টার্ট → সেই ভাষায় কথা চালু।</li>
+    <li>কথা-কমান্ড দিয়েও: “हिन्दी में बात करो” / “Switch to English” / “বাংলায় কথা বলো” → <code>set_language</code> টুল।</li>
+    <li><b>হিন্দি ডিফল্ট অপরিবর্তনীয়:</b> profile না থাকলে, ভাষা মুছে গেলে, বা ভুল হলে — ফলব্যাক সবসময় <code>hi</code>।</li>
+  </ol>
+</section>
+
+<!-- ══════════════ ৬. চেহারা ও ফন্ট ══════════════ -->
+<section class="card">
+  <h2><span class="num n1">৬</span> সুন্দর চেহারা ও ফন্ট সিস্টেম</h2>
+  <div class="tagline">ক্যারেক্টারযুক্ত মুখ + ডিজাইন-টোকেন-ভিত্তিক টাইপোগ্রাফি</div>
+
+  <h3>ক) চেহারা (Face) — ৪টি ক্যারেক্টার আর্ট</h3>
+  <table>
+    <tr><th>ক্যারেক্টার</th><th>আর্ট ডিরেকশন</th><th>হ্যালো/রিং রঙ</th><th>অ্যানিমেশন সুর</th></tr>
+    <tr><td>💛 Best Friend</td><td>খোলা হাসি, ঝলমলে চোখ, পিঙ্ক-সায়ান নিয়ন কাজল</td><td><code>(255,105,180)</code> + সায়ান</td><td>দ্রুত পালস (উচ্চ শক্তি)</td></tr>
+    <td>💗 Girlfriend</td><td>কোমল হাসি, উষ্ণ আলো, গোলাপী-কমলা গ্লো</td><td><code>(251,146,60)</code> সানসেট</td><td>আস্তে স্পন্দন (ঘনিষ্ঠতা)</td></tr>
+    <tr><td>🌿 Daughter</td><td>কৌতূহলী বড় চোখ, সবুজ-হলুদ আলোকরেখা, তারার মতো স্পার্ক</td><td><code>(74,222,128)</code> অরোরা</td><td>কৌতূহলী স্ক্যান (দ্রুত)</td></tr>
+    <tr><td>🌊 Sister</td><td>শান্ত বিশ্বাস, নীল জলজ ঢেউ-প্যাটার্ন</td><td><code>(56,189,248)</code> ওশান</td><td>মসৃণ ঢেউ (স্থিরতা)</td></tr>
+  </table>
+  <div class="why" style="margin-top:12px;"><b>কারিগরি:</b> বর্তমান <code>SonuAIUI("face.png")</code> কনস্ট্রাক্টর
+  <code>face_path</code> নেয় — তাই ক্যারেক্টার বদলালে শুধু পাথ বদলে <code>assets/faces/{id}.png</code>
+  বসবে + <code>THEMES</code>-এ ক্যারেক্টার-থিম (neonrose যোগ) অটো-সিলেক্ট হবে। হ্যালো, পালস-গতি,
+  স্ক্যান-স্টাইল — সব ক্যারেক্টার-কনফিগ থেকে আসবে।</div>
+
+  <h3>খ) ফন্ট সিস্টেম — ডিজাইন টোকেন</h3>
+  <pre># ui/fonts.py  (কেন্দ্রীয় টোকেন — সব UI এখান থেকেই নেবে)
+FONT_STACK   = ["Segoe UI", "Nirmala UI", "Noto Sans Bengali"]   # Latin → Indic fallback
+MONO_STACK   = ["Consolas", "DejaVu Sans Mono"]                  # লগ/কোড
+
+H1   = ("Segoe UI", 18, "bold")     # শিরোনাম / ওয়ার্ডার ধাপ
+H2   = ("Segoe UI", 14, "bold")     # কার্ড শিরোনাম
+BODY = ("Segoe UI", 11)             # সাধারণ টেক্সট
+SMALL= ("Segoe UI", 9)              # সাব-টেক্সট / লেবেল
+MONO = ("Consolas", 9, "bold")      # স্ট্যাটাস-বার, লগ
+
+# স্পেসিং (px): 4 · 8 · 12 · 16 · 24   |  বর্ডার-রেডিয়াস: 10–12
+# রঙ: বর্তমান THEMES ডিকশনারিই সোর্স অব ট্রুথ (bg/panel/text/pri/green/red)
+# DPI: বিদ্যমান `tk scaling = dpi/72` থাকবে — টোকেন সেই স্কেলে বড় হবে
+# Indic টেক্সট: Tk8.6/Windows Uniscribe স্বয়ংক্রিয় glyph fallback দেয়;
+#   তবু নির্দিষ্ট উইজেটে hi/bn হলে family="Nirmala UI" ব্যবহার করা হবে</pre>
+
+  <div class="why"><b>ওয়ার্ডারের চেহারা:</b> গাঢ় নিয়ন-কার্ড স্টাইল, বড় বাটন (min-height 56px),
+  প্রতিটি ধাপে প্রগ্রেস-ডট (● ● ○ ○), ক্যারেক্টার কার্ডে গোল মুখ-আর্ট + hover-গ্লো, সবই সক্রিয়
+  থিমের রঙে — যাতে অ্যাপ ও ওয়ার্ডার একই পরিবারের মতো দেখায়।</div>
+
+  <div class="pros"><span>৪টি আলাদা মুখ</span><span>থিম অটো-সুইচ</span><span>৩ ভাষার Indic ফন্ট কভার</span><span>DPI-safe</span><span>একটি টোকেন-সোর্স</span></div>
+</section>
+
+<!-- ══════════════ ৭. ফাইল পরিকল্পনা ══════════════ -->
+<section class="card">
+  <h2><span class="num n3">৭</span> ফাইল পরিকল্পনা — যা যোগ হবে, যা বদলাবে</h2>
+
+  <div class="files">নতুন ফাইল
+────────────────────────────────────────────────
+config/profile.json                     ← ওয়ার্ডার আউটপুট (gitignore)
+config/characters.json                  ← ৪ ক্যারেক্টার রেজিস্ট্রি
+wizard.py                               ← ফার্স্ট-রান উইজার্ড (Tkinter)
+ui/fonts.py                             ← ফন্ট/স্পেসিং টোকেন
+core/persona/bestfriend.txt             ← ক্যারেক্টার overlay
+core/persona/girlfriend.txt
+core/persona/daughter.txt               ← বয়স-গার্ডসহ
+core/persona/sister.txt
+core/persona/LANGUAGE_LOCK.txt          ← ৩-ভাষা ব্লক (hi/en/bn নমুনাসহ)
+assets/faces/{bestfriend,girlfriend,daughter,sister}.png
+memory/characters/<id>/long_term.json   ← প্রথম রানে তৈরি
+
+পরিবর্তিত ফাইল
+────────────────────────────────────────────────
+main.py            ← ওয়ার্ডার-গেট, স্কোপড মেমরি, prompt-এ লক+overlay,
+                     set_language টুল, ক্যারেক্টার-সুইচ হ্যান্ডলার
+ui.py              ← ফেস-সুইচ, ক্যারেক্টার চিপবার, ভাষা চিপ, fonts.py ব্যবহার
+memory/memory_manager.py   ← character স্কোপ প্যারামিটার (fallback সহ)
+core/prompt.txt    ← ভাষা-নীতির সংক্ষিপ্ত রেফারেন্স (লক ব্লক প্রম্পট-বিল্ডারে যোগ)
+
+অপরিবর্তিত: safety.py · loop_guard · task_queue · resilience · executor</div>
+
+  <h3>কী-কী JSON</h3>
+  <pre>// config/profile.json  (ওয়ার্ডার তৈরি করে)
+{
+  "wizard_completed": true,
+  "language": "hi",                       // hi (default) | en | bn
+  "active_character": "girlfriend",
+  "user": { "name": "রাহুল", "age": 24 },
+  "created_at": "2026-12-05T10:00:00"
+}
+
+// config/characters.json  (রেজিস্ট্রি)
+{
+  "bestfriend": {
+    "display": { "hi": "बेस्ट फ्रेंड", "en": "Best Friend", "bn": "বেস্ট ফ্রেন্ড" },
+    "voice": "Zephyr", "mode": "crazy_friend", "theme": "neonrose",
+    "face": "assets/faces/bestfriend.png", "overlay": "core/persona/bestfriend.txt"
+  },
+  "girlfriend": { "voice": "Leda", "mode": "girlfriend", "theme": "sunset", "...": "..." },
+  "daughter":   { "voice": "Callirrhoe", "mode": "friend", "theme": "aurora", "min_age_guard": 13 },
+  "sister":     { "voice": "Enceladus", "mode": "casual", "theme": "ocean", "...": "..." }
+}</pre>
+</section>
+
+<!-- ══════════════ ৮. রোডম্যাপ ══════════════ -->
+<section class="card">
+  <h2><span class="num n4">৮</span> রোডম্যাপ — ধাপে ধাপে কাজের ক্রম</h2>
+  <div class="tagline">প্রতিটি ফেজ শেষে অ্যাপ চালু ও ব্যবহারযোগ্য থাকবে</div>
+
+  <div class="phase">
+    <div class="p"><b>১ · ফাউন্ডেশন (MVP)</b><span>ওয়ার্ডার (৪ ধাপ) · profile.json · ৩-ভাষা লক + set_language ·
+      memory স্কোপ · হিন্দি ডিফল্ট ফলব্যাক</span></div>
+    <div class="p"><b>২ · পার্সোনা</b><span>৪টি overlay প্রম্পট · ক্যারেক্টার-ভয়েস বাইন্ড ·
+      টুলবার সুইচার · বয়স-গার্ড (daughter)</span></div>
+    <div class="p"><b>৩ · চেহারা ও টাইপোগ্রাফি</b><span>৪টি ফেস আর্ট · ক্যারেক্টার-থিম + অ্যানিমেশন গতি ·
+      fonts.py টোকেন · ওয়ার্ডার UI পলিশ</span></div>
+    <div class="p"><b>৪ · পরীক্ষা ও পলিশ</b><span>মেমরি-আইসোলেশন টেস্ট · ভাষা-লক টেস্ট ·
+      টুল-ফল অনুবাদ · সেটিংস থেকে re-run · টিউনিং</span></div>
+  </div>
+
+  <h3>যাচাইযোগ্য টেস্ট</h3>
+  <table>
+    <tr><th>টেস্ট</th><th>প্রত্যাশা</th></tr>
+    <tr><td>ওয়ার্ডার সম্পূর্ণ</td><td>profile.json + ৪টি মেমরি ফাইল তৈরি, স্বাগত বার্তা নির্বাচিত ভাষায়</td></tr>
+    <tr><td>মেমরি আইসোলেশন</td><td>bestfriend-এ লেখা তথ্য girlfriend-এ পাওয়া যায় না</td></tr>
+    <tr><td>সিড-তথ্য</td><td>নাম/বয়স/ভাষা ৪টি মেমরিতেই উপস্থিত</td></tr>
+    <tr><td>ভাষা লক</td><td>system_instruction-এ LOCK ব্লক আছে; set_language অন্য মান reject করে</td></tr>
+    <tr><td>হিন্দি ফলব্যাক</td><td>profile না থাকলে/মুছে গেলে language = "hi"</td></tr>
+    <tr><td>বয়স গার্ড</td><td>daughter বয়স &lt; 13 → romantic mode অসম্ভব</td></tr>
+    <tr><td>সুইচ রিস্টার্ট</td><td>ক্যারেক্টার/ভাষা বদলালে live session অটো-রিস্টার্ট হয়</td></tr>
+  </table>
+</section>
+
+<!-- ══════════════ সারসংক্ষেপ ══════════════ -->
+<section class="card">
+  <h2><span class="num n5">✓</span> এক নজরে</h2>
+  <div class="verdict">
+    প্রথমবার খুললেই <b>ওয়ার্ডার</b> → ভাষা (हिन्दी ডিফল্ট) → ক্যারেক্টার → নাম+বয়স → ভয়েস টেস্ট → সেভ।
+    এরপর যেকোনো ৪ ক্যারেক্টারের যেকোনোটিতে সুইচ করলে <b>সেই ক্যারেক্টারের আলাদা মেমরি</b> লোড হবে,
+    <b>সেই মেমরি অনুযায়ী</b> কথা বলবে, <b>সেই মুখ ও স্বরে</b> থাকবে। সব সময় শুধু
+    <b>हिन्दी · English · বাংলা</b> — বাকি কোনো ভাষা নেই, না বলবে না শুনবে।
+    পুরনো safety, loop-guard ও executor অপরিবর্তিত — ঝুঁকি কম, কাজ দ্রুত।
+  </div>
+</section>
+
+<footer>Sonu AI · MIT License · প্ল্যান ডকুমেন্ট · সম্পাদনা: docs/CHARACTER_VOICE_PLAN.html</footer>
+</div>
+</body>
+</html>

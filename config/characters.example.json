@@ -1,0 +1,56 @@
+{
+  "bestfriend": {
+    "display": {
+      "hi": "बेस्ट फ्रेंड",
+      "en": "Best Friend",
+      "bn": "বেস্ট ফ্রেন্ড"
+    },
+    "voice": "Zephyr",
+    "mode": "crazy_friend",
+    "mood": "playful",
+    "theme": "neonrose",
+    "face": "assets/faces/sonu.png",
+    "overlay": "core/persona/bestfriend.txt"
+  },
+  "girlfriend": {
+    "display": {
+      "hi": "गर्लफ्रेंड",
+      "en": "Girlfriend",
+      "bn": "গার্লফ্রেন্ড"
+    },
+    "voice": "Zephyr",
+    "mode": "girlfriend",
+    "mood": "romantic",
+    "theme": "sunset",
+    "face": "assets/faces/sonu.png",
+    "overlay": "core/persona/girlfriend.txt",
+    "min_age_guard": 18
+  },
+  "daughter": {
+    "display": {
+      "hi": "बेटी",
+      "en": "Daughter",
+      "bn": "মেয়ে"
+    },
+    "voice": "Zephyr",
+    "mode": "friend",
+    "mood": "calm",
+    "theme": "aurora",
+    "face": "assets/faces/sonu.png",
+    "overlay": "core/persona/daughter.txt",
+    "min_age_guard": 13
+  },
+  "sister": {
+    "display": {
+      "hi": "बहन",
+      "en": "Sister",
+      "bn": "বোন"
+    },
+    "voice": "Zephyr",
+    "mode": "casual",
+    "mood": "calm",
+    "theme": "ocean",
+    "face": "assets/faces/sonu.png",
+    "overlay": "core/persona/sister.txt"
+  }
+}

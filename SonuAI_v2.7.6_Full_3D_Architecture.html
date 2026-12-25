@@ -1,0 +1,1838 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SONU AI v2.7.6 (TITON) — সম্পূর্ণ ৭-ডেক ইন্টারেক্টিভ Full 3D সিস্টেম আর্কিটেকচার</title>
+<style>
+  :root {
+    --bg-deep: #04020b;
+    --bg-mid: #100822;
+    --panel: rgba(13, 9, 26, 0.90);
+    --panel-strong: rgba(16, 11, 33, 0.96);
+    --border: rgba(244, 114, 182, 0.30);
+    --border-cyan: rgba(56, 189, 248, 0.32);
+    --rose: #f472b6;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --gold: #fbbf24;
+    --violet: #a78bfa;
+    --orange: #fb923c;
+    --red: #fb7185;
+    --txt: #f8fafc;
+    --dim: #cbd5e1;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw; height: 100vh; overflow: hidden;
+    background: radial-gradient(circle at 38% 36%, #22103c 0%, #0a0517 56%, #030208 100%);
+    color: var(--txt);
+    font-family: "Nirmala UI", "Hind Siliguri", "Segoe UI", system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+  #canvas3d { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
+  #canvas3d:active { cursor: grabbing; }
+  .top-hud {
+    position: fixed; top: 10px; left: 12px; right: 382px;
+    padding: 9px 14px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 15px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    z-index: 22; box-shadow: 0 14px 38px rgba(0,0,0,0.65), 0 0 26px rgba(244,114,182,0.12);
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .badge-3d {
+    width: 48px; height: 46px; border-radius: 13px; padding: 2px;
+    background: conic-gradient(from 35deg, #f472b6, #38bdf8, #34d399, #fbbf24, #a78bfa, #f472b6);
+    box-shadow: 0 0 22px rgba(244,114,182,0.48); flex-shrink: 0;
+  }
+  .badge-3d-in {
+    width: 100%; height: 100%; border-radius: 11px; background: #0d071b;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 900; font-size: 9.8px; color: #fbcfe8; line-height: 1.15; letter-spacing: 0.3px;
+  }
+  .badge-3d-in span { font-size: 8px; color: #7dd3fc; }
+  .hud-title { font-size: 13px; font-weight: 800; color: #fbcfe8; }
+  .hud-sub { font-size: 9.5px; color: var(--muted); }
+  .hud-stats { display: flex; gap: 14px; flex-wrap: wrap; }
+  .hud-stat { font-size: 9px; color: var(--dim); }
+  .hud-stat b { color: #7dd3fc; font-weight: 700; }
+  .hud-ctrls { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn-ctrl {
+    padding: 4px 10px; border-radius: 9px; font-size: 9.5px; font-weight: 600;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+    color: var(--dim); cursor: pointer; transition: all 0.2s;
+  }
+  .btn-ctrl:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .btn-ctrl.active { background: rgba(244,114,182,0.25); border-color: var(--rose); color: #fbcfe8; }
+  .search-box {
+    position: fixed; top: 10px; right: 382px; width: 360px; z-index: 22;
+    padding: 8px 12px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; backdrop-filter: blur(16px);
+  }
+  .search-box input {
+    width: 100%; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; padding: 6px 10px; color: #fff; font-size: 10px; font-family: inherit;
+  }
+  .search-box input:focus { outline: none; border-color: var(--rose); }
+  .scenario-bar {
+    position: fixed; top: 70px; right: 382px; z-index: 22;
+    display: flex; gap: 4px; flex-wrap: wrap; max-width: 360px;
+    padding: 6px 10px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 10px; backdrop-filter: blur(16px);
+  }
+  .scen-btn {
+    padding: 3px 9px; border-radius: 7px; font-size: 8.5px; font-weight: 600;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    color: var(--muted); cursor: pointer; transition: all 0.2s; white-space: nowrap;
+  }
+  .scen-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+  .scen-btn.active { background: rgba(56,189,248,0.2); border-color: var(--cyan); color: #7dd3fc; }
+  .spread-bar {
+    position: fixed; top: 112px; right: 382px; z-index: 22;
+    padding: 5px 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; backdrop-filter: blur(16px);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .spread-bar label { font-size: 8.5px; color: var(--muted); font-weight: 600; }
+  .spread-bar input[type="range"] {
+    width: 120px; accent-color: var(--rose); cursor: pointer;
+  }
+  .spread-bar .spread-val { font-size: 8.5px; color: var(--cyan); font-weight: 700; width: 40px; }
+  .inspector {
+    position: fixed; top: 150px; right: 12px; bottom: 12px; width: 360px; z-index: 22;
+    background: var(--panel-strong); border: 1px solid var(--border); border-radius: 16px;
+    backdrop-filter: blur(20px); overflow-y: auto; padding: 16px;
+    box-shadow: 0 14px 38px rgba(0,0,0,0.65), 0 0 26px rgba(56,189,248,0.08);
+  }
+  .insp-header { margin-bottom: 12px; }
+  .insp-badge {
+    display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 9px; font-weight: 800;
+    color: #040712; margin-bottom: 6px;
+  }
+  .insp-name { font-size: 14px; font-weight: 800; color: #fff; margin-bottom: 4px; }
+  .insp-sub { font-size: 9.5px; color: var(--muted); font-family: Consolas, monospace; }
+  .insp-zone {
+    display: block; padding: 6px 10px; border-radius: 8px; font-size: 9px; font-weight: 700;
+    border-left: 3px solid; margin: 10px 0;
+  }
+  .insp-source-status {
+    display: none; padding: 4px 10px; border-radius: 6px; font-size: 8.5px; font-weight: 800;
+    color: #fbbf24; background: rgba(251,191,36,0.15); border: 1px solid rgba(251,191,36,0.3);
+    text-align: center; margin-bottom: 10px;
+  }
+  .insp-section { margin-bottom: 12px; }
+  .insp-label { font-size: 9px; font-weight: 700; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .insp-api { font-size: 9.5px; color: var(--dim); line-height: 1.5; }
+  .insp-summary {
+    font-size: 9.5px; color: var(--dim); line-height: 1.6; padding: 8px 10px;
+    background: rgba(0,0,0,0.3); border-radius: 8px; border-left: 3px solid;
+  }
+  .insp-io { font-size: 9px; color: var(--muted); margin-bottom: 4px; }
+  .insp-io b { color: var(--cyan); font-weight: 700; }
+  .pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .pill-tag {
+    padding: 2px 8px; border-radius: 6px; font-size: 8.5px; font-weight: 600;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.1); color: var(--dim);
+  }
+  .file-tag {
+    display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 8px; font-family: Consolas, monospace;
+    background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.2); color: #7dd3fc;
+  }
+  ul.bullets { list-style: none; margin: 6px 0; }
+  ul.bullets li { font-size: 9px; color: var(--dim); padding: 3px 0 3px 14px; position: relative; line-height: 1.5; }
+  ul.bullets li::before { content: "▸"; position: absolute; left: 0; color: var(--rose); }
+  .tour-bar {
+    position: fixed; bottom: 12px; left: 12px; right: 382px; z-index: 22;
+    padding: 8px 14px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 12px; backdrop-filter: blur(16px);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .tour-counter { font-size: 10px; font-weight: 700; color: var(--cyan); }
+  .tour-msg { font-size: 10px; color: var(--dim); flex: 1; }
+  .tour-btns { display: flex; gap: 6px; }
+  .touch-hint {
+    position: fixed; bottom: 12px; right: 12px; z-index: 22;
+    padding: 4px 8px; background: var(--panel); border: 1px solid var(--border-cyan);
+    border-radius: 8px; font-size: 8px; color: var(--muted);
+    display: none;
+  }
+  .guide-dialog {
+    user-select: text;
+    width: min(1040px, calc(100vw - 28px));
+    height: min(800px, calc(100vh - 28px));
+    max-width: none; max-height: none; padding: 0; margin: auto;
+    overflow: hidden; color: var(--txt);
+    background: linear-gradient(145deg, rgba(18,12,37,0.99), rgba(5,9,22,0.99));
+    border: 1px solid var(--border-cyan); border-radius: 20px;
+    box-shadow: 0 24px 90px rgba(0,0,0,0.78), 0 0 34px rgba(56,189,248,0.13);
+  }
+  .guide-dialog::backdrop { background: rgba(2,2,10,0.82); backdrop-filter: blur(8px); }
+  .guide-shell { height: 100%; display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+  .guide-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    padding: 20px 22px 15px; border-bottom: 1px solid rgba(148,163,184,0.16);
+    background: radial-gradient(circle at 8% 0%, rgba(244,114,182,0.14), transparent 44%);
+  }
+  .guide-kicker { color: #7dd3fc; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+  .guide-head h2 { margin-top: 4px; color: #fff; font-size: clamp(18px,2vw,24px); line-height: 1.3; }
+  .guide-head p { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.55; max-width: 760px; }
+  .guide-close { flex: 0 0 auto; min-width: 38px; min-height: 36px; font-size: 15px; }
+  .guide-layout { min-height: 0; display: grid; grid-template-columns: 218px minmax(0,1fr); }
+  .guide-nav { padding: 13px 10px; overflow-y: auto; border-right: 1px solid rgba(148,163,184,0.14); }
+  .guide-nav button {
+    width: 100%; display: block; padding: 9px 10px; margin: 2px 0; text-align: left;
+    border: 1px solid transparent; border-radius: 9px; color: var(--dim);
+    background: transparent; cursor: pointer; font: inherit; font-size: 11px; line-height: 1.35;
+  }
+  .guide-nav button:hover { background: rgba(255,255,255,0.06); color: #fff; }
+  .guide-nav button[aria-current="page"] { color: #fbcfe8; background: rgba(244,114,182,0.12); border-color: rgba(244,114,182,0.28); }
+  .guide-content { min-height: 0; overflow: auto; padding: 22px clamp(16px,3vw,32px); scrollbar-color: rgba(56,189,248,.38) transparent; }
+  .guide-page[hidden] { display: none !important; }
+  .guide-page h3 { margin: 2px 0 9px; color: #fff; font-size: clamp(17px,2vw,22px); line-height: 1.4; }
+  .guide-page h4 { margin: 2px 0 6px; color: #f8fafc; font-size: 14px; line-height: 1.45; }
+  .guide-page p, .guide-page li { color: #cbd5e1; font-size: 12px; line-height: 1.75; }
+  .guide-page p + p { margin-top: 8px; }
+  .guide-hero { padding: 14px 16px; margin-bottom: 14px; border-radius: 13px; border: 1px solid rgba(56,189,248,0.24); background: linear-gradient(125deg,rgba(56,189,248,0.10),rgba(167,139,250,0.07)); }
+  .guide-chip { display: inline-flex; padding: 4px 8px; margin-bottom: 8px; border-radius: 999px; color: #fde68a; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.25); font-size: 9px; font-weight: 800; }
+  .guide-callout { padding: 12px 14px; margin: 12px 0; border-left: 3px solid var(--gold); border-radius: 8px; background: rgba(251,191,36,0.08); }
+  .guide-callout strong { display: block; margin-bottom: 4px; color: #fde68a; font-size: 12px; }
+  .guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 12px 0; }
+  .guide-card { min-width: 0; padding: 12px; border-radius: 11px; border: 1px solid rgba(148,163,184,0.16); background: rgba(255,255,255,0.035); }
+  .guide-card .guide-role { display: inline-block; margin-bottom: 6px; color: #7dd3fc; font-size: 9px; font-weight: 800; letter-spacing: .03em; }
+  .guide-card p { font-size: 11.5px; }
+  .guide-sequence { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; counter-reset: guide-step; }
+  .guide-sequence li { position: relative; min-height: 44px; padding: 9px 12px 9px 46px; border: 1px solid rgba(148,163,184,0.15); border-radius: 10px; background: rgba(255,255,255,0.035); counter-increment: guide-step; }
+  .guide-sequence li::before { content: counter(guide-step); position: absolute; left: 11px; top: 9px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px; color: #07111f; background: #7dd3fc; font-size: 11px; font-weight: 900; }
+  .guide-sequence strong { color: #fff; }
+  .guide-source { margin-top: 12px; color: #94a3b8; font: 10px/1.6 Consolas,monospace; overflow-wrap: anywhere; }
+  .guide-link { margin-top: 9px; padding: 5px 8px; color: #bae6fd; background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.22); border-radius: 7px; font: inherit; font-size: 10px; cursor: pointer; }
+  .guide-link:hover { background: rgba(56,189,248,0.16); }
+  .guide-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid rgba(148,163,184,0.16); background: rgba(0,0,0,0.2); }
+  .guide-progress { color: #94a3b8; font-size: 10px; }
+  .guide-foot-btns { display: flex; gap: 7px; }
+  .guide-foot .btn-ctrl { min-height: 34px; font-size: 11px; }
+  .guide-foot .btn-ctrl:disabled { opacity: .42; cursor: not-allowed; }
+  .guide-dialog button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+  @media (pointer: coarse) {
+    .touch-hint { display: block; }
+    .top-hud { right: 320px; }
+    .search-box { width: 300px; right: 320px; }
+    .scenario-bar { right: 320px; max-width: 300px; }
+    .spread-bar { right: 320px; }
+    .tour-bar { right: 320px; }
+    .inspector { width: 300px; }
+  }
+  @media (max-width: 700px) {
+    .guide-dialog { width: calc(100vw - 12px); height: calc(100vh - 12px); border-radius: 14px; }
+    .guide-shell { grid-template-rows: auto minmax(0,1fr) auto; }
+    .guide-head { padding: 14px 14px 11px; gap: 10px; }
+    .guide-head p { font-size: 11px; }
+    .guide-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
+    .guide-nav { display: flex; gap: 5px; padding: 8px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid rgba(148,163,184,0.14); }
+    .guide-nav button { width: auto; min-width: max-content; margin: 0; padding: 8px 10px; }
+    .guide-content { padding: 14px; }
+    .guide-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
+    .guide-foot { flex-wrap: wrap; padding: 9px 12px; }
+    .guide-progress { width: 100%; }
+    .guide-foot-btns { width: 100%; justify-content: space-between; }
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas3d"></canvas>
+
+<div class="top-hud">
+  <div class="brand">
+    <div class="badge-3d"><div class="badge-3d-in">SONU AI<span>v2.7.6</span></div></div>
+    <div>
+      <div class="hud-title">SONU AI v2.7.6 — সোর্স-ম্যাপড ৭-লেয়ার ৩ডি সিস্টেম ম্যাপ</div>
+      <div class="hud-sub">ডেস্কটপ · Android companion · AI provider · local memory/security · Studio — source map, runtime-verified নয়</div>
+    </div>
+  </div>
+  <div class="hud-stats">
+    <div class="hud-stat"><b id="statDecks">7</b> স্তর</div>
+    <div class="hud-stat"><b id="statNodes">29</b> উপাদান</div>
+    <div class="hud-stat"><b id="statEdges">41</b> সম্পর্ক</div>
+    <div class="hud-stat"><b>2</b> client</div>
+  </div>
+  <div class="hud-ctrls">
+    <button class="btn-ctrl" id="btnGuide" type="button" aria-haspopup="dialog" aria-controls="guideDialog">📘 সহজ বাংলা</button>
+    <button class="btn-ctrl" id="btnIso">⟳ আইসো</button>
+    <button class="btn-ctrl" id="btnFront">▢ সামনে</button>
+    <button class="btn-ctrl" id="btnTop">△ ওপর</button>
+    <button class="btn-ctrl" id="btnSpin">↻ ঘোরান</button>
+  </div>
+</div>
+
+<div class="search-box">
+  <input type="text" id="nodeSearch" placeholder="🔍 নোড খুঁজুন — নাম, ফাইল, টুল, ফিচার..." />
+</div>
+
+<div class="scenario-bar" id="scenarioBar">
+  <button class="scen-btn active" data-scen="all">সব</button>
+  <button class="scen-btn" data-scen="brain_vision">ভিশন</button>
+  <button class="scen-btn" data-scen="memory">মেমোরি</button>
+  <button class="scen-btn" data-scen="studio">স্টুডিও</button>
+  <button class="scen-btn" data-scen="office">অফিস</button>
+  <button class="scen-btn" data-scen="installer">ইনস্টলার</button>
+  <button class="scen-btn" data-scen="dual_voice">ডুয়াল ভয়েস</button>
+  <button class="scen-btn" data-scen="code_team">কোড টিম</button>
+</div>
+
+<div class="spread-bar">
+  <label>স্তরের ফাঁক:</label>
+  <input type="range" id="rngSpread" min="50" max="150" value="106" />
+  <span class="spread-val" id="spreadVal">106%</span>
+</div>
+
+<div class="inspector" id="inspector">
+  <div class="insp-header">
+    <div class="insp-badge" id="inspBadge" style="background:rgba(244,114,182,0.9)"></div>
+    <div class="insp-name" id="inspName"></div>
+    <div class="insp-sub" id="inspSub"></div>
+  </div>
+  <div class="insp-source-status" id="inspSourceStatus">SOURCE-MAPPED · runtime not certified</div>
+  <div class="insp-zone" id="inspZone"></div>
+  <div class="insp-section">
+    <div class="insp-label">কাজের ইঞ্জিন / পদ্ধতি</div>
+    <div class="insp-api" id="inspApi"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">সহজ ব্যাখ্যা</div>
+    <div class="insp-summary" id="inspSummary"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">কী পায়</div>
+    <div class="insp-io"><b>→</b> <span id="inspInput"></span></div>
+    <div class="insp-label" style="margin-top:6px">কী দেয়</div>
+    <div class="insp-io"><b>←</b> <span id="inspOutput"></span></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">মূল বৈশিষ্ট্য</div>
+    <div class="pills" id="inspPills"></div>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">বিশেষ নোট</div>
+    <ul class="bullets" id="inspBullets"></ul>
+  </div>
+  <div class="insp-section">
+    <div class="insp-label">সংশ্লিষ্ট সোর্স ফাইল</div>
+    <div id="inspFiles" style="display:flex;flex-wrap:wrap;gap:3px;"></div>
+  </div>
+</div>
+
+<div class="tour-bar">
+  <div class="tour-counter" id="tourCounter">ধাপ ০/১২</div>
+  <div class="tour-msg" id="tourMsg">৩ডি ঘোরাতে টানুন · নোডে ক্লিক করলে বিস্তারিত · বোতামে ধাপে ধাপে দেখুন</div>
+  <div class="tour-btns">
+    <button class="btn-ctrl" id="btnPrev">◀ আগের</button>
+    <button class="btn-ctrl" id="btnNext">পরের ▶</button>
+    <button class="btn-ctrl" id="btnPlayTour">▶ ১২ ধাপের ট্যুর</button>
+  </div>
+</div>
+
+<div class="touch-hint">👆 টানুন · ✌️ জুম</div>
+
+<dialog class="guide-dialog" id="guideDialog" aria-labelledby="guideTitle" aria-describedby="guideIntro">
+  <div class="guide-shell">
+    <header class="guide-head">
+      <div>
+        <div class="guide-kicker">SONU AI v2.7.6 · সহজ বাংলা walkthrough</div>
+        <h2 id="guideTitle">পুরো সিস্টেম—সহজ ভাষায়</h2>
+        <p id="guideIntro">চ্যাট, এজেন্ট, Vision, Voice ও Memory কীভাবে যুক্ত—ধাপে ধাপে দেখুন। প্রতিটি পাতার সোর্স নোড খুলে 3D মানচিত্রের সঙ্গে মিলিয়ে নিতে পারবেন।</p>
+      </div>
+      <button class="btn-ctrl guide-close" id="btnGuideClose" type="button" aria-label="গাইড বন্ধ করুন">✕</button>
+    </header>
+    <div class="guide-layout">
+      <nav class="guide-nav" aria-label="বাংলা গাইডের অধ্যায়">
+        <button type="button" data-guide-target="overview" aria-current="page">১ · এক নজরে</button>
+        <button type="button" data-guide-target="journey">২ · একটি অনুরোধের পথ</button>
+        <button type="button" data-guide-target="agents">৩ · কোন এজেন্ট কী?</button>
+        <button type="button" data-guide-target="studio">৪ · Studio-র ৬ role</button>
+        <button type="button" data-guide-target="project">৫ · Project-এর ৬ ধাপ</button>
+        <button type="button" data-guide-target="vision">৬ · Vision</button>
+        <button type="button" data-guide-target="voice">৭ · Voice</button>
+        <button type="button" data-guide-target="memory">৮ · Memory</button>
+        <button type="button" data-guide-target="limits">৯ · কী যাচাই বাকি?</button>
+      </nav>
+      <div class="guide-content" id="guideContent" tabindex="0">
+        <section class="guide-page" data-guide-page="overview" aria-labelledby="guideOverviewTitle">
+          <div class="guide-hero">
+            <span class="guide-chip">৭ স্তর · ২৯ উপাদান · ৪১ সোর্স-সম্পর্ক</span>
+            <h3 id="guideOverviewTitle">SonuAI একটিমাত্র “এজেন্ট” নয়—কয়েকটি কাজের পথের সমন্বয়।</h3>
+            <p>ডেস্কটপের কথোপকথন, টুল চালানো, Vision, Android companion, Memory এবং Studio/Project workflow আলাদা অংশ। অনুরোধ অনুযায়ী এদের কিছু অংশ ব্যবহার হয়; প্রতিটি অনুরোধে সব স্তর একসঙ্গে চলে না।</p>
+          </div>
+          <div class="guide-callout"><strong>3D রেখাগুলো কী বোঝায়?</strong><p>কোন source ফাইল কোন অংশের মালিক বা কোথায় তথ্য যাওয়ার কথা—তা বোঝায়। এগুলো live event, সফল tool call, বা বাস্তব ডিভাইসে feature পাস করার প্রমাণ নয়।</p></div>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">কথোপকথন</span><h4>ডেস্কটপ সহকারী</h4><p>কথা/লেখা নেয়, উত্তর দেয়, অথবা দরকার হলে অনুমোদিত tool চালায়।</p><button class="guide-link" type="button" data-guide-node="desktop_agent">3D-তে দেখুন →</button></article>
+            <article class="guide-card"><span class="guide-role">কাজ তৈরি</span><h4>Studio ও Project দল</h4><p>ছবি, ভিডিও, নথি, সামাজিক খসড়া বা software project—কাজের ধরন অনুযায়ী আলাদা পথ বেছে নেয়।</p><button class="guide-link" type="button" data-guide-node="studio_dispatch">3D-তে দেখুন →</button></article>
+            <article class="guide-card"><span class="guide-role">ইনপুট</span><h4>Vision ও Voice</h4><p>ক্যামেরা/স্ক্রিন/মাইক্রোফোন ব্যবহার অনুমতি, সংযোগ, provider ও device-এর ওপর নির্ভরশীল।</p><button class="guide-link" type="button" data-guide-node="vision_system">Vision নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">প্রসঙ্গ</span><h4>লোকাল Memory</h4><p>সেভ করা তথ্য ও অনুমতিপ্রাপ্ত পুরোনো পর্যবেক্ষণ কথোপকথনে সহায়তা করতে পারে; cloud পাঠানো আলাদা নিয়ন্ত্রণ।</p><button class="guide-link" type="button" data-guide-node="memory_manager">Memory নোড →</button></article>
+          </div>
+          <div class="guide-source">প্রধান সোর্স: `main.py`, `agent/`, `core/vision/`, `memory/`, `core/studio/`, `projects.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="journey" aria-labelledby="guideJourneyTitle" hidden>
+          <h3 id="guideJourneyTitle">একটি অনুরোধ সাধারণত এভাবে এগোয়</h3>
+          <p>সহজ প্রশ্নে মাঝের কয়েকটি ধাপ বাদ যেতে পারে। Tool বা ডিভাইস লাগলে পথটি লম্বা হয়।</p>
+          <ol class="guide-sequence">
+            <li><strong>আপনি বলেন বা লেখেন।</strong> ডেস্কটপে text/mic; paired Android-এও audio বা action আসতে পারে।</li>
+            <li><strong>প্রয়োজনীয় অনুমতি দেখা হয়।</strong> Mic, screen, camera, cloud-vision এবং cloud-memory আলাদা setting; একটির অনুমতি অন্যটির অনুমতি নয়।</li>
+            <li><strong>প্রাসঙ্গিক context যোগ হতে পারে।</strong> Session/profile ও কেবল অনুমোদিত Memory—সব সময় পুরো ইতিহাস নয়।</li>
+            <li><strong>AI উত্তর বানায় বা tool চায়।</strong> সাধারণ উত্তর হলে tool চালানোর দরকার নেই; tool চাইলে নাম ও arguments আসে।</li>
+            <li><strong>Tool gate পরীক্ষা করে।</strong> Loop guard, ঝুঁকি, consent এবং কিছু outbound action-এর social gate প্রয়োগ হয়; ঝুঁকিপূর্ণ কাজে approval লাগতে পারে।</li>
+            <li><strong>নির্বাচিত handler কাজ করে।</strong> File, app, web, Vision, mobile control, Memory বা Studio—যে tool চাওয়া হয়েছে সেটিই।</li>
+            <li><strong>ফল ফিরে আসে।</strong> তা chat/voice-এ দেখানো বা বলা হয়; automatic memory extraction আলাদা opt-in ছাড়া চালানোর কথা নয়।</li>
+          </ol>
+          <div class="guide-callout"><strong>মনে রাখুন</strong><p>Provider key/network, operating-system permission, optional package, file input বা Android device না থাকলে সংশ্লিষ্ট পথ থামতে বা ব্যর্থ হতে পারে। Source-এ path থাকা মানেই প্রতিবার সফল হওয়া নয়।</p></div>
+          <button class="guide-link" type="button" data-guide-node="task_supervisor">Tool ও safety নোড 3D-তে দেখুন →</button>
+        </section>
+
+        <section class="guide-page" data-guide-page="agents" aria-labelledby="guideAgentsTitle" hidden>
+          <h3 id="guideAgentsTitle">“এজেন্ট” নামে আলাদা তিনটি জিনিস আছে</h3>
+          <p>এগুলোকে একটি বড়, সব সময় চলা agent team ভাবলে ভুল হবে। কাজের ধরন অনুযায়ী আলাদা workflow শুরু হয়।</p>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">১ · LIVE CHAT / VOICE</span><h4>কথোপকথনের AI</h4><p>`main.py`-র Gemini Live session audio/text নেয়। মডেল সরাসরি উত্তর দিতে পারে, অথবা tool call পাঠাতে পারে। প্রতিটি সাধারণ কথোপকথন `agent/planner.py`-র বহু-ধাপের plan চালায় না।</p><button class="guide-link" type="button" data-guide-node="voice_session">Session নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">২ · TASK PLANNER + EXECUTOR</span><h4>আলাদা লক্ষ্যভিত্তিক কাজ</h4><p>`create_plan()` লক্ষ্যকে tool-এর ধাপে ভাঙে; `AgentExecutor` ধাপগুলো একে একে চালায়, ফল দেখে সীমিত retry/replan করতে পারে। Software project হলে এটি `projects.py`-র Project Team-এ পাঠায়।</p><button class="guide-link" type="button" data-guide-node="desktop_agent">Planner/Executor নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">৩ · RECURRING TASK</span><h4>Task Supervisor</h4><p>আপনি পুনরাবৃত্ত কাজ চাইলে তার নির্দিষ্ট interval-এ heartbeat, ফল যাচাই ও stop/retry path চলে। এটি নিজে থেকে সব সময় screen/email দেখে এমন general observer নয়।</p><button class="guide-link" type="button" data-guide-node="task_supervisor">Supervisor নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">৪ · SPECIALIST WORKFLOW</span><h4>Studio / Project roles</h4><p>ছবি, ভিডিও, নথি, social draft বা code-এর জন্য আলাদা route ও role config আছে। পরের দুই অধ্যায়ে তাদের কাজ আলাদা করে দেখানো হয়েছে।</p><button class="guide-link" type="button" data-guide-node="project_planner">Project নোড →</button></article>
+          </div>
+          <div class="guide-callout"><strong>সিকোয়েন্সের ধরন</strong><p>Project team সাধারণত ধারাবাহিক handoff করে—এক ধাপের output পরের ধাপ পায়। এগুলো একসঙ্গে স্বাধীনভাবে কাজ করছে, এমন ধরে নেবেন না।</p></div>
+        </section>
+
+        <section class="guide-page" data-guide-page="studio" aria-labelledby="guideStudioTitle" hidden>
+          <h3 id="guideStudioTitle">Studio-র ছয়টি domain role</h3>
+          <p>`core/studio/domain_agents.py`-তে role configuration আছে। Project-এর primary domain বেছে নেওয়ার পর প্রাসঙ্গিক specialist path চলে; ছয়জন সব project-এ একসঙ্গে সক্রিয় নয়।</p>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">THINKER · পরিকল্পনা</span><h4>Brief সাজায়</h4><p>`classify_primary_domain()` source-এ project-এর domain বেছে দেয়। Image/video পথে `plan_creative_brief_with_thinker()` mood, headline বা scene brief বানাতে পারে; config-এ “master router” লেখা থাকলেও প্রতিটি route-এ আলাদা LLM router চলে—এমন নয়।</p><button class="guide-link" type="button" data-guide-node="project_planner">Planner নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">IMAGE · ছবি</span><h4>ছবি তৈরি/সম্পাদনা</h4><p>Image request-এ `run_image_studio_agent()` চলে। Reference, local image processing ও configured provider ব্যবহার হতে পারে; GPU/native dependency এবং output quality আলাদা করে পরীক্ষা দরকার।</p><button class="guide-link" type="button" data-guide-node="image_tools">Image নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">VIDEO · ভিডিও</span><h4>Scene থেকে render</h4><p>`run_video_studio_agent()` video brief/storyboard থেকে media output-এর পথে যায়। FFmpeg, codec, audio, provider ও hardware না মিললে render নাও হতে পারে।</p><button class="guide-link" type="button" data-guide-node="media_export">Media নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">CODER · SOFTWARE</span><h4>Project Team-এ handoff</h4><p>Website/app/software request code domain-এ গেলে ProjectRunner-এর Planner → Coder → Builder → Reviewer → Fixer → Reporter workflow ব্যবহৃত হয়।</p><button class="guide-link" type="button" data-guide-node="code_generation">Coder নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">OFFICE · নথি</span><h4>Word / Excel / Slides</h4><p>Office request document-specific workflow-এ যায়। Output তৈরি হওয়া এবং ফাইলটি ঠিক/সম্পূর্ণ হওয়া আলাদা যাচাইয়ের বিষয়।</p><button class="guide-link" type="button" data-guide-node="office_builder">Office নোড →</button></article>
+            <article class="guide-card"><span class="guide-role">SOCIAL · পোস্ট/খসড়া</span><h4>Copy ও campaign draft</h4><p>Caption, hashtag বা media package প্রস্তুত হতে পারে। বাস্তবে message/post পাঠানো আলাদা outbound action; risk/consent gate ছাড়া diagram-কে publish success ধরে না।</p><button class="guide-link" type="button" data-guide-node="social_workflow">Social নোড →</button></article>
+          </div>
+          <div class="guide-callout"><strong>একটি domain-কে অগ্রাধিকার</strong><p>Image/video request-এ অপ্রয়োজনীয় code/video agent না চালানোর isolation rule আছে। Social handoff কেবল স্পষ্ট অনুরোধে নির্দিষ্ট media/doc path-এর পরে যুক্ত হয়; DAG-এর দ্বিতীয় ধাপও স্বয়ংক্রিয় publish নয়।</p></div>
+          <div class="guide-source">সোর্স: `core/studio/domain_agents.py`, `core/studio/dag_orchestrator.py`, `core/studio/media_apk_engine.py`, `core/studio/social_agent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="project" aria-labelledby="guideProjectTitle" hidden>
+          <h3 id="guideProjectTitle">Software project-এর ছয়টি ধারাবাহিক handoff</h3>
+          <p>`projects.py`-র ProjectRunner code project-এর জন্য role-গুলো একে একে চালায়। Live production path-এ Builder-সহ ছয় ধাপ থাকে; test/mock path ছোট হতে পারে।</p>
+          <ol class="guide-sequence">
+            <li><strong>Planner</strong> — brief, reference ও toolchain দেখে plan/team contract তৈরি করে।</li>
+            <li><strong>Coder</strong> — plan ও contract মেনে workspace-এ project-এর file লেখে বা update করে।</li>
+            <li><strong>Builder</strong> — syntax, toolchain ও asset checks করে; APK path হলে package build করতে পারে। System command-এর ক্ষেত্রে permission gate প্রযোজ্য।</li>
+            <li><strong>Reviewer</strong> — actual files ও Builder-এর ফল দেখে defect/সংশোধনের নির্দেশ দেয়।</li>
+            <li><strong>Fixer</strong> — finding থাকলে পরিবর্তন করে এবং verification আবার চালায়; আগেই approved ও syntax ঠিক হলে skip হতে পারে।</li>
+            <li><strong>Reporter</strong> — summary, README/launcher বা manifest তৈরি করে এবং handoff জানায়।</li>
+          </ol>
+          <div class="guide-callout"><strong>এর মানে “সব build নিশ্চিত সফল” নয়</strong><p>Stage success provider, parser, installed compiler, permissions ও file validation-এর ওপর নির্ভর করে। Syntax check পাস করলেও app-এর end-to-end behavior প্রমাণ হয় না; output আলাদা চালিয়ে দেখতে হয়।</p></div>
+          <div class="guide-callout"><strong>আরও role-এর নাম দেখলে গুলিয়ে ফেলবেন না</strong><p>`projects.py`-র `UNIVERSAL_STUDIO_TEAM_SPECS`-এ Planner, Researcher, Coder, Media Artist, Video Producer, Builder, Reviewer, Fixer ও Reporter—৯টি role description আছে। এটি নিজে ProjectRunner-এর ৯-ধাপের execution নয়; বাস্তব code path `_AGENTS_SIX` বা ছোট test path চালায়। Chief Researcher আলাদা optional pre-step; image/video specialist-ও আলাদা domain route।</p></div>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">BEFORE / OPTIONAL</span><h4>Research + visual assets</h4><p>কিছু live run-এ Chief Researcher brief/demo blueprint যোগ করে; asset bridge-ও কাজে লাগতে পারে। এগুলো ছয়টি serial role-এর সঙ্গে গুলিয়ে ফেলবেন না।</p><button class="guide-link" type="button" data-guide-node="asset_bridge">Asset bridge →</button></article>
+            <article class="guide-card"><span class="guide-role">AFTER / CONDITIONAL</span><h4>আরও যাচাই</h4><p>সঠিক workspace, expected file/domain এবং বাস্তব run—প্রতিটির জন্য আলাদা acceptance দরকার। Manifest লেখা নিজে থেকেই deliverable সঠিক প্রমাণ করে না।</p><button class="guide-link" type="button" data-guide-node="build_verifier">Verifier নোড →</button></article>
+          </div>
+          <div class="guide-source">সোর্স: `projects.py` (`ProjectRunner`, `_AGENTS_SIX`), `core/studio/agent_protocol.py`, `core/studio/runtime_verifier.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="vision" aria-labelledby="guideVisionTitle" hidden>
+          <h3 id="guideVisionTitle">Vision: আগে অনুমতি, তারপর দেখা/বোঝা</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">১ · ইনপুট</span><h4>Camera, screen বা image</h4><p>Camera broker, screen feed বা user-provided image থেকে frame আসে। কোন source ব্যবহার হবে তা request ও permission-এর ওপর নির্ভর করে।</p></article>
+            <article class="guide-card"><span class="guide-role">২ · ব্যাখ্যা</span><h4>OCR / vision model</h4><p>OCR optional adapter; image interpretation local বা provider-backed হতে পারে। Provider-এ image পাঠানোর আগে সংশ্লিষ্ট cloud-vision consent recheck করা হয়।</p></article>
+            <article class="guide-card"><span class="guide-role">৩ · ফল</span><h4>Tool বা project-এ ফেরত</h4><p>Detected text/visual summary কোনো tool result, assistant context বা অনুমতিপ্রাপ্ত Studio reference হতে পারে—প্রতিটি path একই নয়।</p></article>
+          </div>
+          <div class="guide-callout"><strong>গুরুত্বপূর্ণ source caveat</strong><p>এই checkout-এর conditional supervisor OCR-stop path `read_screen_text()` খোঁজে, কিন্তু public OCR API হলো `OCREngine.extract(frame)`। তাই ওই নির্দিষ্ট stop branch source API-র সঙ্গে মেলে না; Vision module থাকলেই ওই integration কাজ করছে বলা যায় না।</p></div>
+          <p>Camera, screen এবং cloud-vision-কে আলাদা অনুমতি হিসেবে ধরুন। Optional Tesseract/native library, provider key ও real device ছাড়া OCR বা multimodal ফল নিশ্চিত নয়।</p>
+          <button class="guide-link" type="button" data-guide-node="vision_system">Capture/OCR নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="vision_toolchain">Vision toolchain নোড →</button>
+          <div class="guide-source">সোর্স: `core/vision/camera_broker.py`, `core/vision/screen_feed.py`, `vision/ocr_engine.py`, `vision/multimodal.py`, `core/privacy/consent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="voice" aria-labelledby="guideVoiceTitle" hidden>
+          <h3 id="guideVoiceTitle">Voice: মাইক্রোফোন থেকে উত্তর-অডিও</h3>
+          <ol class="guide-sequence">
+            <li><strong>Desktop mic বা paired Android</strong> থেকে audio আসে। Mic permission/consent বন্ধ থাকলে capture হওয়ার কথা নয়।</li>
+            <li><strong>Android হলে</strong> companion service PCM audio-কে network-aware WebSocket batch-এ পাঠায়; এটি এক fixed-size chunk নয়।</li>
+            <li><strong>Desktop live session</strong> provider session-এ audio/text পাঠায়; session reconnect/park state `core/session/fsm.py`-তে track হয়।</li>
+            <li><strong>উত্তর</strong> audio stream ও text/transcript UI-তে ফিরতে পারে; tool চাইলে একই session tool handler-এর ফলও পায়।</li>
+          </ol>
+          <div class="guide-callout"><strong>যা এই map প্রমাণ করে না</strong><p>বাস্তব mic quality, latency, dual-device arbitration, wake-word readiness বা Android pairing success। এগুলোর জন্য provider/network setup, permissions, app install ও real-device test দরকার।</p></div>
+          <button class="guide-link" type="button" data-guide-node="voice_session">Desktop session নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="mobile_audio">Android audio নোড →</button>
+          <div class="guide-source">সোর্স: `main.py`, `core/session/fsm.py`, `core/mobile/mobile_bridge.py`, `SonuBridgeService.java`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="memory" aria-labelledby="guideMemoryTitle" hidden>
+          <h3 id="guideMemoryTitle">Memory: local রাখার পথ, cloud পাঠানোর আলাদা পথ</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">LOCAL PROFILE</span><h4>সেভ করা তথ্য</h4><p>Explicit save/forget/clear local JSON/SQLite record বদলায়। Cloud-assisted recall বা prompt-এ personal fact ফেরত দিতে Cloud memory অনুমতি আলাদা করে লাগে।</p></article>
+            <article class="guide-card"><span class="guide-role">LIFELONG STORE</span><h4>SQLite + search</h4><p>দীর্ঘমেয়াদি facts/search local SQLite ও FTS path-এ থাকে। Optional remote embedding বা provider extraction-এর জন্য cloud-memory opt-in লাগে।</p></article>
+            <article class="guide-card"><span class="guide-role">MOBILE OBSERVATION</span><h4>সময়-চিহ্নসহ পুরোনো context</h4><p>অনুমতিপ্রাপ্ত mobile summary memory-তে গেলে তা timestamped historical context—এটি live screen দেখা বা সব সময় নজরদারি নয়।</p></article>
+            <article class="guide-card"><span class="guide-role">AUTOMATIC EXTRACTION</span><h4>দুটি consent দরকার</h4><p>Automatic conversation fact extraction path-এ local memory ও cloud memory—দুটিই enabled থাকা এবং processing চলাকালে consent বহাল থাকা দরকার।</p></article>
+          </div>
+          <div class="guide-callout"><strong>Privacy সীমা</strong><p>Local default মানে DPAPI-সুরক্ষিত storage সব OS-এ আছে—এমন নয়। At-rest encryption ও secure erasure এখনো আলাদা সিদ্ধান্ত/যাচাইয়ের বিষয়। Explicit forget-এর পর পুরোনো snapshot invalidation আছে; নতুন snapshot তৈরি best-effort।</p></div>
+          <button class="guide-link" type="button" data-guide-node="memory_manager">Memory manager নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="lifelong_memory">Lifelong store নোড →</button>
+          <div class="guide-source">সোর্স: `main.py`, `memory/memory_manager.py`, `memory/lifelong_engine.py`, `core/mobile/mobile_memory_ingestor.py`, `core/privacy/consent.py`।</div>
+        </section>
+
+        <section class="guide-page" data-guide-page="limits" aria-labelledby="guideLimitsTitle" hidden>
+          <h3 id="guideLimitsTitle">Source-এ থাকা আর চালিয়ে পাস করা—দুইটি আলাদা কথা</h3>
+          <div class="guide-grid">
+            <article class="guide-card"><span class="guide-role">SOURCE MAP</span><h4>কী দেখায়</h4><p>কোডে কোন module, route, consent check, agent role বা handoff সংজ্ঞায়িত আছে—এবং এই diagram-এর আনুমানিক data flow।</p></article>
+            <article class="guide-card"><span class="guide-role">RUNTIME ACCEPTANCE</span><h4>কী আলাদা করে চালাতে হবে</h4><p>Provider/API, Windows mic/camera, GPU/FFmpeg, Android APK/pairing, filesystem permission, real project launch ও social outbound action।</p></article>
+          </div>
+          <div class="guide-callout"><strong>এই HTML-এর দাবি</strong><p>এটি source-mapped 3D architecture ও walkthrough। এটি live telemetry নয়, প্রতিটি agent/provider route-এর integration test নয়, এবং v2.7.6 release/device certification-ও নয়।</p></div>
+          <p>Map-এ দেখানো verifier নিজেও সব ধরনের end-to-end test নয়। বিশেষ করে build pass, agent-এর “approved” লেখা বা manifest তৈরি—কোনোটিই একা app-এর ব্যবহারযোগ্যতা প্রমাণ করে না।</p>
+          <button class="guide-link" type="button" data-guide-node="security_packaging">Security/packaging নোড →</button>
+          <button class="guide-link" type="button" data-guide-node="build_verifier">Build verifier নোড →</button>
+          <div class="guide-source">বড় finding বা acceptance status-এর জন্য source tree এবং `docs/SONUAI_V2.7.6_STATUS.md` মিলিয়ে দেখুন।</div>
+        </section>
+      </div>
+    </div>
+    <footer class="guide-foot">
+      <div class="guide-progress" id="guideProgress" aria-live="polite">অধ্যায় ১/৯</div>
+      <div class="guide-foot-btns">
+        <button class="btn-ctrl" id="btnGuidePrev" type="button">← আগের অংশ</button>
+        <button class="btn-ctrl" id="btnGuideNext" type="button">পরের অংশ →</button>
+      </div>
+    </footer>
+  </div>
+</dialog>
+
+<script>
+// ============================================================================
+//  SONU AI v2.7.6 — Interactive Volumetric 3D Source Map
+//  7 architecture layers · 29 source-mapped components · 41 directional links
+//  Relationships describe source ownership/data flow, not runtime acceptance.
+//  Scenario Filter · Spread Slider · Camera Momentum · Related Highlight ·
+//  Depth Fog · Touch Gestures · Platform 3D Thickness
+// ============================================================================
+
+const canvas = document.getElementById("canvas3d");
+const ctx = canvas.getContext("2d");
+
+let W = window.innerWidth, H = window.innerHeight;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth; H = window.innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(W * dpr);
+  canvas.height = Math.floor(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+let camYaw = -0.38, camPitch = 0.42, camZoom = 0.84, camPanX = 0, camPanY = 0;
+let targetYaw = -0.38, targetPitch = 0.42, targetZoom = 0.84, targetPanX = 0, targetPanY = 0;
+let camVelYaw = 0, camVelPitch = 0;
+let spreadY = 1.06, autoSpin = false;
+let dragging = false, dragMoved = false, prevX = 0, prevY = 0;
+let dragVelYaw = 0, dragVelPitch = 0;
+let currentScenario = "all", searchQuery = "", selectedNodeId = "vision_system", hoveredNodeId = null;
+let hitBoxes = [], tourIndex = -1, tourTimer = null;
+
+let lastTouchDist = 0;
+
+const STARS = Array.from({ length: 155 }, (_, i) => ({
+  x: ((Math.sin(i * 78.233) * 43758.5453) % 1) * 1250 - 625,
+  y: ((Math.sin(i * 19.191) * 19283.1123) % 1) * 980 - 490,
+  z: ((Math.sin(i * 41.717) * 65432.9871) % 1) * 980 - 490,
+  r: 0.75 + (i % 3) * 0.55,
+  tw: i * 0.65
+}));
+
+// ── 7 architecture layers (source snapshot; not runtime telemetry) ──
+const PLATFORMS = [
+  { id: "deck_brain_vision", cx: 0, yBase: 300, cz: -8, rx: 405, rz: 96, color: "#f472b6",
+    title: "LAYER +3 · Vision I/O · Memory · Privacy Consent" },
+  { id: "deck_mobile_edge", cx: 0, yBase: 185, cz: 0, rx: 405, rz: 98, color: "#10b981",
+    title: "LAYER +2 · Android Companion · PCM Bridge · Device Actions" },
+  { id: "deck_desktop_body", cx: 0, yBase: 72, cz: 0, rx: 400, rz: 96, color: "#a78bfa",
+    title: "LAYER +1 · Desktop Runtime · Session · Planner · Tools" },
+  { id: "deck_code_team", cx: 0, yBase: -42, cz: 0, rx: 435, rz: 122, color: "#38bdf8",
+    title: "LAYER 0 · Project Workflow · Build / Review / Delivery" },
+  { id: "wing_creative", cx: -222, yBase: -175, cz: 16, rx: 212, rz: 124, color: "#fb923c",
+    title: "LEFT STUDIO WING · Image · Animation · Media Export Modules" },
+  { id: "wing_office_social", cx: 238, yBase: -175, cz: 16, rx: 175, rz: 112, color: "#34d399",
+    title: "RIGHT WING · Office Documents · Social Workflow" },
+  { id: "deck_foundation", cx: 0, yBase: -298, cz: 0, rx: 375, rz: 92, color: "#fbbf24",
+    title: "FOUNDATION · Provider Routing · Privacy · Security · Packaging" }
+];
+
+// ── 29 source-mapped components (presence is not proof of runtime acceptance) ──
+const NODES = [
+  // LAYER +3: Vision, memory, consent
+  { id: "vision_system", badge: "👁️ VISION I/O", sourceMappedHighlight: true, shape: "crystal",
+    zone: "LAYER +3 · Vision Capture, Screen Feed & OCR Adapters",
+    label: "Vision Capture & OCR", sub: "Camera broker · Screen feed · Optional OCR",
+    tokenCost: "Local / provider-dependent",
+    apiModel: "`core/vision/camera_broker.py` + `core/vision/screen_feed.py` + `vision/ocr_engine.py` + `vision/multimodal.py`",
+    color: "#f472b6", pos: { x: -285, y: 300, z: -12 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision"],
+    inputTxt: "Camera, screen or image frames after relevant permission checks",
+    outputTxt: "Vision events and optional OCR text; runtime depends on permissions and native/model dependencies",
+    pills: ["Camera Broker", "Screen Feed", "Optional Tesseract OCR", "Camera + Cloud Consent", "No `core/brain` package"],
+    files: ["core/vision/camera_broker.py", "core/vision/screen_feed.py", "vision/vision_pipeline.py", "vision/ocr_engine.py", "vision/multimodal.py", "api_keys.py"],
+    summary: "বর্তমান checkout-এ camera broker, screen feed, vision pipeline ও OCR adapter আছে; `core/brain` package নেই। Local capture source consent-এর ওপর নির্ভরশীল; Gemini multimodal provider call-এর আগে এবং retry/fallback boundary-তে camera + cloud-vision consent recheck হয়। Optional OCR/native dependencies ও device acceptance ছাড়া module থাকা runtime success প্রমাণ করে না।",
+    bullets: [
+      "`vision/multimodal.py` পাঠানোর আগে `camera_vision` capability (camera + cloud vision) fail-closedভাবে recheck করে; `api_keys.vision_generate` cloud-vision control-ও পরীক্ষা করে।",
+      "OCR public API `OCREngine.extract(frame)`; supervisor-এর conditional-stop integration-এ আলাদা mismatch আছে—audit report দেখুন।"
+    ]
+  },
+  { id: "memory_manager", badge: "💾 MEMORY", sourceMappedHighlight: true, shape: "hex",
+    zone: "LAYER +3 · Memory Manager, Mobile Ingestion & Prompt Context",
+    label: "Memory Manager", sub: "Profile JSON · Timestamped mobile observations · Scoped remember/forget",
+    tokenCost: "Local storage; provider paths separately gated",
+    apiModel: "`main.py` prompt builder → `core/mobile/mobile_memory_ingestor.py` → `memory/memory_manager.py` → `memory/lifelong_engine.py`",
+    color: "#38bdf8", pos: { x: -95, y: 300, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "memory"],
+    inputTxt: "Explicit remember requests, consented mobile summaries, and optional cloud-extracted conversation facts",
+    outputTxt: "Local JSON/SQLite notes plus timestamped mobile-memory prompt context (not live screen state)",
+    pills: ["Memory Consent", "Separate Cloud-Memory Opt-in", "Linked Forget/Clear", "JSON + SQLite"],
+    files: ["main.py", "core/mobile/mobile_memory_ingestor.py", "memory/memory_manager.py", "memory/lifelong_engine.py", "core/privacy/consent.py"],
+    summary: "Mobile UI summaries/app calibration require local-memory plus screen-source consent at save; stale UI text is scrubbed on screen revocation. The `limit=5` provider-prompt path also requires cloud-memory consent and labels observations as historical. Atomic local writes report failure. Explicit forget/clear invalidates pre-delete DB snapshots before mutation and then attempts a fresh snapshot; storage encryption and secure erasure remain unresolved.",
+    bullets: [
+      "Automatic conversation extraction requires both local-memory capture and the dedicated cloud-memory opt-in; mobile summaries and ordinary explicit saves remain local by default.",
+      "Mobile observations are timestamped context, not current screen pixels. No live screen/camera capture occurs merely because this memory is in the prompt."
+    ]
+  },
+  { id: "lifelong_memory", badge: "🗃️ LIFELONG DB", sourceMappedHighlight: true, shape: "box",
+    zone: "LAYER +3 · SQLite FTS5 · Local Search · Explicit Cloud-Memory Option",
+    label: "Lifelong Memory Store", sub: "SQLite · FTS5 · Local semantic recall · Consent-gated embedding",
+    tokenCost: "Local by default; provider use is opt-in",
+    apiModel: "`memory/lifelong_engine.py` · SQLite + FTS5 + local vector + optional Gemini embedding endpoint",
+    color: "#ec4899", pos: { x: 100, y: 300, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "memory"],
+    inputTxt: "Categorized facts, scope, importance and optional context snippet; memory-search query text",
+    outputTxt: "Local SQLite facts/search by default; optional remote embeddings only after cloud-memory opt-in",
+    pills: ["SQLite / FTS5", "Local-first", "Cloud Memory OFF by default", "API key in request header"],
+    files: ["memory/lifelong_engine.py", "memory/memory_manager.py", "api_keys.py", "core/privacy/consent.py", "user_profile.py"],
+    summary: "Local SQLite/FTS and deterministic local semantic vectors remain available without provider access. Fact embeddings and semantic query embeddings are both gated by the separate `cloud_memory` setting (default OFF); consent is rechecked before sending, and the Gemini API key is carried in `x-goog-api-key`, not the URL. A request already in flight cannot be recalled.",
+    bullets: [
+      "Search passes `use_cloud_embedding` only when the dedicated cloud-memory preference is ON; absent/malformed settings deny provider access.",
+      "Explicit forget/clear restores from an available snapshot when the DB is missing, purges pre-delete rolling/temp snapshots before mutation, removes matching FTS/chapter data, and attempts a fresh post-delete snapshot. Snapshot purge failure aborts the DB mutation; secure erasure and scheduled retention remain open."
+    ]
+  },
+  { id: "privacy_controls", badge: "🛡️ CONSENT", sourceMappedHighlight: false, shape: "crystal",
+    zone: "LAYER +3 · Independent Capture, Collection & Provider Consent",
+    label: "Privacy Consent Controls", sub: "Mic · Screen · Camera · Cloud Vision · Cloud Memory · Notifications",
+    tokenCost: "Local policy checks; provider data transfer requires opt-in",
+    apiModel: "`core/privacy/consent.py` · per-control profile flags · fail-closed defaults",
+    color: "#fbbf24", pos: { x: 288, y: 300, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision", "memory"],
+    inputTxt: "Explicit user profile choices; missing or malformed flags",
+    outputTxt: "Capability allow/deny checks; absent or malformed values default OFF",
+    pills: ["Microphone", "Screen / Camera", "Cloud Vision", "Cloud Memory", "Local Memory / Notifications"],
+    files: ["core/privacy/consent.py", "user_profile.py", "main.py", "memory/lifelong_engine.py"],
+    summary: "Consent module mic, screen, camera, cloud vision, cloud memory, automatic memory, PC inventory, notification ও proactive controls আলাদাভাবে মাপে। Cloud memory fresh profile-এ OFF এবং saved-memory provider prompts, extraction ও embeddings—সবখানে opt-in চায়; অনুপস্থিত/malformed preference fail-closed।",
+    bullets: [
+      "Camera multimodal route-এ camera + cloud-vision দুটোই লাগে; mobile `read_screen` provider context পড়ার আগে screen + cloud-vision চায়; automatic conversation extraction-এ memory + cloud-memory দুটোই লাগে।",
+      "Prompt-only image generation এখনও explicit request-এ text prompt পাঠাতে পারে; cloud-memory checkbox সব provider transfer-এর global consent নয়। Hardware/device acceptance বাকি।"
+    ]
+  },
+
+  // LAYER +2: Android companion and voice transport
+  { id: "voice_session", badge: "⚡ VOICE SESSION", sourceMappedHighlight: false, shape: "crystal",
+    zone: "LAYER +2 · Live Voice Session & Paired Device Inputs",
+    label: "Voice Session Path", sub: "Desktop session · Provider response · Mobile bridge channel",
+    tokenCost: "Provider-dependent",
+    apiModel: "`main.py` + `core/session/fsm.py` + `core/mobile/mobile_bridge.py` + `providers.py`",
+    color: "#10b981", pos: { x: -285, y: 185, z: -8 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "User audio/text, paired mobile events, session and tool state",
+    outputTxt: "Provider-backed response/audio and routed tool calls; behavior depends on credentials/network",
+    pills: ["Session FSM", "Gemini Live Path", "Provider Keys", "Runtime-dependent"],
+    files: ["main.py", "providers.py", "core/session/fsm.py", "core/mobile/mobile_bridge.py"],
+    summary: "Desktop voice/session lifecycle, provider access ও mobile bridge source-এ যুক্ত; simultaneous-device arbitration বা latency claim এই map-এ certified feature হিসেবে ধরা হয়নি।",
+    bullets: [
+      "Agent OFF/park ও reconnect lifecycle path আছে; log-এ GoAway/close দেখা গেলেই defect প্রমাণ হয় না।",
+      "Provider/network/device setup ছাড়া live voice acceptance যাচাই করা যায়নি।"
+    ]
+  },
+  { id: "mobile_audio", badge: "📱 PCM BRIDGE", sourceMappedHighlight: false, shape: "crystal",
+    zone: "LAYER +2 · Android PCM Upload & WebSocket Batching",
+    label: "Mobile Audio Bridge", sub: "Adaptive batch sizes · WebSocket PCM · Network-aware buffering",
+    tokenCost: "Provider-dependent",
+    apiModel: "`SonuBridgeService.runMicUploadLoop()` + `core/mobile/mobile_bridge.py`",
+    color: "#06b6d4", pos: { x: -95, y: 185, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "16 kHz PCM16 microphone frames from Android",
+    outputTxt: "Adaptive WebSocket batches (source selects roughly 2,400–9,600 bytes by route/network)",
+    pills: ["16 kHz PCM16", "Adaptive 2.4–9.6 KB", "Queue / Congestion Handling", "Not fixed 4,800 B"],
+    files: ["mobile_app/src/ai/sonu/companion/SonuBridgeService.java", "core/mobile/mobile_bridge.py"],
+    summary: "Android service PCM frame queue করে; batch size WebSocket readiness ও WAN state অনুযায়ী বদলায়। তাই নির্দিষ্ট 60 ms/4,800-byte chunk contract হিসেবে architecture-এ দেখানো ঠিক নয়।",
+    bullets: [
+      "Source values: connected WebSocket path-এ 2,400–4,800 bytes; fallback path-এ network অনুযায়ী 3,200–9,600 bytes।",
+      "Actual latency, audio quality ও reconnect behavior Android device/network-এ পরীক্ষা করা হয়নি।"
+    ]
+  },
+  { id: "android_launcher", badge: "📱 ANDROID APPS", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER +2 · Android Companion App Launcher",
+    label: "Android App Launcher", sub: "29 source entries · package/URL based launch routes",
+    tokenCost: "Local UI routing",
+    apiModel: "`MainActivity.ALL_29_FLAGSHIP_APPS` + `mobile_app/AndroidManifest.xml`",
+    color: "#2dd4bf", pos: { x: 100, y: 185, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "User-selected app or launcher action",
+    outputTxt: "Android package launch or configured web URL fallback",
+    pills: ["29 Entries", "Discord Present", "CapCut Present", "Spotify Present"],
+    files: ["mobile_app/src/ai/sonu/companion/MainActivity.java", "mobile_app/AndroidManifest.xml"],
+    summary: "বর্তমান `ALL_29_FLAGSHIP_APPS`-এ 29টি entry আছে; Discord, CapCut ও Spotify-ও তালিকায় আছে। আগের 25-app/তিনটি app বাদ দাবিটি source-এর সঙ্গে মেলে না।",
+    bullets: [
+      "Source count হলো array entry count; ইনস্টল থাকা app বা প্রতিটি OEM package-এ success-এর প্রমাণ নয়।",
+      "Android APK/device launch acceptance এই audit run-এ করা হয়নি।"
+    ]
+  },
+  { id: "android_control", badge: "📲 DEVICE CONTROL", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER +2 · Companion UI, Pairing & Remote Device Actions",
+    label: "Android Companion Controls", sub: "Pairing · Service · Control routes · Screen/audio features",
+    tokenCost: "Network / device-dependent",
+    apiModel: "`MainActivity.java` + `SonuBridgeService.java` + `actions/mobile_control.py`",
+    color: "#34d399", pos: { x: 288, y: 185, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "Pairing payloads, companion actions, permission grants and service intents",
+    outputTxt: "Local/LAN/tunnel HTTP or WebSocket requests to the desktop bridge",
+    pills: ["Pair Token", "Android Service", "HTTP / WebSocket", "Security Review Required"],
+    files: ["mobile_app/src/ai/sonu/companion/MainActivity.java", "mobile_app/src/ai/sonu/companion/SonuBridgeService.java", "actions/mobile_control.py"],
+    summary: "Android companion pairing ও remote-control logic এখানে; credentials app-private SharedPreferences-এ রাখা, Android cleartext policy বিস্তৃত, এবং desktop bridge WAN/tunnel path আলাদা security finding।",
+    bullets: [
+      "Manifest-এ `allowBackup=true`; scanned resource tree-তে pair-secret backup exclusion rule পাওয়া যায়নি।",
+      "Native/device-specific behavior Android build ও real device-এ যাচাই করা বাকি।"
+    ]
+  },
+
+  // LAYER +1: Desktop application runtime, tool dispatch, and studio routing
+  { id: "desktop_agent", badge: "🧠 DESKTOP AGENT", sourceMappedHighlight: false, shape: "crystal",
+    zone: "LAYER +1 · Desktop Planner, Tool Schema & Provider Router",
+    label: "Desktop Planner & Providers", sub: "Live chat/tool calls + separate task planner",
+    tokenCost: "Provider-dependent",
+    apiModel: "`main.py` + `agent/planner.py` + `agent/executor.py` + `providers.py`",
+    color: "#a78bfa", pos: { x: -328, y: 72, z: -12 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all"],
+    inputTxt: "User goal, session context, enabled tools and saved memory",
+    outputTxt: "Live-session answer/tool call; separate planner/executor task results",
+    pills: ["Tool Schema", "Provider Routing", "Agent Executor", "Calls May Be Remote"],
+    files: ["main.py", "agent/planner.py", "agent/executor.py", "providers.py", "api_keys.py", "ui.py", "core/ui/chat_style.py", "user_profile.py"],
+    summary: "Desktop live conversation path `main.py`-তে session খুলে উত্তর বা tool call সামলায়; `agent/planner.py` + `agent/executor.py` আলাদা লক্ষ্যভিত্তিক task path, আর software project গেলে `projects.py`-র ProjectRunner চলে। Tool handler-এ যাওয়ার আগে loop/risk/consent checks প্রযোজ্য। Provider, credential ও network অনুযায়ী request remote হতে পারে; `Aa` chat style profile-এ সংরক্ষিত।",
+    bullets: [
+      "Planner prompt-এর নিষেধ ও examples-এ conflict আছে; audit report-এ exact source lines ও impact আছে।",
+      "Chat customizer timestamp ও speaker-badge options-ও profile-এ রাখে; Tk UI rendering এই environment-এ চালানো হয়নি।",
+      "Architecture labels source ownership দেখায়, end-to-end verified tool success নয়।"
+    ]
+  },
+  { id: "task_supervisor", badge: "🎯 TASK SUPERVISOR", sourceMappedHighlight: false, shape: "hex",
+    zone: "LAYER +1 · Tool Dispatch, Risk Gate & Recurring Task Supervisor",
+    label: "Tools & Task Supervisor", sub: "Action handlers · loop checks · risk confirmation",
+    tokenCost: "Provider / tool-dependent",
+    apiModel: "`core/automation/task_supervisor.py` + `safety.py` + `main.py` dispatch",
+    color: "#c084fc", pos: { x: -164, y: 72, z: 16 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all"],
+    inputTxt: "Planned tool call, task schedule, screen consent and local result text",
+    outputTxt: "Action result, retry/stop decision, or an explicit confirmation request",
+    pills: ["Risk Classification", "Confirmation Tokens", "Recurring Tasks", "OCR Stop Gap"],
+    files: ["core/automation/task_supervisor.py", "agent/executor.py", "agent/loop_guard.py", "safety.py", "main.py"],
+    summary: "Risk classification and local confirmation gates are implemented in source. Conditional screen-text stop currently looks for `vision.ocr_engine.read_screen_text()`, but that module exposes `OCREngine.extract(frame)` instead; the screen-OCR branch is skipped. Tool-output matching remains active.",
+    bullets: [
+      "User/tool confirmation paths and permission leases are separate from the optional screen OCR check.",
+      "Supervisor OCR mismatch is source-verified; it was not repaired as part of this documentation/audit task."
+    ]
+  },
+  { id: "session_lifecycle", badge: "🔄 SESSION FSM", sourceMappedHighlight: false, shape: "octa",
+    zone: "LAYER +1 · Session State & Lifecycle",
+    label: "Session Lifecycle", sub: "CONNECTING · LIVE · RECONNECTING · PARKED",
+    tokenCost: "Runtime-dependent",
+    apiModel: "`core/session/fsm.py` + lifecycle handlers in `main.py`",
+    color: "#8b5cf6", pos: { x: 0, y: 72, z: 82 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "dual_voice"],
+    inputTxt: "Agent ON/OFF, provider connection, stream loss and reconnect events",
+    outputTxt: "Session phase updates and park/reconnect behavior",
+    pills: ["State Machine", "Parked on OFF", "Reconnect Path", "Runtime Test Needed"],
+    files: ["core/session/fsm.py", "main.py", "core/observability/structured_log.py"],
+    summary: "Session FSM states ও allowed transitions track করে; `main.py`-তে connect/reconnect/Agent OFF lifecycle আছে। Log-এ planned GoAway/close একা defect প্রমাণ নয়—network/device reproduction দরকার।",
+    bullets: [
+      "FSM source describes mirrored phase state; it does not by itself guarantee all resources close correctly.",
+      "Captured redacted log cycles were treated as observation, not a confirmed bug."
+    ]
+  },
+  { id: "studio_dispatch", badge: "🎨 STUDIO ROUTES", sourceMappedHighlight: true, shape: "octa",
+    zone: "LAYER +1 · Studio Manifest, Schemas & Action Dispatch",
+    label: "Studio Action Dispatcher", sub: "8 image + 7 video routes in current manifest",
+    tokenCost: "Provider / action-dependent",
+    apiModel: "`actions/studio_action_manifest.py` + `actions/media_studio_tools.py` + `projects.py`",
+    color: "#818cf8", pos: { x: 164, y: 72, z: -14 }, size: { w: 68, h: 40, d: 52 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Image/video action schema, parameters and project/workspace context",
+    outputTxt: "Dispatched local/cloud operation or project-manager handoff, depending on route",
+    pills: ["8 Image Routes", "7 Video Routes", "14 + 17 Future Target", "Evidence Varies"],
+    files: ["actions/studio_action_manifest.py", "actions/media_studio_tools.py", "core/studio/agent_protocol.py", "projects.py"],
+    summary: "Current supported manifest count 8 image + 7 video; 14+17 is a future target. Per-action success/error evidence varies, and historical `add_voiceover` is documented as unimplemented.",
+    bullets: [
+      "Schema/dispatch presence does not prove each route succeeds with real inputs, provider, FFmpeg or GPU.",
+      "No local Android/APK or full Studio runtime acceptance was run for this audit."
+    ]
+  },
+  { id: "vision_toolchain", badge: "👁️ VISION TOOLS", sourceMappedHighlight: false, shape: "hex",
+    zone: "LAYER +1 · Vision Pipeline & Optional Computer-Vision Adapters",
+    label: "Vision Toolchain", sub: "Pipeline · Runtime · Objects · Multimodal · OCR",
+    tokenCost: "Local / provider-dependent",
+    apiModel: "`vision/vision_pipeline.py` + `vision/runtime.py` + `vision/multimodal.py` + `core/vision/*`",
+    color: "#60a5fa", pos: { x: 328, y: 72, z: 14 }, size: { w: 66, h: 40, d: 52 },
+    scenarios: ["all", "brain_vision"],
+    inputTxt: "Explicitly authorized local frames, files or vision queries",
+    outputTxt: "Vision events, detections or provider-backed interpretation where configured",
+    pills: ["Vision Pipeline", "OCR Adapter", "Optional Native Dependencies", "Consent-gated paths"],
+    files: ["vision/vision_pipeline.py", "vision/runtime.py", "vision/multimodal.py", "vision/object_detector.py", "vision/ocr_engine.py"],
+    summary: "Vision package contains distinct adapters and pipeline modules. The 3D map avoids claiming every detector/model is installed, loaded, connected to a `Brain` layer, or hardware-tested.",
+    bullets: [
+      "Optional packages, model files, Tesseract and device permissions vary by install.",
+      "Use `core/privacy/consent.py` boundaries; actual device acceptance remains open."
+    ]
+  },
+
+  // LAYER 0: Project creation, verification and reporting roles
+  { id: "project_planner", badge: "1 · PLANNER", sourceMappedHighlight: false, shape: "crystal",
+    zone: "LAYER 0 · Project Manager & Planning Handoff",
+    label: "Project Planner", sub: "Brief · references · team contract",
+    tokenCost: "Provider-dependent",
+    apiModel: "`projects.py` + `core/studio/chief_researcher.py` + `core/studio/domain_agents.py`",
+    color: "#fbbf24", pos: { x: -250, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Project intent, workspace choice, domain and task details",
+    outputTxt: "Project workflow/plan records and downstream build tasks",
+    pills: ["Project Manager", "Domain Agents", "Plan Handoff", "Provider-dependent"],
+    files: ["projects.py", "core/studio/chief_researcher.py", "core/studio/domain_agents.py", "core/studio/agent_protocol.py"],
+    summary: "`projects.py` owns project/workspace orchestration and delegates specialist work where applicable. A planned role or class name is not evidence of a successful project build.",
+    bullets: [
+      "The source tree does not define a separate C1–C9 Brain runtime layer.",
+      "Deliverable validation is a separate security/integrity finding in the audit report."
+    ]
+  },
+  { id: "asset_bridge", badge: "⚡ ASSET BRIDGE", sourceMappedHighlight: false, shape: "hex",
+    zone: "LAYER 0 · Asset & Framework Scaffolding Helpers",
+    label: "Asset / Scaffold Bridge", sub: "Asset mapping · logo helpers · framework scaffold",
+    tokenCost: "Local / provider-dependent",
+    apiModel: "`core/studio/asset_bridge.py` + `logo_engine.py` + `universal_polyglot_engine.py`",
+    color: "#f59e0b", pos: { x: -162, y: -32, z: 44 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Project specification, asset references and workspace files",
+    outputTxt: "Local assets/scaffold data or a handoff into project code generation",
+    pills: ["Asset Bridge", "Logo Engine", "Scaffold Helpers", "Workspace-dependent"],
+    files: ["core/studio/asset_bridge.py", "core/studio/logo_engine.py", "core/studio/universal_polyglot_engine.py"],
+    summary: "Studio asset/scaffold helpers exist in source. Actual generated format, framework coverage and artifact correctness depend on the selected path and inputs.",
+    bullets: [
+      "This map does not claim every framework or icon export has been runtime-tested.",
+      "Generated asset paths should be checked against the target workspace before reporting success."
+    ]
+  },
+  { id: "code_generation", badge: "2 · CODER", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER 0 · Project Code Generation",
+    label: "Code Generation", sub: "Coder · multi-file workspace output",
+    tokenCost: "Provider-dependent",
+    apiModel: "`projects.py` + `core/studio/project_api_hub.py` + `token_optimizer.py`",
+    color: "#0ea5e9", pos: { x: -62, y: -42, z: -34 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Plan/contract, selected provider, workspace and existing source files",
+    outputTxt: "Generated or updated project files, subject to review and validation",
+    pills: ["Project API Hub", "Context Optimizer", "Workspace Writes", "No fixed token savings"],
+    files: ["projects.py", "core/studio/project_api_hub.py", "core/studio/token_optimizer.py"],
+    summary: "Code generation uses configured project providers and workspace-writing logic. Token/cache savings and production correctness are not asserted without reproducible measurements.",
+    bullets: [
+      "Model output, parser, dependencies and project type affect completeness.",
+      "Treat generated files as untrusted until validation, review and runtime checks pass."
+    ]
+  },
+  { id: "build_verifier", badge: "3 · BUILDER", sourceMappedHighlight: false, shape: "hex",
+    zone: "LAYER 0 · Syntax, Workspace & Deliverable Checks",
+    label: "Build / Runtime Verifier", sub: "Builder · syntax · assets · toolchain",
+    tokenCost: "Local / toolchain-dependent",
+    apiModel: "`projects.py` + `core/studio/runtime_verifier.py` + `agent_protocol.py`",
+    color: "#14b8a6", pos: { x: 50, y: -42, z: 36 }, size: { w: 60, h: 38, d: 48 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Workspace files, expected project kind and available local toolchains",
+    outputTxt: "Static/build result and candidate deliverable list; not universal runtime proof",
+    pills: ["Python / Toolchain Checks", "Artifact Validator", "Domain Check Gap", "Environment-dependent"],
+    files: ["projects.py", "core/studio/runtime_verifier.py", "core/studio/agent_protocol.py"],
+    summary: "Project manager invokes syntax/toolchain and artifact validation paths. The deliverable validator accepts existing absolute files outside the workspace and ignores `expected_domain`; this can produce false verification.",
+    bullets: [
+      "A file being non-empty is not sufficient to prove correct domain, behavior, build, or safety.",
+      "Static source checks passed here; generated-project end-to-end builds were not run."
+    ]
+  },
+  { id: "code_review", badge: "4 · REVIEWER", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER 0 · Review / QA Handoff",
+    label: "Review / QA Stage", sub: "Reviewer · source + build findings",
+    tokenCost: "Provider-dependent",
+    apiModel: "Project workflow in `projects.py` + review/report helpers in `core/studio/*`",
+    color: "#60a5fa", pos: { x: 160, y: -42, z: -34 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Generated files, build result, workspace metadata and review instructions",
+    outputTxt: "Review findings or workflow decision when that stage is invoked",
+    pills: ["Conditional Stage", "Review Evidence Needed", "Provider-dependent"],
+    files: ["projects.py", "core/studio/token_optimizer.py", "core/studio/agent_protocol.py"],
+    summary: "Review behavior is orchestrated in project source and depends on the request/workflow/provider. This node is a map of code ownership, not proof that every build receives a deep security audit.",
+    bullets: [
+      "Review outcome needs independent source/build verification for high-impact projects.",
+      "No percentage reduction or universal QA acceptance claim is made."
+    ]
+  },
+  { id: "repair_loop", badge: "5 · FIXER", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER 0 · Defect Repair / Retry Path",
+    label: "Repair & Retry", sub: "Fixer · conditional repair + recheck",
+    tokenCost: "Provider-dependent",
+    apiModel: "`projects.py` + project verification and recovery paths",
+    color: "#818cf8", pos: { x: 262, y: -42, z: 36 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Build/review error summaries and selected workspace context",
+    outputTxt: "Attempted repairs and a return to verification where configured",
+    pills: ["Conditional Retry", "Re-verify Output", "Not Guaranteed"],
+    files: ["projects.py", "core/studio/runtime_verifier.py", "core/studio/worker_pool.py"],
+    summary: "Repair/retry paths are conditional workflow logic. A retry can still fail or introduce regressions; successful completion requires fresh verification and appropriate runtime tests.",
+    bullets: [
+      "Do not equate an `APPROVED` string or worker response with a passing executable acceptance test.",
+      "The report calls out artifact-boundary validation as a gap."
+    ]
+  },
+  { id: "delivery_reporter", badge: "6 · REPORTER", sourceMappedHighlight: false, shape: "box",
+    zone: "LAYER 0 · Manifest, Summary & Workspace Handoff",
+    label: "Delivery Reporter", sub: "Reporter · summary · manifest · launch notes",
+    tokenCost: "Local / provider-dependent",
+    apiModel: "`projects.py` + `core/studio/agent_protocol.py` + `core/studio/worker_pool.py`",
+    color: "#34d399", pos: { x: 365, y: -42, z: -20 }, size: { w: 54, h: 35, d: 44 },
+    scenarios: ["all", "code_team"],
+    inputTxt: "Workspace scan, verified-file list, build status and project metadata",
+    outputTxt: "Manifest, delivery notes and launch instructions where generated",
+    pills: ["Workspace Inventory", "Deliverables Manifest", "Path Validation Needed"],
+    files: ["projects.py", "core/studio/agent_protocol.py", "core/studio/worker_pool.py"],
+    summary: "Project workflow can produce workspace summaries/manifests. Output accuracy inherits the workspace/path/domain validation behavior; no 100% truthful-manifest claim is made.",
+    bullets: [
+      "Artifact claims should be limited to files inside the intended workspace and correct output domain.",
+      "Release packaging and app launch require their own platform-specific checks."
+    ]
+  },
+
+  // LEFT STUDIO WING: media modules and optional engines
+  { id: "image_tools", badge: "IMAGE TOOLS", sourceMappedHighlight: false, shape: "box",
+    zone: "LEFT WING · Image Editor Routes & Text/Asset Helpers",
+    label: "Image Tools", sub: "Manifest routes · local transforms · provider generation",
+    tokenCost: "Provider / dependency-dependent",
+    apiModel: "`actions/media_studio_tools.py` + `core/studio/unicode_text_renderer.py` + image engines",
+    color: "#f472b6", pos: { x: -368, y: -175, z: -38 }, size: { w: 58, h: 36, d: 46 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Prompt or user-selected image and route-specific options",
+    outputTxt: "Image artifact or explicit tool error; source-image processing may be local or provider-backed",
+    pills: ["8 Declared Routes", "Local + Cloud Paths", "Wrapper Evidence Varies"],
+    files: ["actions/media_studio_tools.py", "actions/studio_action_manifest.py", "core/studio/unicode_text_renderer.py", "core/studio/media_apk_engine.py"],
+    summary: "Image editor exposes the eight manifest routes. Some paths are local image transforms and some may use configured providers; per-route wrapper-level success evidence is incomplete.",
+    bullets: [
+      "Prompt-only generation differs from uploading/capturing a source image; consent and data-flow must remain explicit.",
+      "No blanket HarfBuzz, GrabCut, HD quality or 100% success guarantee is represented here."
+    ]
+  },
+  { id: "beauty_module", badge: "✨ PORTRAIT MODULE", sourceMappedHighlight: false, shape: "octa",
+    zone: "LEFT WING · Portrait Retouch Module",
+    label: "Portrait Retouch Module", sub: "Optional image-processing path · runtime acceptance pending",
+    tokenCost: "Dependency-dependent",
+    apiModel: "`core/studio/beauty_engine.py` + image editor handler",
+    color: "#ec4899", pos: { x: -225, y: -170, z: -46 }, size: { w: 62, h: 40, d: 50 },
+    scenarios: ["all", "studio"],
+    inputTxt: "User-selected portrait file and route options",
+    outputTxt: "A transformed image file or a dependency/input error",
+    pills: ["Source Module Present", "Input-dependent", "No Runtime Claim"],
+    files: ["core/studio/beauty_engine.py", "actions/media_studio_tools.py", "actions/studio_action_manifest.py"],
+    summary: "Portrait retouch implementation module and public route are present. Face-mesh quality, native dependency availability, performance and output quality were not validated in this audit run.",
+    bullets: [
+      "Do not advertise fixed landmark count or local-only behavior without a reproducible device test.",
+      "Test representative images, malformed input and dependency-missing paths."
+    ]
+  },
+  { id: "color_pipeline", badge: "🎞️ COLOR PIPELINE", sourceMappedHighlight: false, shape: "hex",
+    zone: "LEFT WING · Color/LUT & Shader Utilities",
+    label: "Color Processing Modules", sub: "LUT / shader utilities · measure per device",
+    tokenCost: "Local / dependency-dependent",
+    apiModel: "`core/studio/cinematic_lut_3d.py` + `core/studio/gpu_shader_engine.py`",
+    color: "#fb923c", pos: { x: -85, y: -175, z: -38 }, size: { w: 60, h: 38, d: 48 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Image/video frame and selected color operation",
+    outputTxt: "Transformed media frame or a fallback/error result",
+    pills: ["LUT Module", "Shader Module", "Benchmark Not Verified"],
+    files: ["core/studio/cinematic_lut_3d.py", "core/studio/gpu_shader_engine.py", "actions/media_studio_tools.py"],
+    summary: "Color/LUT and shader modules are present. This diagram does not assert 12 presets, SIMD timing, GPU availability or preservation of visual quality without sample-based verification.",
+    bullets: [
+      "Confirm CPU/GPU fallback, output format and color correctness on supported hardware.",
+      "Feature presence and performance acceptance are separate gates."
+    ]
+  },
+  { id: "avatar_media", badge: "🧊 AVATAR / ANIMATION", sourceMappedHighlight: false, shape: "octa",
+    zone: "LEFT WING · Avatar, Animation & Music Utilities",
+    label: "Avatar / Animation Modules", sub: "Source modules · external/runtime dependencies may apply",
+    tokenCost: "Dependency / provider-dependent",
+    apiModel: "`talking_avatar.py` + `animation_engine.py` + `music_composer.py`",
+    color: "#38bdf8", pos: { x: -295, y: -175, z: 64 }, size: { w: 64, h: 40, d: 50 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Media assets, settings and text/audio inputs according to module",
+    outputTxt: "Module-specific animation/audio artifact when dependencies and inputs are available",
+    pills: ["Talking Avatar Module", "Animation Module", "Music Module", "Runtime Test Needed"],
+    files: ["core/studio/talking_avatar.py", "core/studio/animation_engine.py", "core/studio/music_composer.py"],
+    summary: "Avatar/animation/music source modules are shown as available utilities only. Actual lip-sync, 3D depth, TTS, auto-ducking and artifact quality are not certified by file presence.",
+    bullets: [
+      "Dependency, model, API, audio and output-path behavior require targeted tests.",
+      "No fixed 3D/quality claim is made in this source map."
+    ]
+  },
+  { id: "media_export", badge: "🎬 MEDIA EXPORT", sourceMappedHighlight: true, shape: "hex",
+    zone: "LEFT WING · FFmpeg / Media Render & Playback Paths",
+    label: "Media Export & Playback", sub: "FFmpeg wrapper · optional hardware encoding · player route",
+    tokenCost: "Local / hardware-dependent",
+    apiModel: "`core/studio/media_apk_engine.py` + `core/device/gpu_compute.py` + `actions/sonu_video_player.py`",
+    color: "#eab308", pos: { x: -135, y: -175, z: 64 }, size: { w: 62, h: 38, d: 48 },
+    scenarios: ["all", "studio"],
+    inputTxt: "Frames/audio/video inputs and project export settings",
+    outputTxt: "Media artifact if FFmpeg/runtime dependencies and input are available",
+    pills: ["FFmpeg Integration", "Hardware Encoder Optional", "1080p Not Certified"],
+    files: ["core/device/gpu_compute.py", "core/studio/media_apk_engine.py", "actions/sonu_video_player.py", "requirements.txt"],
+    summary: "Media pipeline integrates FFmpeg and GPU capability paths; software fallback, installed binary, codec availability and target resolution depend on packaging/device. No bundled FFmpeg version or 1080p pass claim is made.",
+    bullets: [
+      "Check packaged binary, missing-FFmpeg path, CPU fallback, codec support and output playback on Windows.",
+      "No real GPU/render test was run in this environment."
+    ]
+  },
+
+  // RIGHT STUDIO WING: document and social workflows
+  { id: "office_builder", badge: "OFFICE DOCS", sourceMappedHighlight: false, shape: "hex",
+    zone: "RIGHT WING · Office Document Builder",
+    label: "Office Document Builder", sub: "DOCX · XLSX · PPTX route and local libraries",
+    tokenCost: "Dependency / provider-dependent",
+    apiModel: "`actions/office_builder.py` + `core/studio/domain_agents.py`",
+    color: "#34d399", pos: { x: 168, y: -175, z: -24 }, size: { w: 64, h: 38, d: 50 },
+    scenarios: ["all", "office"],
+    inputTxt: "Document type, content outline, language and file destination",
+    outputTxt: "Office document artifact or a routed failure response",
+    pills: ["DOCX", "XLSX", "PPTX", "Reopen / Validate Output"],
+    files: ["actions/office_builder.py", "core/studio/domain_agents.py", "requirements.txt"],
+    summary: "Office builder route and document-library dependencies are present. Output schema, formulas, layout, localization and round-trip opening need representative document tests.",
+    bullets: [
+      "Do not claim every spreadsheet contains a working formula without inspecting generated workbook output.",
+      "Office/OOXML end-to-end acceptance was not run here."
+    ]
+  },
+  { id: "social_workflow", badge: "SOCIAL WORKFLOW", sourceMappedHighlight: false, shape: "box",
+    zone: "RIGHT WING · Social Draft / DAG / Outbound Action Paths",
+    label: "Social Workflow", sub: "DAG orchestration · drafts · high-risk outbound confirmation",
+    tokenCost: "Provider / connector-dependent",
+    apiModel: "`dag_orchestrator.py` + `social_agent.py` + `actions/social_post_agent.py` + `safety.py`",
+    color: "#2dd4bf", pos: { x: 306, y: -175, z: 38 }, size: { w: 64, h: 38, d: 50 },
+    scenarios: ["all", "office"],
+    inputTxt: "User request, draft text/media and connected platform state",
+    outputTxt: "Draft or outbound action; publish/send routes are subject to risk confirmation",
+    pills: ["DAG Module", "Draft Path", "High-risk Confirmation", "Connector-dependent"],
+    files: ["core/studio/dag_orchestrator.py", "core/studio/social_agent.py", "actions/social_post_agent.py", "safety.py"],
+    summary: "Social workflow modules and outbound actions exist. Do not infer zero auto-publish, all-platform coverage or successful delivery solely from the DAG/agent names; verify confirmation and connector behavior per path.",
+    bullets: [
+      "`safety.py` marks public/outbound actions high risk in several tool paths; test all dispatch routes and leases.",
+      "No real connected-app publish/send test was performed."
+    ]
+  },
+
+  // FOUNDATION: provider routing, storage, security and packaging
+  { id: "provider_hub", badge: "⚡ PROVIDER HUB", sourceMappedHighlight: false, shape: "crystal",
+    zone: "FOUNDATION · Provider Configuration, API Keys & Studio Hub",
+    label: "Provider & API Hub", sub: "Configured providers · key rotation · project-scoped routes",
+    tokenCost: "Provider-dependent",
+    apiModel: "`providers.py` + `api_keys.py` + `core/studio/project_api_hub.py` + `token_optimizer.py`",
+    color: "#38bdf8", pos: { x: -150, y: -298, z: 0 }, size: { w: 86, h: 38, d: 56 },
+    scenarios: ["all", "code_team", "studio"],
+    inputTxt: "Tool/project prompt, enabled provider configuration and API keys",
+    outputTxt: "Provider selection, model response, fallback or quota/error result",
+    pills: ["Provider-dependent", "API Key Store", "Project-scoped Hub", "No fixed savings claim"],
+    files: ["providers.py", "api_keys.py", "core/studio/project_api_hub.py", "core/studio/token_optimizer.py"],
+    summary: "Main provider routing and project API hub are separate paths. Model availability, provider quota, remote data handling and token/cost use depend on each caller and live configuration.",
+    bullets: [
+      "Web search passes `model=` to API-key helpers whose current signatures do not accept it; fallback keeps a call path but model-aware exhaustion is lost.",
+      "No percentage token saving or 100% quota isolation is asserted."
+    ]
+  },
+  { id: "security_packaging", badge: "🔐 SECURITY / BUILD", sourceMappedHighlight: true, shape: "hex",
+    zone: "FOUNDATION · Risk Gate · Key Storage · Mobile Network · Packaging",
+    label: "Security & Packaging", sub: "Source-defined controls · platform acceptance still open",
+    tokenCost: "Local / OS-dependent",
+    apiModel: "`safety.py` + `core/security/keyring.py` + `core/privacy/consent.py` + Android manifest/network config + NSIS workflow",
+    color: "#fbbf24", pos: { x: 155, y: -298, z: 0 }, size: { w: 86, h: 38, d: 56 },
+    scenarios: ["all", "installer", "dual_voice", "code_team", "studio"],
+    inputTxt: "Tool action, user consent, secret/config data, mobile network state and build inputs",
+    outputTxt: "Risk/confirmation decision, protected configuration path, bridge/tunnel startup and installer artifacts",
+    pills: ["Windows Keyring / DPAPI", "Risk Gate", "Android Cleartext Review", "Tunnel / Installer"],
+    files: ["safety.py", "core/security/keyring.py", "core/storage/paths.py", "mobile_app/AndroidManifest.xml", "mobile_app/res/xml/network_security_config.xml", "core/mobile/cloud_tunnel.py", "sonu_installer.nsi", ".github/workflows/windows-installer.yml"],
+    summary: "Windows keyring, consent/risk controls, Android networking, mobile tunnel and NSIS build are separate security surfaces. Source review found Android cleartext/credential issues and default bridge/tunnel exposure; repository status says this is not a validated release.",
+    bullets: [
+      "Windows DPAPI/keyring coverage does not imply Android SharedPreferences are encrypted or backup-excluded.",
+      "Installer source/CI workflow does not equal manual install, signed release, Android APK or real-device acceptance."
+    ]
+  }
+];
+
+// ── Directed source relationships (not runtime telemetry) ──
+const EDGES = [
+  // Vision, consent and memory
+  { from: "privacy_controls", to: "vision_system", color: "#fbbf24" },
+  { from: "vision_system", to: "vision_toolchain", color: "#f472b6" },
+  { from: "privacy_controls", to: "memory_manager", color: "#fbbf24" },
+  { from: "memory_manager", to: "lifelong_memory", color: "#38bdf8" },
+  { from: "memory_manager", to: "desktop_agent", color: "#38bdf8" },
+  { from: "lifelong_memory", to: "desktop_agent", color: "#ec4899" },
+  { from: "privacy_controls", to: "voice_session", color: "#fbbf24" },
+
+  // Android companion, device service and desktop voice path
+  { from: "android_launcher", to: "android_control", color: "#2dd4bf" },
+  { from: "android_control", to: "mobile_audio", color: "#34d399" },
+  { from: "mobile_audio", to: "voice_session", color: "#06b6d4" },
+  { from: "voice_session", to: "session_lifecycle", color: "#10b981" },
+  { from: "session_lifecycle", to: "desktop_agent", color: "#a78bfa" },
+
+  // Desktop tools, safety and Studio dispatch
+  { from: "vision_toolchain", to: "task_supervisor", color: "#60a5fa" },
+  { from: "desktop_agent", to: "task_supervisor", color: "#a78bfa" },
+  { from: "task_supervisor", to: "studio_dispatch", color: "#c084fc" },
+  { from: "desktop_agent", to: "studio_dispatch", color: "#a78bfa" },
+  { from: "vision_toolchain", to: "studio_dispatch", color: "#818cf8" },
+
+  // Studio fan-out and media processing paths
+  { from: "studio_dispatch", to: "image_tools", color: "#f472b6" },
+  { from: "studio_dispatch", to: "office_builder", color: "#34d399" },
+  { from: "studio_dispatch", to: "media_export", color: "#eab308" },
+  { from: "image_tools", to: "beauty_module", color: "#ec4899" },
+  { from: "beauty_module", to: "color_pipeline", color: "#fb923c" },
+  { from: "color_pipeline", to: "media_export", color: "#eab308" },
+  { from: "avatar_media", to: "media_export", color: "#38bdf8" },
+  { from: "media_export", to: "social_workflow", color: "#2dd4bf" },
+
+  // Project workflow and verifier loop
+  { from: "desktop_agent", to: "project_planner", color: "#a78bfa" },
+  { from: "provider_hub", to: "project_planner", color: "#38bdf8" },
+  { from: "project_planner", to: "asset_bridge", color: "#fbbf24" },
+  { from: "project_planner", to: "code_generation", color: "#38bdf8" },
+  { from: "asset_bridge", to: "code_generation", color: "#f59e0b" },
+  { from: "code_generation", to: "build_verifier", color: "#14b8a6" },
+  { from: "build_verifier", to: "code_review", color: "#60a5fa" },
+  { from: "code_review", to: "repair_loop", color: "#818cf8" },
+  { from: "repair_loop", to: "build_verifier", color: "#818cf8" },
+  { from: "code_review", to: "delivery_reporter", color: "#34d399" },
+  { from: "build_verifier", to: "delivery_reporter", color: "#34d399" },
+
+  // Cross-cutting provider and security relationships
+  { from: "provider_hub", to: "code_generation", color: "#38bdf8" },
+  { from: "provider_hub", to: "image_tools", color: "#38bdf8" },
+  { from: "security_packaging", to: "task_supervisor", color: "#fbbf24" },
+  { from: "security_packaging", to: "mobile_audio", color: "#fbbf24" },
+  { from: "security_packaging", to: "social_workflow", color: "#fbbf24" }
+];
+
+const TOUR_STEPS = [
+  { id: "vision_system", msg: "ধাপ ১/১২: ক্যামেরা, স্ক্রিন বা ছবি থেকে দেখার পথ। অনুমতি ও দরকারি OCR/provider না থাকলে ফল নাও আসতে পারে—module থাকা মানেই পরীক্ষা পাস নয়।" },
+  { id: "memory_manager", msg: "ধাপ ২/১২: কিছু mobile summary সময়-চিহ্নসহ পুরোনো context হিসেবে থাকে; এটি সব সময় live screen দেখা নয়। Save/recall/forget-এর স্থানীয় path আলাদা।" },
+  { id: "lifelong_memory", msg: "ধাপ ৩/১২: দীর্ঘমেয়াদি তথ্য স্থানীয় SQLite/FTS-এ খোঁজা যায়; remote embedding বা automatic extraction-এর জন্য cloud-memory consent লাগে।" },
+  { id: "privacy_controls", msg: "ধাপ ৪/১২: Mic, screen, camera, cloud-vision, cloud-memory ও local-memory আলাদা অনুমতি—একটির অনুমতি অন্যটির বিকল্প নয়।" },
+  { id: "voice_session", msg: "ধাপ ৫/১২: Desktop voice, Android bridge ও session state আলাদা অংশ; এই map বাস্তব device/provider-এ পরীক্ষা করার প্রমাণ নয়।" },
+  { id: "mobile_audio", msg: "ধাপ ৬/১২: Android থেকে অডিও পাঠানোর batch network অনুযায়ী বদলায়; সব সময় একই মাপের chunk নয়।" },
+  { id: "android_launcher", msg: "ধাপ ৭/১২: Android launcher source-এ ২৯টি app entry আছে; ফোনে app install থাকা ও launch সফল হওয়া আলাদা বিষয়।" },
+  { id: "studio_dispatch", msg: "ধাপ ৮/১২: Studio অনুরোধে primary কাজ অনুযায়ী specialist route বেছে নেয়; route থাকা মানেই সব output তৈরি হয়েছে নয়।" },
+  { id: "task_supervisor", msg: "ধাপ ৯/১২: Tool চালাতে loop/risk gate থাকতে পারে। Supervisor-এর screen-OCR stop path-এ source API-র সঙ্গে একটি mismatch আছে।" },
+  { id: "project_planner", msg: "ধাপ ১০/১২: Software build-এ Planner, Coder, Builder, Reviewer, Fixer ও Reporter একে একে কাজ হস্তান্তর করে; এটি universal runtime test নয়।" },
+  { id: "media_export", msg: "ধাপ ১১/১২: Media export FFmpeg/codec/GPU-এর ওপর নির্ভরশীল; এই map render quality বা hardware success certify করে না।" },
+  { id: "security_packaging", msg: "ধাপ ১২/১২: Android network, pairing secret, tunnel ও installer—প্রতিটি আলাদা security surface; release/device acceptance আলাদা করে দরকার।" }
+];
+
+const nodeMap = {};
+NODES.forEach((n) => { nodeMap[n.id] = n; });
+document.getElementById("statDecks").textContent = String(PLATFORMS.length);
+document.getElementById("statNodes").textContent = String(NODES.length);
+document.getElementById("statEdges").textContent = String(EDGES.length);
+
+function matchesSearch(n) {
+  if (!searchQuery) return true;
+  const q = searchQuery.toLowerCase();
+  const hay = (n.label + " " + n.sub + " " + n.badge + " " + n.zone + " " + n.summary + " " + n.files.join(" ") + " " + n.pills.join(" ")).toLowerCase();
+  return hay.indexOf(q) !== -1;
+}
+
+function isNodeActive(n) {
+  const scenOk = currentScenario === "all" || n.scenarios.indexOf(currentScenario) !== -1;
+  return scenOk && matchesSearch(n);
+}
+
+function hexToRgba(hex, alpha) {
+  const c = hex.replace("#", "");
+  const r = parseInt(c.substring(0, 2), 16);
+  const g = parseInt(c.substring(2, 4), 16);
+  const b = parseInt(c.substring(4, 6), 16);
+  return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+}
+
+function getDepthFog(depth) {
+  const fogStart = -200, fogEnd = 300;
+  const t = Math.max(0, Math.min(1, (depth - fogStart) / (fogEnd - fogStart)));
+  return 1.0 - t * 0.55;
+}
+
+function project3D(x, y, z) {
+  const sy = y * spreadY;
+  const cy = Math.cos(camYaw), sYaw = Math.sin(camYaw);
+  const cp = Math.cos(camPitch), sPitch = Math.sin(camPitch);
+  const rx = x * cy - z * sYaw;
+  const rz1 = x * sYaw + z * cy;
+  const ry = sy * cp - rz1 * sPitch;
+  const rz = sy * sPitch + rz1 * cp;
+  const fov = 980;
+  const dist = fov + rz + 490;
+  const scale = (fov / Math.max(150, dist)) * camZoom;
+  const usableW = W > 980 ? W - 374 : W;
+  const cxScreen = usableW * 0.51 + camPanX;
+  const cyScreen = H * 0.53 + camPanY;
+  return { sx: cxScreen + rx * scale, sy: cyScreen - ry * scale, scale: scale, depth: rz };
+}
+
+function drawStars(tSec) {
+  ctx.save();
+  for (let i = 0; i < STARS.length; i++) {
+    const s = STARS[i];
+    const p = project3D(s.x, s.y / spreadY, s.z);
+    if (p.sx < -20 || p.sx > W + 20 || p.sy < -20 || p.sy > H + 20) continue;
+    const fog = getDepthFog(p.depth);
+    const alpha = (0.18 + 0.35 * (0.5 + 0.5 * Math.sin(tSec * 1.6 + s.tw))) * fog;
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, s.r * Math.max(0.5, p.scale), 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(226, 232, 240, " + alpha.toFixed(3) + ")";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCentralSpine(tSec) {
+  const topP = project3D(0, 325, 0);
+  const botP = project3D(0, -320, 0);
+  ctx.save();
+  const grad = ctx.createLinearGradient(topP.sx, topP.sy, botP.sx, botP.sy);
+  grad.addColorStop(0, "rgba(244, 114, 182, 0.42)");
+  grad.addColorStop(0.35, "rgba(16, 185, 129, 0.38)");
+  grad.addColorStop(0.7, "rgba(56, 189, 248, 0.36)");
+  grad.addColorStop(1, "rgba(251, 191, 36, 0.42)");
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([6, 6]);
+  ctx.lineDashOffset = -tSec * 24;
+  ctx.beginPath();
+  ctx.moveTo(topP.sx, topP.sy);
+  ctx.lineTo(botP.sx, botP.sy);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPlatform(plat, tSec) {
+  const steps = 44;
+  ctx.save();
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const p = project3D(px, plat.yBase + 8, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexToRgba(plat.color, 0.08);
+  ctx.fill();
+  ctx.lineWidth = 1.0;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.25);
+  ctx.stroke();
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const p = project3D(px, plat.yBase - 19, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexToRgba(plat.color, 0.052);
+  ctx.fill();
+  ctx.lineWidth = 1.25;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.34);
+  ctx.stroke();
+
+  const vertSteps = 8;
+  for (let i = 0; i < vertSteps; i++) {
+    const ang = (i / vertSteps) * Math.PI * 2;
+    const px = plat.cx + Math.cos(ang) * plat.rx;
+    const pz = plat.cz + Math.sin(ang) * plat.rz;
+    const pTop = project3D(px, plat.yBase + 8, pz);
+    const pBot = project3D(px, plat.yBase - 19, pz);
+    ctx.beginPath();
+    ctx.moveTo(pTop.sx, pTop.sy);
+    ctx.lineTo(pBot.sx, pBot.sy);
+    ctx.strokeStyle = hexToRgba(plat.color, 0.12);
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  for (let i = 0; i <= 36; i++) {
+    const ang = (i / 36) * Math.PI * 2 + tSec * 0.07;
+    const px = plat.cx + Math.cos(ang) * plat.rx * 0.64;
+    const pz = plat.cz + Math.sin(ang) * plat.rz * 0.64;
+    const p = project3D(px, plat.yBase - 19, pz);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.setLineDash([4, 6]);
+  ctx.lineWidth = 0.95;
+  ctx.strokeStyle = hexToRgba(plat.color, 0.17);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const labelPos = project3D(plat.cx, plat.yBase - 19, plat.cz - plat.rz - 11);
+  ctx.font = "700 " + Math.max(9.2, 10.6 * labelPos.scale) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  ctx.fillStyle = hexToRgba(plat.color, 0.88);
+  ctx.textAlign = "center";
+  ctx.fillText(plat.title, labelPos.sx, labelPos.sy);
+  ctx.restore();
+}
+
+function drawEdge(edge, tSec, idx) {
+  const nA = nodeMap[edge.from];
+  const nB = nodeMap[edge.to];
+  if (!nA || !nB) return;
+  const active = isNodeActive(nA) && isNodeActive(nB);
+  const isRelated = (nA.id === selectedNodeId || nB.id === selectedNodeId);
+  const fog = getDepthFog((nA.pos.y + nB.pos.y) * 0.5);
+
+  const pA = project3D(nA.pos.x, nA.pos.y, nA.pos.z);
+  const pB = project3D(nB.pos.x, nB.pos.y, nB.pos.z);
+  const midP = project3D((nA.pos.x + nB.pos.x) * 0.5, (nA.pos.y + nB.pos.y) * 0.5 + 18, (nA.pos.z + nB.pos.z) * 0.5);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pA.sx, pA.sy);
+  ctx.quadraticCurveTo(midP.sx, midP.sy, pB.sx, pB.sy);
+
+  if (isRelated) {
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = hexToRgba(edge.color, 0.85);
+    ctx.shadowColor = edge.color;
+    ctx.shadowBlur = 18;
+  } else {
+    ctx.lineWidth = active ? 1.85 : 0.75;
+    ctx.strokeStyle = hexToRgba(edge.color, (active ? 0.52 : 0.08) * fog);
+  }
+  ctx.stroke();
+
+  if (active) {
+    const packetCount = currentScenario === "all" ? 1 : 2;
+    for (let k = 0; k < packetCount; k++) {
+      const u = (tSec * 0.54 + idx * 0.13 + k * 0.5) % 1.0;
+      const inv = 1 - u;
+      const px = inv * inv * pA.sx + 2 * inv * u * midP.sx + u * u * pB.sx;
+      const py = inv * inv * pA.sy + 2 * inv * u * midP.sy + u * u * pB.sy;
+      ctx.beginPath();
+      ctx.arc(px, py, currentScenario === "all" ? 3.0 : 3.9, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = edge.color;
+      ctx.shadowBlur = 11;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawVolumetric3DNode(node, tSec) {
+  const active = isNodeActive(node);
+  const isSel = node.id === selectedNodeId;
+  const isHov = node.id === hoveredNodeId;
+  const bob = active ? Math.sin(tSec * 2.15 + node.pos.x * 0.02 + node.pos.z * 0.02) * 2.8 : 0;
+  const cx = node.pos.x, cy = node.pos.y + bob, cz = node.pos.z;
+  const hw = node.size.w * 0.48, hh = node.size.h * 0.46, hd = node.size.d * 0.48;
+  const alphaMul = active ? 1.0 : 0.16;
+  const fog = getDepthFog(node.pos.y);
+
+  if (active && (node.sourceMappedHighlight || isSel || isHov)) {
+    const baseRing = project3D(cx, cy - hh * 1.15, cz);
+    const pulse = 1.0 + 0.12 * Math.sin(tSec * 3.4 + cx * 0.03);
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(baseRing.sx, baseRing.sy, hw * 0.85 * baseRing.scale * pulse, hd * 0.42 * baseRing.scale * pulse, 0, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(node.color, (isSel ? 0.28 : 0.12) * fog);
+    ctx.fill();
+    ctx.lineWidth = isSel ? 1.8 : 1.0;
+    ctx.strokeStyle = hexToRgba(node.color, (isSel ? 0.85 : 0.45) * fog);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  let faces = [], allProj = [];
+
+  if (node.shape === "crystal" || node.shape === "octa") {
+    const stretch = node.shape === "crystal" ? 1.28 : 1.14;
+    const top = project3D(cx, cy + hh * stretch, cz);
+    const bot = project3D(cx, cy - hh * stretch, cz);
+    const ring = [project3D(cx - hw, cy, cz), project3D(cx, cy, cz + hd), project3D(cx + hw, cy, cz), project3D(cx, cy, cz - hd)];
+    allProj = [top, bot].concat(ring);
+    for (let i = 0; i < 4; i++) {
+      const n = (i + 1) % 4;
+      faces.push({ pts: [top, ring[i], ring[n]], shade: 0.42 - i * 0.05 });
+      faces.push({ pts: [bot, ring[n], ring[i]], shade: 0.22 - i * 0.025 });
+    }
+  } else if (node.shape === "hex") {
+    const topHex = [], botHex = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      topHex.push(project3D(cx + Math.cos(a) * hw, cy + hh, cz + Math.sin(a) * hd));
+      botHex.push(project3D(cx + Math.cos(a) * hw, cy - hh, cz + Math.sin(a) * hd));
+    }
+    allProj = topHex.concat(botHex);
+    for (let i = 0; i < 6; i++) {
+      const n = (i + 1) % 6;
+      faces.push({ pts: [botHex[i], botHex[n], topHex[n], topHex[i]], shade: 0.22 + (i % 2) * 0.07 });
+    }
+    faces.push({ pts: topHex, shade: 0.44 });
+  } else {
+    const v = [
+      project3D(cx - hw, cy - hh, cz - hd), project3D(cx + hw, cy - hh, cz - hd),
+      project3D(cx + hw, cy + hh, cz - hd), project3D(cx - hw, cy + hh, cz - hd),
+      project3D(cx - hw, cy - hh, cz + hd), project3D(cx + hw, cy - hh, cz + hd),
+      project3D(cx + hw, cy + hh, cz + hd), project3D(cx - hw, cy + hh, cz + hd)
+    ];
+    allProj = v;
+    faces = [
+      { pts: [v[0], v[1], v[2], v[3]], shade: 0.18 },
+      { pts: [v[4], v[5], v[6], v[7]], shade: 0.28 },
+      { pts: [v[0], v[4], v[7], v[3]], shade: 0.22 },
+      { pts: [v[1], v[5], v[6], v[2]], shade: 0.25 },
+      { pts: [v[3], v[2], v[6], v[7]], shade: 0.45 }
+    ];
+  }
+
+  faces.sort((a, b) => {
+    const da = a.pts.reduce((s, p) => s + p.depth, 0) / a.pts.length;
+    const db = b.pts.reduce((s, p) => s + p.depth, 0) / b.pts.length;
+    return db - da;
+  });
+
+  ctx.save();
+  if (active && (isSel || isHov)) {
+    ctx.shadowColor = node.color;
+    ctx.shadowBlur = isSel ? 24 : 15;
+  }
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    ctx.beginPath();
+    for (let j = 0; j < f.pts.length; j++) {
+      if (j === 0) ctx.moveTo(f.pts[j].sx, f.pts[j].sy);
+      else ctx.lineTo(f.pts[j].sx, f.pts[j].sy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = hexToRgba(node.color, f.shade * alphaMul * fog);
+    ctx.fill();
+    ctx.lineWidth = isSel ? 1.9 : (isHov ? 1.5 : 1.05);
+    ctx.strokeStyle = isSel ? "rgba(255,255,255," + (0.95 * alphaMul * fog) + ")" : hexToRgba(node.color, (isHov ? 0.92 : 0.70) * alphaMul * fog);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const centerP = project3D(cx, cy, cz);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < allProj.length; i++) {
+    const p = allProj[i];
+    if (p.sx < minX) minX = p.sx;
+    if (p.sx > maxX) maxX = p.sx;
+    if (p.sy < minY) minY = p.sy;
+    if (p.sy > maxY) maxY = p.sy;
+  }
+
+  const sc = Math.max(0.68, Math.min(1.18, centerP.scale));
+  ctx.save();
+  ctx.globalAlpha = (active ? 1.0 : 0.22) * fog;
+
+  ctx.font = "800 " + (10.6 * sc).toFixed(1) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  const wTitle = ctx.measureText(node.label).width;
+  ctx.font = "600 " + (8.9 * sc).toFixed(1) + "px Consolas, 'Segoe UI', sans-serif";
+  const wSub = ctx.measureText(node.sub).width;
+
+  const cardW = Math.max(wTitle, wSub) + 20 * sc;
+  const cardH = 30 * sc;
+  const cardX = centerP.sx - cardW * 0.5;
+  const cardY = minY - cardH - 5 * sc;
+
+  ctx.fillStyle = isSel ? "rgba(26, 14, 46, 0.96)" : "rgba(9, 7, 20, 0.88)";
+  ctx.strokeStyle = isSel ? "#ffffff" : hexToRgba(node.color, 0.84);
+  ctx.lineWidth = isSel ? 1.7 : 1.05;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 7 * sc);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "900 " + (8.2 * sc).toFixed(1) + "px 'Segoe UI', sans-serif";
+  const bTxt = node.badge;
+  const bW = ctx.measureText(bTxt).width + 10 * sc;
+  const bH = 12.5 * sc;
+  const bX = centerP.sx - bW * 0.5;
+  const bY = cardY - bH * 0.68;
+  ctx.fillStyle = hexToRgba(node.color, 0.95);
+  ctx.beginPath();
+  ctx.roundRect(bX, bY, bW, bH, 4 * sc);
+  ctx.fill();
+  ctx.fillStyle = "#040712";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(bTxt, centerP.sx, bY + bH * 0.52);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 " + (10.5 * sc).toFixed(1) + "px 'Nirmala UI', 'Segoe UI', sans-serif";
+  ctx.fillText(node.label, centerP.sx, cardY + 11.5 * sc);
+
+  ctx.fillStyle = active ? "#cbd5e1" : "#94a3b8";
+  ctx.font = "600 " + (8.7 * sc).toFixed(1) + "px Consolas, 'Segoe UI', sans-serif";
+  ctx.fillText(node.sub, centerP.sx, cardY + 22.8 * sc);
+  ctx.restore();
+
+  if (active) {
+    const tokenText = node.tokenCost.split(" ")[0].replace(/[^0-9~.]/g, "");
+    if (tokenText) {
+      const isZeroTok = node.tokenCost.indexOf("0") !== -1;
+      const tokenColor = isZeroTok ? "#34d399" : "#fbbf24";
+      ctx.save();
+      ctx.globalAlpha = fog;
+      ctx.font = "700 " + (7.5 * sc).toFixed(1) + "px Consolas, monospace";
+      const tokenW = ctx.measureText("⚙ " + tokenText).width;
+      const tokenX = centerP.sx - tokenW * 0.5;
+      const tokenY = cardY + cardH + 8 * sc;
+      ctx.fillStyle = hexToRgba(tokenColor, 0.15);
+      ctx.beginPath();
+      ctx.roundRect(tokenX - 4, tokenY - 2, tokenW + 8, 11 * sc, 4 * sc);
+      ctx.fill();
+      ctx.fillStyle = tokenColor;
+      ctx.textAlign = "center";
+      ctx.fillText("⚙ " + tokenText, centerP.sx, tokenY + 5 * sc);
+      ctx.restore();
+    }
+  }
+
+  if (active) {
+    hitBoxes.push({ id: node.id, x0: Math.min(minX, cardX) - 4, y0: bY - 4, x1: Math.max(maxX, cardX + cardW) + 4, y1: maxY + 4, depth: centerP.depth });
+  }
+}
+
+function focusNodeCamera(n) {
+  targetPanX = Math.max(-95, Math.min(95, -n.pos.x * 0.14));
+  targetPanY = Math.max(-75, Math.min(75, n.pos.y * 0.10));
+}
+
+function updateInspector(nodeId, flyTo) {
+  const n = nodeMap[nodeId];
+  if (!n) return;
+  selectedNodeId = nodeId;
+  if (flyTo) focusNodeCamera(n);
+
+  document.getElementById("inspZone").textContent = n.zone;
+  document.getElementById("inspZone").style.borderLeftColor = n.color;
+  document.getElementById("inspZone").style.background = hexToRgba(n.color, 0.16);
+
+  const sourceBanner = document.getElementById("inspSourceStatus");
+  sourceBanner.style.display = n.sourceMappedHighlight ? "block" : "none";
+
+  document.getElementById("inspName").textContent = n.label;
+  document.getElementById("inspSub").textContent = n.sub;
+  document.getElementById("inspBadge").textContent = n.badge;
+  document.getElementById("inspBadge").style.background = hexToRgba(n.color, 0.9);
+  document.getElementById("inspApi").innerHTML = "<strong>Engine / Protocol:</strong> " + n.apiModel;
+
+  const sumEl = document.getElementById("inspSummary");
+  sumEl.textContent = n.summary;
+  sumEl.style.borderLeftColor = n.color;
+
+  document.getElementById("inspInput").textContent = n.inputTxt;
+  document.getElementById("inspOutput").textContent = n.outputTxt;
+
+  const pillsEl = document.getElementById("inspPills");
+  pillsEl.innerHTML = "";
+  n.pills.forEach((p) => {
+    const sp = document.createElement("span");
+    sp.className = "pill-tag";
+    sp.textContent = p;
+    pillsEl.appendChild(sp);
+  });
+
+  const bulEl = document.getElementById("inspBullets");
+  bulEl.innerHTML = "";
+  n.bullets.forEach((b) => {
+    const li = document.createElement("li");
+    li.textContent = b;
+    bulEl.appendChild(li);
+  });
+
+  const filesEl = document.getElementById("inspFiles");
+  filesEl.innerHTML = "";
+  n.files.forEach((f) => {
+    const sp = document.createElement("span");
+    sp.className = "file-tag";
+    sp.textContent = f;
+    filesEl.appendChild(sp);
+  });
+}
+
+function renderLoop(ts) {
+  const tSec = (ts || 0) * 0.001;
+
+  if (!dragging) {
+    if (Math.abs(camVelYaw) > 0.0001 || Math.abs(camVelPitch) > 0.0001) {
+      targetYaw += camVelYaw;
+      targetPitch = Math.max(-0.26, Math.min(1.18, targetPitch + camVelPitch));
+      camVelYaw *= 0.92;
+      camVelPitch *= 0.92;
+    }
+  }
+
+  if (autoSpin && !dragging) targetYaw += 0.0034;
+  camYaw += (targetYaw - camYaw) * 0.11;
+  camPitch += (targetPitch - camPitch) * 0.11;
+  camZoom += (targetZoom - camZoom) * 0.11;
+  camPanX += (targetPanX - camPanX) * 0.10;
+  camPanY += (targetPanY - camPanY) * 0.10;
+
+  ctx.clearRect(0, 0, W, H);
+  hitBoxes = [];
+
+  drawStars(tSec);
+  drawCentralSpine(tSec);
+
+  const sortedPlats = PLATFORMS.slice().sort((a, b) => project3D(b.cx, b.yBase, b.cz).depth - project3D(a.cx, a.yBase, a.cz).depth);
+  for (let i = 0; i < sortedPlats.length; i++) drawPlatform(sortedPlats[i], tSec);
+
+  for (let i = 0; i < EDGES.length; i++) drawEdge(EDGES[i], tSec, i);
+
+  const sortedNodes = NODES.slice().sort((a, b) => project3D(b.pos.x, b.pos.y, b.pos.z).depth - project3D(a.pos.x, a.pos.y, a.pos.z).depth);
+  for (let i = 0; i < sortedNodes.length; i++) drawVolumetric3DNode(sortedNodes[i], tSec);
+
+  requestAnimationFrame(renderLoop);
+}
+
+function pickNode(mx, my) {
+  for (let i = hitBoxes.length - 1; i >= 0; i--) {
+    const hb = hitBoxes[i];
+    if (mx >= hb.x0 && mx <= hb.x1 && my >= hb.y0 && my <= hb.y1) return hb.id;
+  }
+  return null;
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  dragging = true;
+  dragMoved = false;
+  prevX = e.clientX;
+  prevY = e.clientY;
+  camVelYaw = 0;
+  camVelPitch = 0;
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (dragging) {
+    const dx = e.clientX - prevX, dy = e.clientY - prevY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved = true;
+    const dYaw = dx * 0.0055;
+    const dPitch = dy * 0.0045;
+    targetYaw += dYaw;
+    targetPitch = Math.max(-0.26, Math.min(1.18, targetPitch + dPitch));
+    camVelYaw = dYaw * 0.6;
+    camVelPitch = dPitch * 0.6;
+    prevX = e.clientX;
+    prevY = e.clientY;
+  } else {
+    hoveredNodeId = pickNode(e.clientX, e.clientY);
+    canvas.style.cursor = hoveredNodeId ? "pointer" : "grab";
+  }
+});
+
+window.addEventListener("pointerup", (e) => {
+  if (dragging && !dragMoved) {
+    const hit = pickNode(e.clientX, e.clientY);
+    if (hit) updateInspector(hit, true);
+  }
+  dragging = false;
+});
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  targetZoom = Math.max(0.52, Math.min(1.62, targetZoom - e.deltaY * 0.00085));
+}, { passive: false });
+
+canvas.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 2) {
+    lastTouchDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    e.preventDefault();
+  }
+}, { passive: false });
+
+canvas.addEventListener("touchmove", (e) => {
+  if (e.touches.length === 2) {
+    const dist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    if (lastTouchDist > 0) {
+      const ratio = dist / lastTouchDist;
+      targetZoom = Math.max(0.52, Math.min(1.62, targetZoom * ratio));
+    }
+    lastTouchDist = dist;
+    e.preventDefault();
+  }
+}, { passive: false });
+
+canvas.addEventListener("touchend", () => {
+  lastTouchDist = 0;
+});
+
+window.addEventListener("keydown", (e) => {
+  if (document.getElementById("guideDialog").open) return;
+  if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") showTourStep(tourIndex + 1);
+  else if (e.key === "ArrowLeft") showTourStep(tourIndex <= 0 ? TOUR_STEPS.length - 1 : tourIndex - 1);
+});
+
+document.getElementById("btnIso").addEventListener("click", () => {
+  targetYaw = -0.38; targetPitch = 0.42; targetZoom = 0.84; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnFront").addEventListener("click", () => {
+  targetYaw = 0.0; targetPitch = 0.12; targetZoom = 0.88; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnTop").addEventListener("click", () => {
+  targetYaw = 0.0; targetPitch = 1.08; targetZoom = 0.78; targetPanX = 0; targetPanY = 0;
+  camVelYaw = 0; camVelPitch = 0;
+});
+document.getElementById("btnSpin").addEventListener("click", (e) => {
+  autoSpin = !autoSpin;
+  e.currentTarget.classList.toggle("active", autoSpin);
+});
+
+document.querySelectorAll(".scen-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".scen-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentScenario = btn.getAttribute("data-scen") || "all";
+    const firstMatch = NODES.find(isNodeActive);
+    if (firstMatch) updateInspector(firstMatch.id, true);
+  });
+});
+
+document.getElementById("rngSpread").addEventListener("input", (e) => {
+  spreadY = parseFloat(e.target.value) / 100.0;
+  document.getElementById("spreadVal").textContent = e.target.value + "%";
+});
+
+document.getElementById("nodeSearch").addEventListener("input", (e) => {
+  searchQuery = (e.target.value || "").trim();
+  const m = NODES.find(isNodeActive);
+  if (m) updateInspector(m.id, true);
+});
+
+function showTourStep(idx) {
+  tourIndex = (idx + TOUR_STEPS.length) % TOUR_STEPS.length;
+  const st = TOUR_STEPS[tourIndex];
+  currentScenario = "all";
+  searchQuery = "";
+  document.getElementById("nodeSearch").value = "";
+  document.querySelectorAll(".scen-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-scen") === "all");
+  });
+  document.getElementById("tourCounter").textContent = "ধাপ " + (tourIndex + 1) + "/" + TOUR_STEPS.length;
+  document.getElementById("tourMsg").textContent = st.msg;
+  updateInspector(st.id, true);
+}
+
+document.getElementById("btnNext").addEventListener("click", () => showTourStep(tourIndex + 1));
+document.getElementById("btnPrev").addEventListener("click", () => showTourStep(tourIndex <= 0 ? TOUR_STEPS.length - 1 : tourIndex - 1));
+document.getElementById("btnPlayTour").addEventListener("click", (e) => {
+  if (tourTimer) {
+    clearInterval(tourTimer); tourTimer = null;
+    e.currentTarget.textContent = "▶ ১২ ধাপের ট্যুর";
+  } else {
+    showTourStep(tourIndex + 1);
+    e.currentTarget.textContent = "⏸ ট্যুর থামান";
+    tourTimer = setInterval(() => showTourStep(tourIndex + 1), 4600);
+  }
+});
+
+const guideDialog = document.getElementById("guideDialog");
+const guidePages = Array.from(guideDialog.querySelectorAll("[data-guide-page]"));
+const guideTabs = Array.from(guideDialog.querySelectorAll("[data-guide-target]"));
+const guideContent = document.getElementById("guideContent");
+const guideProgress = document.getElementById("guideProgress");
+const guidePrev = document.getElementById("btnGuidePrev");
+const guideNext = document.getElementById("btnGuideNext");
+let guidePageIndex = 0;
+
+function showGuidePage(index) {
+  if (!guidePages.length) return;
+  guidePageIndex = Math.max(0, Math.min(guidePages.length - 1, index));
+  const activePage = guidePages[guidePageIndex];
+  guidePages.forEach((page, i) => { page.hidden = i !== guidePageIndex; });
+  guideTabs.forEach((tab) => {
+    if (tab.getAttribute("data-guide-target") === activePage.getAttribute("data-guide-page")) {
+      tab.setAttribute("aria-current", "page");
+    } else {
+      tab.removeAttribute("aria-current");
+    }
+  });
+  guideProgress.textContent = "অধ্যায় " + (guidePageIndex + 1) + "/" + guidePages.length + " · " + guideTabs[guidePageIndex].textContent.trim();
+  guidePrev.disabled = guidePageIndex === 0;
+  guideNext.disabled = guidePageIndex === guidePages.length - 1;
+  guideContent.scrollTop = 0;
+}
+
+document.getElementById("btnGuide").addEventListener("click", () => {
+  if (!guideDialog.open) guideDialog.showModal();
+  showGuidePage(guidePageIndex);
+  document.getElementById("btnGuideClose").focus();
+});
+document.getElementById("btnGuideClose").addEventListener("click", () => guideDialog.close());
+guideDialog.addEventListener("click", (event) => {
+  if (event.target === guideDialog) guideDialog.close();
+});
+guideDialog.addEventListener("close", () => document.getElementById("btnGuide").focus());
+guideTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const index = guidePages.findIndex((page) => page.getAttribute("data-guide-page") === tab.getAttribute("data-guide-target"));
+    if (index >= 0) showGuidePage(index);
+  });
+});
+guidePrev.addEventListener("click", () => showGuidePage(guidePageIndex - 1));
+guideNext.addEventListener("click", () => showGuidePage(guidePageIndex + 1));
+document.querySelectorAll("[data-guide-node]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const nodeId = button.getAttribute("data-guide-node");
+    if (!nodeMap[nodeId]) return;
+    if (guideDialog.open) guideDialog.close();
+    currentScenario = "all";
+    searchQuery = "";
+    document.getElementById("nodeSearch").value = "";
+    document.querySelectorAll(".scen-btn").forEach((scenarioButton) => {
+      scenarioButton.classList.toggle("active", scenarioButton.getAttribute("data-scen") === "all");
+    });
+    updateInspector(nodeId, true);
+  });
+});
+showGuidePage(0);
+
+updateInspector("vision_system", false);
+requestAnimationFrame(renderLoop);
+</script>
+</body>
+</html>

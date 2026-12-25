@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      Android Network Security Config cannot express private CIDR ranges, while
+      the desktop LAN bridge currently uses HTTP. The application-level
+      BridgeUrlPolicy blocks public cleartext bridge URLs and the HTTPS tunnel
+      requires per-request HMAC. This base permission is a known residual until
+      LAN transport moves to TLS with a pinned certificate.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Strictly enforce HTTPS/TLS on all public internet relay & edge tunnel domains -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">ntfy.sh</domain>
+        <domain includeSubdomains="true">ntfy.envs.net</domain>
+        <domain includeSubdomains="true">ntfy.tedomum.net</domain>
+        <domain includeSubdomains="true">trycloudflare.com</domain>
+        <domain includeSubdomains="true">localhost.run</domain>
+        <domain includeSubdomains="true">lhr.life</domain>
+    </domain-config>
+</network-security-config>

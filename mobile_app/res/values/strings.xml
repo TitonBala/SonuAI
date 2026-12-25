@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SONU AI</string>
+    <string name="acc_service_label">SONU AI Touch &amp; App Control</string>
+    <string name="acc_service_desc">Allows your permanently paired SONU AI desktop to scroll, tap buttons, type text, and open apps on this phone when you ask it to.</string>
+</resources>

@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sonu AI v1.5.8 — সম্পূর্ণ থ্রিডি সিস্টেম স্ট্রাকচার ও অডিট রিপোর্ট</title>
+<style>
+  :root {
+    --bg: #0b080e;
+    --panel: rgba(23, 16, 26, 0.90);
+    --panel2: #1f1523;
+    --panel3: #281b2d;
+    --border: #4a334c;
+    --text: #f5eaf2;
+    --dim: #b591a6;
+    --pri: #e9a0c0;
+    --acc: #db7aa8;
+    --acc2: #ba477f;
+    --ok: #7fd6a8;
+    --cyan: #7ec8f8;
+    --violet: #c4b5fd;
+    --amber: #ffc078;
+    --bad: #ff7a9d;
+    --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: "Segoe UI", "Nirmala UI", "Noto Sans Bengali", sans-serif; user-select: none; }
+  body {
+    background:
+      radial-gradient(950px 540px at 74% -6%, rgba(138, 49, 94, 0.26) 0%, transparent 62%),
+      radial-gradient(760px 480px at 14% 106%, rgba(62, 42, 96, 0.25) 0%, transparent 62%),
+      var(--bg);
+  }
+  #stage { position: fixed; inset: 0; display: block; cursor: grab; z-index: 1; }
+  #stage.drag { cursor: grabbing; }
+
+  /* ── Top Navigation Bar ── */
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px;
+    background: linear-gradient(180deg, rgba(11,8,14,0.96) 0%, rgba(11,8,14,0.82) 78%, rgba(11,8,14,0) 100%);
+    border-bottom: 1px solid rgba(233,160,192,0.12);
+    pointer-events: none;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; pointer-events: auto; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 0 16px rgba(233,160,192,0.35); border: 1px solid rgba(233,160,192,0.4); }
+  .brand h1 { font-size: 16.5px; letter-spacing: 0.4px; font-weight: 700; }
+  .brand h1 b { color: var(--pri); }
+  .brand .sub { font-size: 11px; color: var(--dim); font-family: var(--mono); margin-top: 1px; }
+
+  .modes { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: auto; }
+  .modebtn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 6px 11px; font-size: 12px; cursor: pointer;
+    font-family: inherit; transition: all 0.16s ease; white-space: nowrap;
+  }
+  .modebtn:hover { border-color: var(--pri); transform: translateY(-1px); }
+  .modebtn.on {
+    background: linear-gradient(135deg, #6b2446, #9c3e6b);
+    border-color: var(--pri); color: #fff0f8; font-weight: 600;
+    box-shadow: 0 0 16px rgba(233,160,192,0.32);
+  }
+  .modebtn.audit-btn { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+  .modebtn.audit-btn.on, .modebtn.audit-btn:hover { background: rgba(45, 112, 80, 0.38); color: #eafff3; }
+
+  /* ── Left HUD: 7-Layer Legend + Search + Explode Slider ── */
+  .left-hud {
+    position: fixed; left: 14px; top: 68px; z-index: 15; width: 256px;
+    display: flex; flex-direction: column; gap: 10px; pointer-events: auto;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 13px; padding: 11px 13px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.42);
+    backdrop-filter: blur(6px);
+  }
+  .card h4 {
+    font-size: 10.5px; color: var(--pri); letter-spacing: 1.1px; text-transform: uppercase;
+    margin-bottom: 8px; font-family: var(--mono); display: flex; justify-content: space-between; align-items: center;
+  }
+  .search-box {
+    width: 100%; background: #120c15; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 9px; font-size: 12px; font-family: inherit; outline: none;
+    margin-bottom: 8px;
+  }
+  .search-box:focus { border-color: var(--pri); box-shadow: 0 0 8px rgba(233,160,192,0.25); }
+  .lg-row {
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text);
+    padding: 4px 5px; border-radius: 6px; cursor: pointer; transition: background 0.14s;
+  }
+  .lg-row:hover { background: rgba(233,160,192,0.10); }
+  .lg-row.active-layer { background: rgba(233,160,192,0.18); font-weight: 600; }
+  .lg-dot { width: 11px; height: 11px; border-radius: 3px; flex: none; box-shadow: 0 0 6px currentColor; }
+  .lg-code { font-family: var(--mono); font-size: 10px; color: var(--pri); min-width: 22px; }
+
+  .slider-wrap { margin-top: 6px; }
+  .slider-wrap label { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--pri); cursor: pointer; height: 5px; }
+
+  /* ── Right HUD: Live Simulator + Audit Badges ── */
+  .right-hud {
+    position: fixed; right: 14px; top: 68px; z-index: 15; width: 268px;
+    display: flex; flex-direction: column; gap: 10px; pointer-events: auto;
+  }
+  .sim-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; font-size: 11.8px; }
+  .sim-pill {
+    font-family: var(--mono); font-size: 10.5px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); cursor: pointer; font-weight: 600; transition: 0.15s;
+  }
+  .sim-pill.on { background: rgba(127,214,168,0.18); color: var(--ok); border-color: var(--ok); }
+  .sim-pill.off { background: rgba(255,122,157,0.18); color: var(--bad); border-color: var(--bad); }
+  .sim-pill.amber { background: rgba(255,192,120,0.18); color: var(--amber); border-color: var(--amber); }
+  .sim-pill.cyan { background: rgba(126,200,248,0.18); color: var(--cyan); border-color: var(--cyan); }
+
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat-box {
+    background: #140d18; border: 1px solid rgba(233,160,192,0.18); border-radius: 8px;
+    padding: 6px 8px; text-align: center;
+  }
+  .stat-box b { display: block; font-size: 14px; color: var(--ok); font-family: var(--mono); }
+  .stat-box span { font-size: 10.5px; color: var(--dim); }
+
+  /* ── Bottom-Left Node Inspector Panel ── */
+  .inspector {
+    position: fixed; left: 14px; bottom: 14px; z-index: 18; width: 430px; max-width: calc(100vw - 28px);
+    background: rgba(19, 12, 22, 0.95); border: 1px solid var(--pri);
+    border-radius: 14px; padding: 14px 16px;
+    box-shadow: 0 14px 38px rgba(0,0,0,0.62), 0 0 22px rgba(233,160,192,0.14);
+  }
+  .insp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .inspector h3 { color: var(--pri); font-size: 15px; line-height: 1.3; }
+  .insp-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 8px; }
+  .tag {
+    display: inline-block; font-family: var(--mono); font-size: 10px;
+    padding: 2px 7px; border-radius: 5px; background: #5a203b; color: #ffeaf5; border: 1px solid rgba(233,160,192,0.35);
+  }
+  .tag.ok { background: rgba(34, 92, 63, 0.7); color: var(--ok); border-color: rgba(127,214,168,0.4); }
+  .tag.path { background: #1a1220; color: var(--cyan); border-color: rgba(126,200,248,0.35); }
+  .inspector p { font-size: 12.6px; color: var(--text); line-height: 1.72; user-select: text; }
+  .insp-links { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(233,160,192,0.14); font-size: 11px; color: var(--dim); font-family: var(--mono); }
+
+  /* ── Bottom-Right Camera Controls ── */
+  .cam-bar {
+    position: fixed; right: 14px; bottom: 14px; z-index: 16;
+    display: flex; align-items: center; gap: 6px; pointer-events: auto;
+  }
+  .cambtn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 11.5px; font-family: var(--mono); cursor: pointer;
+  }
+  .cambtn:hover { border-color: var(--pri); color: var(--pri); }
+
+  /* ── Full Audit & File Matrix Modal ── */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 50; background: rgba(7, 4, 10, 0.86);
+    backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(1140px, 96vw); max-height: 88vh; overflow-y: auto;
+    background: #140e18; border: 1px solid var(--pri); border-radius: 16px;
+    padding: 22px 24px; box-shadow: 0 24px 64px rgba(0,0,0,0.75); user-select: text;
+  }
+  .modal-top { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px; }
+  .modal-top h2 { color: var(--pri); font-size: 19px; }
+  .close-btn { background: #3b1829; color: var(--text); border: 1px solid var(--pri); border-radius: 8px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+  .audit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .inv-card { background: #1a121f; border: 1px solid #355844; border-left: 4px solid var(--ok); border-radius: 10px; padding: 11px 13px; }
+  .inv-card b { color: var(--ok); font-size: 13px; display: block; margin-bottom: 4px; }
+  .inv-card span { font-size: 12px; color: var(--text); line-height: 1.55; display: block; }
+  .sec-title { color: var(--pri); font-size: 14px; font-family: var(--mono); margin: 16px 0 9px; letter-spacing: 0.6px; }
+  table.audit-tbl { width: 100%; border-collapse: collapse; font-size: 12.2px; margin-bottom: 14px; }
+  table.audit-tbl th, table.audit-tbl td { border: 1px solid #2e2033; padding: 7px 10px; text-align: left; }
+  table.audit-tbl th { background: #221628; color: var(--pri); font-family: var(--mono); }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill-item { background: #1d1422; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-family: var(--mono); font-size: 11px; color: var(--cyan); }
+
+  @media (max-width: 980px) {
+    .left-hud, .right-hud { display: none; }
+    .inspector { width: calc(100vw - 28px); bottom: 52px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="stage"></canvas>
+
+<!-- ── Top Navigation Bar ── -->
+<div class="topbar">
+  <div class="brand">
+    <img src="data:image/png;base64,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" alt="Sonu AI">
+    <div>
+      <h1>SONU <b>AI</b> v1.5.8 — থ্রিডি সিস্টেম স্ট্রাকচার</h1>
+      <div class="sub">135 ফাইল · 32,247 লাইন · 55 টুল · 354/354 টেস্ট পাস · ZERO TELEMETRY</div>
+    </div>
+  </div>
+  <div class="modes" id="modes">
+    <button class="modebtn on" data-m="all">পূর্ণ 3D ভিউ</button>
+    <button class="modebtn" data-m="voice">ভয়েস + লাইভ স্ক্রিন</button>
+    <button class="modebtn" data-m="security">সিকিউরিটি ও ৪ ইনভ্যারিয়েন্ট</button>
+    <button class="modebtn" data-m="hardware">PC (GPU) ⇄ Laptop (CPU)</button>
+    <button class="modebtn" data-m="chrome">উইজার্ড ও ডার্ক ক্রোম</button>
+    <button class="modebtn" data-m="tools">৫৫ টুল + একক YouTube</button>
+    <button class="modebtn" data-m="projects">৫-এজেন্ট প্রজেক্ট</button>
+    <button class="modebtn audit-btn" id="openAuditBtn">📋 পূর্ণ অডিট রিপোর্ট</button>
+  </div>
+</div>
+
+<!-- ── Left HUD: Layers + Search + 3D Explode ── -->
+<div class="left-hud">
+  <div class="card">
+    <h4><span>৭-স্তরের থ্রিডি স্ট্রাকচার</span><span id="layerReset" style="cursor:pointer;color:var(--ok);font-size:10px;">সব স্তর</span></h4>
+    <input class="search-box" id="searchBox" type="text" placeholder="🔍 মডিউল বা ফাইল খুঁজুন (যেমন: dpapi, wizard)...">
+    <div id="layerList">
+      <div class="lg-row" data-layer="6"><span class="lg-dot" style="background:#7a52aa;color:#7a52aa"></span><span class="lg-code">L6</span> প্যাকেজিং (.exe) ও ক্লাউড ব্রিজ</div>
+      <div class="lg-row" data-layer="5"><span class="lg-dot" style="background:#8c2d56;color:#8c2d56"></span><span class="lg-code">L5</span> UI, উইজার্ড ও ডার্ক ক্রোম</div>
+      <div class="lg-row" data-layer="4"><span class="lg-dot" style="background:#1f634c;color:#1f634c"></span><span class="lg-code">L4</span> ৫৫ টুল, YouTube ও ৫-এজেন্ট</div>
+      <div class="lg-row" data-layer="3"><span class="lg-dot" style="background:#754728;color:#754728"></span><span class="lg-code">L3</span> ডুয়াল-API প্রোভাইডার রাউটার</div>
+      <div class="lg-row" data-layer="2"><span class="lg-dot" style="background:#23577a;color:#23577a"></span><span class="lg-code">L2</span> কোর ইঞ্জিন ও সেশন FSM</div>
+      <div class="lg-row" data-layer="1"><span class="lg-dot" style="background:#6e5320;color:#6e5320"></span><span class="lg-code">L1</span> হার্ডওয়্যার (AMD GPU / CPU) ও I/O</div>
+      <div class="lg-row" data-layer="0"><span class="lg-dot" style="background:#462d63;color:#462d63"></span><span class="lg-code">L0</span> DPAPI ভল্ট, প্রোফাইল ও মেমরি</div>
+    </div>
+    <div class="slider-wrap">
+      <label><span>স্তরের উচ্চতা (3D Explode)</span><span id="explodeVal">1.00×</span></label>
+      <input type="range" id="explodeSlider" min="65" max="165" value="100">
+    </div>
+  </div>
+</div>
+
+<!-- ── Right HUD: Live State Simulator + Verified Metrics ── -->
+<div class="right-hud">
+  <div class="card">
+    <h4><span>লাইভ আর্কিটেকচার সিমুলেটর</span><span>FSM</span></h4>
+    <div class="sim-row">
+      <span>PC AGENT সুইচ (INV-1)</span>
+      <button class="sim-pill on" id="simPower">ON · LIVE</button>
+    </div>
+    <div class="sim-row">
+      <span>মাইক্রোফোন (INV-2)</span>
+      <button class="sim-pill on" id="simMute">UNMUTED</button>
+    </div>
+    <div class="sim-row">
+      <span>লাইভ স্ক্রিন প্রাইভেসি (INV-3)</span>
+      <button class="sim-pill on" id="simScreen">SCREEN ON</button>
+    </div>
+    <div class="sim-row">
+      <span>মেশিন প্রোফাইল (Phase-C)</span>
+      <button class="sim-pill amber" id="simHw">PC · AMD DirectML</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4><span>প্রথম-থেকে-শেষ অডিট ফলাফল</span><span>v1.5.8</span></h4>
+    <div class="stat-grid">
+      <div class="stat-box"><b>354/354</b><span>ইউনিট টেস্ট পাস</span></div>
+      <div class="stat-box"><b>100/100</b><span>মডিউল ইমপোর্ট OK</span></div>
+      <div class="stat-box"><b>11/11</b><span>ডিপ টুলস পাস</span></div>
+      <div class="stat-box"><b>0 Bytes</b><span>বাইরে টেলিমেট্রি</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Bottom-Left Node Detail Inspector ── -->
+<div class="inspector" id="inspector">
+  <div class="insp-head">
+    <h3 id="inspTitle">Sonu AI v1.5.8 — থ্রিডি সিস্টেম স্ট্রাকচার</h3>
+  </div>
+  <div class="insp-badges" id="inspBadges">
+    <span class="tag">7-Layer 3D</span>
+    <span class="tag ok">354/354 PASS</span>
+    <span class="tag path">/home/user/sonu-ai</span>
+  </div>
+  <p id="inspText">যেকোনো থ্রিডি ব্লকে <b>ক্লিক</b> করলে সেই মডিউলের ফাইল পাথ, কাজ, ডাটা-প্রবাহ এবং v1.5.8 বাগ-ফিক্সের বিস্তারিত বাংলায় দেখা যাবে। ডানদিকের <b>লাইভ সিমুলেটর</b> দিয়ে Agent ON/OFF, Mute, Screen Privacy এবং GPU/CPU মোড সরাসরি পরীক্ষা করে দেখুন!</p>
+  <div class="insp-links" id="inspLinks">🖱 ড্র্যাগ = ৩৬০° ঘোরানো · স্ক্রল = জুম · বাম স্লাইডার = স্তর প্রসারণ · ডাবল-ক্লিক = রিসেট</div>
+</div>
+
+<!-- ── Bottom-Right Camera Bar ── -->
+<div class="cam-bar">
+  <button class="cambtn" id="btnAutoRot">⟳ Auto-Rotate: ON</button>
+  <button class="cambtn" id="btnTopView">Top</button>
+  <button class="cambtn" id="btnFrontView">Front</button>
+  <button class="cambtn" id="btnResetCam">Reset 3D</button>
+</div>
+
+<!-- ── Full Start-to-Finish Project Audit Modal ── -->
+<div class="modal-backdrop" id="auditModal">
+  <div class="modal">
+    <div class="modal-top">
+      <h2>🔍 Sonu AI v1.5.8 — সম্পূর্ণ প্রজেক্ট অডিট ও ফাইল স্ট্রাকচার রিপোর্ট</h2>
+      <button class="close-btn" id="closeAuditBtn">✕ বন্ধ করুন</button>
+    </div>
+
+    <div class="audit-grid">
+      <div class="inv-card">
+        <b>INV-1 · Agent Power Gate</b>
+        <span>PC AGENT = OFF করলে মাইক ও স্পিকারের PortAudio স্ট্রিম সম্পূর্ণ বন্ধ হয়, স্ক্রিন ক্যাপচার থেমে যায় এবং UI 10fps-এ নেমে আসে।</span>
+      </div>
+      <div class="inv-card">
+        <b>INV-2 · Pure Silence Mute</b>
+        <span>Mute অবস্থায় নেটওয়ার্কে কোনো রিয়েল মাইক অডিও যায় না (খাঁটি শূন্য PCM ফ্রেম) এবং ইউজার-মাইক ওয়েভ শান্ত ডট-লাইনে থাকে।</span>
+      </div>
+      <div class="inv-card">
+        <b>INV-3 · Screen Privacy Gate</b>
+        <span>Settings → "Privacy · screen visibility" বন্ধ করলে প্রতি ২.৫ সেকেন্ডের লাইভ স্ক্রিন ফ্রেম পাঠানো সাথে সাথে বন্ধ হয়, ভয়েস সচল থাকে।</span>
+      </div>
+      <div class="inv-card">
+        <b>INV-4 · Zero External Telemetry</b>
+        <span>সব API কী Windows DPAPI-তে এনক্রিপ্টেড (`dpapi:1:`), সব লগ (`sonu_events.jsonl`) ও ক্র্যাশ ডাম্প ১০০% লোকাল ডিস্কে থাকে।</span>
+      </div>
+    </div>
+
+    <div class="sec-title">১. ডিরেক্টরি ও কোডবেস পরিমাপ (মোট ১৩৫টি Python ফাইল · ৩২,২৪৭ লাইন)</div>
+    <table class="audit-tbl">
+      <thead>
+        <tr><th>ডিরেক্টরি / অংশ</th><th>ফাইল সংখ্যা</th><th>কোড লাইন</th><th>মূল দায়িত্ব ও যাচাইকৃত অবস্থা</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>root (main.py, ui.py, wizard.py...)</code></td><td>16</td><td>11,868</td><td>কোর লাইভ ইঞ্জিন (`main.py`), Rose Noir UI (`ui.py`), ৫-ধাপ DPI উইজার্ড (`wizard.py`), প্রোভাইডার ও প্রজেক্ট পাইপলাইন — <b>PASS</b></td></tr>
+        <tr><td><code>actions/</code></td><td>39</td><td>11,822</td><td>৫৫টি ডেস্কটপ টুল, একক YouTube প্লেয়ার, ওয়েক-ওয়ার্ড, অটোস্টার্ট, অফিস/ফাইল/ব্রাউজার কন্ট্রোল (`frozen`-safe) — <b>PASS</b></td></tr>
+        <tr><td><code>core/</code></td><td>14</td><td>793</td><td>৭টি সাবপ্যাকেজ: `security` (DPAPI), `session` (FSM), `device` (DirectML/CPU), `vision` (screen_feed), `observability`, `ui` (`window_chrome`), `persona` — <b>PASS</b></td></tr>
+        <tr><td><code>vision/</code></td><td>21</td><td>1,694</td><td>হ্যান্ড জেসচার, এয়ার-মাউস, YOLO ONNX ডিটেকশন, OCR, ফেস ও মোশন গার্ডিয়ান (অন-ডিমান্ড লোডেড) — <b>PASS</b></td></tr>
+        <tr><td><code>agent/</code></td><td>7</td><td>1,514</td><td>টাস্ক প্ল্যানার, এক্সিকিউটর (`_python_exe` গার্ডসহ), রেজিলিয়েন্স ও এরর হ্যান্ডলার — <b>PASS</b></td></tr>
+        <tr><td><code>memory/</code></td><td>2</td><td>483</td><td>৪টি চরিত্রের আলাদা প্রাইভেট এপিসোডিক মেমরি (`bestfriend`, `girlfriend`, `daughter`, `sister`) — <b>PASS</b></td></tr>
+        <tr><td><code>tests/</code></td><td>35</td><td>4,073</td><td>৩৪৬টি স্বয়ংক্রিয় ইউনিট ও ইন্টিগ্রেশন টেস্ট (`pytest`: <b>354 passed, 0 failed</b>) + `deep_tools_test.py` (<b>11/11 PASS</b>)</td></tr>
+      </tbody>
+    </table>
+
+    <div class="sec-title">২. পূর্ণ অডিটে ধরা পড়া ও সমাধানকৃত গুরুত্বপূর্ণ বাগসমূহ (v1.5.8)</div>
+    <table class="audit-tbl">
+      <thead>
+        <tr><th>সমস্যা / বাগ</th><th>মূল কারণ (Root Cause)</th><th>স্থায়ী সমাধান (Verified Fix)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>সাদা টাইটেল বার ও পালক আইকন</td><td>`sonuai.ico` রানটাইম `datas`-এ ছিল না + Tkinter `UpdateWrapper` নতুন HWND তৈরি করে DWM রিসেট করত</td><td>`core/ui/window_chrome.py` (Win64 `DwmSetWindowAttribute` 20/19/35/36/34 + `SWP_FRAMECHANGED` + ৩-স্তরের আইকন) + `sonu_ai.spec` বান্ডলিং</td></tr>
+        <tr><td>Wizard Step 3 বাটন কেটে যাওয়া</td><td>`body` আগে প্যাক হওয়ায় ১২৫%/১৫০% DPI-তে নিচের `foot` (`Save & Next`) স্ক্রিনের বাইরে চলে যেত</td><td>`foot.pack(side="bottom")` সবার আগে প্যাক + DPI-aware `820×620` রিসাইজযোগ্য উইন্ডো + সার্চযোগ্য ডার্ক টাইমজোন পিকার</td></tr>
+        <tr><td>Settings থেকে Wizard রি-রান ও ক্লিপিং</td><td>দ্বিতীয় `tk.Tk()` কনফ্লিক্ট এবং ১২৫%/১৫০% DPI-তে ২-লাইনের র‍্যাপ টেক্সট</td><td>মোডাল `Toplevel` রি-রান (প্রোফাইল প্রি-লোডসহ) + ইউনিফর্ম ২-কলাম গ্রিড (`0` ক্লিপিং ১০০–১৫০% DPI)</td></tr>
+        <tr><td>GPU-ছাড়া ল্যাপটপে UI থ্রেড লোড</td><td>Windows GDI-তে প্রতি `16ms`-এ পুরো ক্যানভাস রিবিল্ড হওয়ায় ইভেন্ট লুপে জট তৈরি হচ্ছিল</td><td>অ্যাডাপ্টিভ ফ্রেম পেসিং (`33ms` কথা বলার সময় / `50ms` শান্ত অবস্থায় / `100ms` OFF অবস্থায়)</td></tr>
+        <tr><td>প্যাকেজড `.exe` সাবপ্রসেস ও ওয়েক-ওয়ার্ড</td><td>`sonuai_wake.py`/`wake_word.py`-এ `sys` মিসিং ও `autostart`/`executor`-এ `sys.executable` ফর্ক ঝুঁকি</td><td>সব ১৩৫ ফাইলে `pyflakes` + ইমপোর্ট সুইপ (`100/100 OK`), `frozen` গার্ড ও `_python_exe()` যুক্ত</td></tr>
+      </tbody>
+    </table>
+
+    <div class="sec-title">৩. লাইভ ঘোষিত ৫৫টি এজেন্ট টুল (`main.TOOL_DECLARATIONS`)</div>
+    <div class="pill-list">
+
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ═══════════════════════════════════════════════════════════════════════════
+   Sonu AI v1.5.8 — Complete 7-Layer Interactive 3D System Structure Engine
+   100% Zero-Dependency HTML5 Canvas 3D Projection + Volumetric Conduits
+   ═══════════════════════════════════════════════════════════════════════════ */
+const cvs = document.getElementById("stage");
+const ctx = cvs.getContext("2d");
+let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+const LAYER_META = [
+  { id: 0, code: "L0", name: "DPAPI সিকিউরিটি ভল্ট, প্রোফাইল ও মেমরি", color: "#462d63", accent: "#b794f4" },
+  { id: 1, code: "L1", name: "হার্ডওয়্যার (AMD GPU / CPU) ও অডিও-স্ক্রিন I/O", color: "#6e5320", accent: "#ffc078" },
+  { id: 2, code: "L2", name: "কোর ইঞ্জিন (SonuAILive) ও সেশন FSM", color: "#23577a", accent: "#7ec8f8" },
+  { id: 3, code: "L3", name: "ডুয়াল-API প্রোভাইডার রাউটার (Gemini · Groq · OR)", color: "#754728", accent: "#ffad75" },
+  { id: 4, code: "L4", name: "৫৫ ডেস্কটপ টুল, একক YouTube ও ৫-এজেন্ট দল", color: "#1f634c", accent: "#7fd6a8" },
+  { id: 5, code: "L5", name: "ডার্ক ক্রোম, ৫-ধাপ উইজার্ড ও ৯০০×৬০০ UI ডেক", color: "#8c2d56", accent: "#e9a0c0" },
+  { id: 6, code: "L6", name: "প্যাকেজিং (SonuAI.exe) ও ক্লাউড TLS ব্রিজ", color: "#5f3d8c", accent: "#d6bcfa" }
+];
+
+const N = (id, layer, x, z, w, d, color, label, sub, file, badge, info) => ({
+  id, layer, x, baseY: layer * 126, y: layer * 126, z, w, h: 46, d,
+  color, label, sub, file, badge, info, on: true, hot: false, glow: 0
+});
+
+const nodes = [
+  /* ── L0: Local Security, Profile, Memory & Observability ── */
+  N("dpapi", 0, -250, 125, 148, 108, "#4b2e6b", "DPAPI Key Vault", "CryptProtectData · dpapi:1:",
+    "core/security/keyring.py · api_keys.py", "Phase-A 🔒",
+    "সব API কী ও টোকেন Windows DPAPI (`CryptProtectData` / `CryptUnprotectData`) দিয়ে ইউজারের মেশিন-কী দ্বারা এনক্রিপ্ট থাকে। পুরনো plaintext ফাইল অ্যাটমিকভাবে যাচাই করে মাইগ্রেট হয়—ডিস্কে কখনো খোলা কী থাকে না।"),
+  N("profile", 0, -75, 135, 148, 108, "#462d63", "Profile + [LOCAL TIME]", "DOB · ৫৮ দেশের Timezone",
+    "user_profile.py · config/profile.json", "DOB+TZ 🕒",
+    "ইউজারের নাম, জন্মতারিখ (DOB), স্বয়ংক্রিয় বয়স এবং টাইমজোন (`India · Asia/Kolkata` ডিফল্ট) সেভ থাকে। প্রতিবার সেশনে লাইভ `[LOCAL TIME]` প্রম্পটে যুক্ত হয় যাতে সোনু দিন/রাত ও সঠিক সময়ের শুভেচ্ছা বোঝে।"),
+  N("memory", 0, 100, 135, 144, 108, "#462d63", "৪ চরিত্রের মেমরি", "bestfriend · gf · daughter · sister",
+    "memory/memory_manager.py", "Private 💾",
+    "চারটি কম্প্যানিয়নের জন্য সম্পূর্ণ আলাদা লোকাল এপিসোডিক মেমরি (`memory/characters/*`)। `daughter` মোডে `<13` বয়স-সুরক্ষা গার্ড সক্রিয় থাকে।"),
+  N("obs", 0, 265, 115, 142, 106, "#3b2854", "Local Observability", "sonu_events.jsonl · crash_*.json",
+    "core/observability/structured_log.py · crash.py", "INV-4 🛡",
+    "স্বাস্থ্য কাউন্টার (রিকানেক্ট, বার্জ-ইন, টুল ল্যাটেন্সি) ও ক্র্যাশ ডাম্প ১০০% লোকাল `logs/` ফোল্ডারে লেখা হয়। INV-4 ইনভ্যারিয়েন্ট নিশ্চিত করে যে কোনো টেলিমেট্রি কখনো কম্পিউটারের বাইরে যায় না।"),
+  N("workspace", 0, -170, -105, 152, 104, "#3d2957", "Projects Workspace", "workspace/ · লোকাল বিল্ড আউটপুট",
+    "projects.py · workspace/", "Local Dir 📁",
+    "৫-এজেন্ট প্রজেক্ট বিল্ডারের তৈরি করা সমস্ত কোড, ডকুমেন্ট ও রেফারেন্স ক্যাশ (৩২KB/ফাইল ক্যাপ) লোকাল `workspace/`-এ সংরক্ষিত হয়।"),
+
+  /* ── L1: Hardware Dual-Mode & Device I/O ── */
+  N("gpu_dml", 1, -245, 115, 154, 110, "#78531a", "PC · AMD DirectML GPU", "DmlExecutionProvider অটো-মোড",
+    "core/device/hardware.py · DirectML.dll", "Phase-C ⚡",
+    "আপনার ডেস্কটপ পিসিতে (Intel CPU + AMD Graphics) `onnxruntime-directml` স্বয়ংক্রিয়ভাবে AMD GPU শনাক্ত করে ভিশন ও ওয়েক-ওয়ার্ড মডেলকে GPU-তে চালায়।"),
+  N("cpu_fb", 1, -65, 125, 152, 110, "#634b23", "Laptop · CPU Fallback", "GPU-হীন ল্যাপটপে অটো CPU",
+    "core/device/hardware.py · ui.py", "Dual-Mode 💻",
+    "আপনার GPU-ছাড়া ল্যাপটপে কোনো সেটিং ছাড়াই স্বয়ংক্রিয়ভাবে `CPUExecutionProvider`-এ চলে এবং অ্যাডাপ্টিভ `33ms/50ms/100ms` ফ্রেম পেসিং CPU লোড হালকা রাখে।"),
+  N("audio_io", 1, 115, 125, 148, 110, "#24556e", "PortAudio Mic & Spk", "16kHz ইনপুট · 24kHz আউটপুট",
+    "main.py · sounddevice", "INV-1/2 🎤",
+    "মাইক স্ট্রিম (16kHz mono PCM) ও স্পিকার প্লেব্যাক কিউ (24kHz)। Agent OFF করলে উভয় স্ট্রিম পুরোপুরি বন্ধ হয় (INV-1) এবং Mute করলে খাঁটি শূন্য-সিগন্যাল যায় (INV-2)।"),
+  N("screen_cap", 1, 275, 95, 144, 108, "#295c52", "Live Screen Feed", "MSS · প্রতি ২.৫ সেকেন্ডে ১ ফ্রেম",
+    "core/vision/screen_feed.py", "INV-3 🖥",
+    "এজেন্ট আপনার স্ক্রিন সরাসরি দেখে সাহায্য করতে পারে (`mss.MSS`)। Settings-এ প্রাইভেসি টগল বন্ধ করলে ফ্রেম ক্যাপচার সাথে সাথে বন্ধ হয়ে যায় (INV-3)।"),
+
+  /* ── L2: Core Engine & Session FSM ── */
+  N("fsm", 2, -235, 85, 158, 116, "#1f5a82", "Session FSM + Guards", "OFF ⇄ CONNECTING ⇄ LIVE ⇄ RECONNECT",
+    "core/session/fsm.py", "Phase-B 🧭",
+    "সেশনের প্রতিটি অবস্থা (`OFF`, `CONNECTING`, `LIVE`, `RECONNECTING`, `PARKED`) একটি সুশৃঙ্খল স্টেট-মেশিনে বাঁধা—যাতে ডেড-সেশন বা রেস কন্ডিশন কখনো না ঘটে।"),
+  N("evloop", 2, -35, 85, 174, 124, "#23577a", "SonuAILive কোর ইঞ্জিন", "asyncio সুপারভাইজর · _lazy() লোডার",
+    "main.py (4,100+ lines)", "Heart ❤️",
+    "প্রজেক্টের কেন্দ্রীয় ইঞ্জিন। অডিও স্ট্রিমিং, লাইভ স্ক্রিন ফ্রেম, প্রম্পট মেমরি ইনজেকশন এবং `_lazy()` অন-ডিমান্ড টুল এক্সিকিউশন একক ইভেন্ট-লুপে পরিচালনা করে।"),
+  N("ringbuf", 2, 175, 105, 152, 112, "#82345c", "৩-সে রিং-বাফার ও বার্জ-ইন", "1.5s রিকানেক্ট · অটো ইন্টারাপ্ট",
+    "main.py · agent/resilience.py", "Low-Latency ⚡",
+    "সার্ভার রুটিন ক্লোজ (1000/1008) করলে ৩ সেকেন্ডের কথা রিং-বাফারে জমা থাকে এবং ১.৫ সেকেন্ডে নতুন সেশন খুলে জমানো কথা পাঠায়। আপনি কথা বললেই বার্জ-ইন সোনুর কথা থামিয়ে শোনে।"),
+  N("consent", 2, 225, -80, 148, 104, "#5c3349", "HumanConsent Safety", "সেনসিটিভ কাজে অনুমতি গেট",
+    "safety.py · main.py", "Safety 🛡",
+    "ফাইল মুছে ফেলা, সিস্টেম কমান্ড বা সেনসিটিভ পরিবর্তনের আগে ইউজারের স্পষ্ট অনুমতি নেয় এবং প্যারামিটার ট্রাঙ্কেশন ও এরর বাউন্ডারি রক্ষা করে।"),
+
+  /* ── L3: Multi-Provider AI Router ── */
+  N("gemini_live", 3, -215, 75, 168, 120, "#7d4925", "Google Gemini Live", "ভয়েস + লাইভ ভিশন + ফ্রি টেক্সট মডেল",
+    "providers.py · main.py", "Primary 🎙",
+    "রিয়েল-টাইম ভয়েস কথোপকথন ও লাইভ স্ক্রিন বিশ্লেষণের মূল ইঞ্জিন। Settings §1 থেকে ফ্রি টেক্সট মডেল বদলালেও ভয়েস সেশন কখনো ভাঙে না।"),
+  N("groq_brain", 3, 5, 115, 148, 110, "#593878", "Groq Dual-API Brain", "gpt-oss-120b · ভারী টেক্সট/প্ল্যানিং",
+    "providers.py", "Dual-API 🧠",
+    "ঐচ্ছিক দ্বিতীয় মস্তিষ্ক: চালু করলে ভয়েস ও ভিশন Google-এ রেখে ভারী টেক্সট সামারি ও প্ল্যানিং দ্রুত Groq মডেলে সম্পন্ন করে (পুরনো মডেল আইডি অটো-মাইগ্রেট হয়)।"),
+  N("proj_router", 3, 215, 45, 162, 116, "#6e4427", "Projects AI Router", "OpenRouter (Free) + FreeLLMAPI",
+    "providers.py · projects.py", "Auto-Preset 🔌",
+    "প্রজেক্ট নির্মাণের জন্য আলাদা রাউটার: OpenRouter ফ্রি মডেল ড্রপডাউন অথবা লোকাল `FreeLLMAPI` (`127.0.0.1:31415/v1` + `auto`)—শুধু কী দিলেই URL অটো-ফিল হয়।"),
+
+  /* ── L4: Agent Services, 55 Tools, Single YouTube & Vision ── */
+  N("tools55", 4, -225, 95, 166, 120, "#1d634b", "৫৫ ডেস্কটপ টুলস", "39 মডিউল · ফাইল · অ্যাপ · ব্রাউজার · অফিস",
+    "actions/*.py (11,822 lines)", "55 Tools 🔧",
+    "অ্যাপ খোলা, ফাইল/অফিস ডকুমেন্ট তৈরি, ব্রাউজার অটোমেশন, ক্যালেন্ডার/জিমেইল, ওয়েক-ওয়ার্ড ও সিস্টেম কন্ট্রোল। v1.5.8-এ সব মডিউল ১০০% `frozen`-safe ও অন-ডিমান্ড লোডেড।"),
+  N("yt_single", 4, -25, 125, 154, 112, "#7a2845", "একক YouTube প্লেয়ার", "Error 153 মুক্ত · ব্রাউজার ট্যাব নয়",
+    "actions/youtube_video.py", "Single Player ▶",
+    "নিজস্ব ডেডিকেটেড উইন্ডো প্লেয়ার (ডার্ক টাইটেল বার ও সোনু আইকনসহ)। নতুন গান বা ভিডিও চালাতে বললে আলাদা ব্রাউজার না খুলে একই প্লেয়ারে আগেরটি বদলে নতুনটি চলে।"),
+  N("team5", 4, 185, -45, 168, 120, "#1f5946", "৫-এজেন্ট প্রজেক্ট দল", "Planner → Coder → Reviewer → Fixer → Reporter",
+    "projects.py", "5-Agent 🏗",
+    "পাঁচজন বিশেষজ্ঞ এজেন্ট ধাপে ধাপে প্রজেক্ট প্ল্যান, কোড লেখা, রিভিউ, বাগ ফিক্স এবং রিপোর্ট তৈরি করে `workspace/`-এ পূর্ণ প্রজেক্ট নামিয়ে দেয়।"),
+  N("vision21", 4, 215, 115, 150, 112, "#245e59", "অন-ডিমান্ড ভিশন স্যুট", "21 মডিউল · Gesture · YOLO · OCR",
+    "vision/*.py · actions/vision_*.py", "On-Device 👁",
+    "ক্যামেরা জেসচার, এয়ার-মাউস, মাউস/কিবোর্ড নির্দেশনা (`vision_click`), অবজেক্ট কাউন্ট, OCR এবং সিকিউরিটি গার্ডিয়ান—পুরোপুরি পিসির ভেতরে চলে।"),
+
+  /* ── L5: Window Chrome, Wizard & Rose Noir UI ── */
+  N("chrome", 5, -245, 95, 162, 114, "#962d5c", "Win64 Dark Chrome + Icon", "DWM 20/19/35/36/34 · WM_SETICON",
+    "core/ui/window_chrome.py", "v1.5.8 FIXED ✨",
+    "Windows 10 ও 11-এর সাদা টাইটেল বার ও পালক আইকনের স্থায়ী সমাধান! ৬৪-বিট HWND-এ ডার্ক ক্যাপশন, `SWP_FRAMECHANGED` এবং ৩-স্তরের সোনু আইকন প্রতিটি উইন্ডোতে স্বয়ংক্রিয়ভাবে বসে।"),
+  N("wizard5", 5, -55, 115, 162, 114, "#8c2d56", "৫-ধাপ DPI Setup Wizard", "820×620 · Step 3 বাটন ১০০% দৃশ্যমান",
+    "wizard.py (843 lines)", "v1.5.8 FIXED ✨",
+    "ফুটার (`← Back` / `Save & Next →`) সবার আগে নিচে প্যাক করা—তাই ১০০%, ১২৫%, ১৫০%+ যেকোনো DPI-তে বাটন কখনো কাটে না। মসৃণ ব্র্যান্ড আইকন, সার্চযোগ্য ডার্ক টাইমজোন পিকার ও মোডাল রি-রান।"),
+  N("main_ui", 5, 135, 105, 156, 114, "#78264b", "Conversation Studio UI", "অ্যাভাটার হ্যালো · ইউজার-মাইক ওয়েভ",
+    "ui.py (3,800+ lines)", "Rose Noir 🌸",
+    "সোনুর কণ্ঠস্বরের তালে অ্যাভাটারের হ্যালো পালস করে এবং নিচের ওয়েভ বারটি শুধুমাত্র ইউজারের মাইকের আওয়াজে সাড়া দেয়। উপরে `PC AGENT` মাস্টার চিপ ও অরব মোড।"),
+  N("modals900", 5, 240, -65, 158, 112, "#6e2445", "900×600 Settings/Tools/Proj", "নো-স্ক্রল ২-কলাম ইউনিফর্ম গ্রিড",
+    "ui.py (_open_settings / _open_tools / _open_projects)", "Zero-Clip 📐",
+    "Settings, Desktop Tools ও Projects—তিনটিই ফিক্সড ৯০০×৬০০ পেজ। v1.5.8-এ ইউনিফর্ম ২-কলাম গ্রিড ও ডার্ক কম্বোবক্সের কারণে ১৫০% DPI-তেও একটি অক্ষরও কাটে না।"),
+
+  /* ── L6: Packaging, Installer & Cloud Bridge ── */
+  N("packager", 6, -135, 20, 182, 122, "#5b3b8c", "SonuAI.exe + 1-Click Setup", "PyInstaller · SHA-256 Verified Parts",
+    "sonu_ai.spec · installer/installer.py", "v1.5.8 Release 📦",
+    "`assets/sonuai.ico`, `brand-icon.png` ও `DirectML.dll` সরাসরি বান্ডেল করা পোর্টেবল Windows `.exe`। ৩টি ≤৯০MB পার্ট জোড়া লাগিয়ে SHA-256 মিলিয়ে `C:\SonuAI`-তে ইনস্টল করে।"),
+  N("cloud_ep", 6, 135, 20, 182, 122, "#6a479c", "TLS/WSS AI Endpoints", "Gemini Live · Groq · OpenRouter",
+    "wss://generativelanguage.googleapis.com", "Encrypted WSS ☁️",
+    "শুধুমাত্র এজেন্ট ON থাকা অবস্থায় ইউজারের নির্দেশিত ভয়েস/প্রজেক্ট রিকোয়েস্ট এনক্রিপ্টেড TLS/WSS চ্যানেলে যায়—কোনো ব্যাকগ্রাউন্ড ডাটা বা অ্যানালিটিক্স পাঠানো হয় না।")
+];
+
+/* ── Directed 3D Data-Flow Conduits ── */
+const edges = [
+  // L5 UI -> L2/L4/L0
+  { a: "chrome", b: "wizard5", kind: "chrome", color: "#e9a0c0", n: 2, sp: 0.32 },
+  { a: "chrome", b: "main_ui", kind: "chrome", color: "#e9a0c0", n: 2, sp: 0.32 },
+  { a: "chrome", b: "modals900", kind: "chrome", color: "#e9a0c0", n: 2, sp: 0.32 },
+  { a: "wizard5", b: "profile", kind: "sec", color: "#7fd6a8", n: 3, sp: 0.38 },
+  { a: "wizard5", b: "dpapi", kind: "sec", color: "#b794f4", n: 3, sp: 0.38 },
+  { a: "modals900", b: "dpapi", kind: "sec", color: "#b794f4", n: 2, sp: 0.32 },
+  { a: "main_ui", b: "evloop", kind: "voice", color: "#e9a0c0", n: 4, sp: 0.48 },
+  { a: "modals900", b: "team5", kind: "proj", color: "#7fd6a8", n: 3, sp: 0.40 },
+  { a: "modals900", b: "tools55", kind: "tools", color: "#7fd6a8", n: 3, sp: 0.38 },
+
+  // L1 Hardware/IO <-> L2 Engine
+  { a: "audio_io", b: "ringbuf", kind: "mic", color: "#e9a0c0", n: 4, sp: 0.55 },
+  { a: "ringbuf", b: "evloop", kind: "mic", color: "#e9a0c0", n: 4, sp: 0.55 },
+  { a: "evloop", b: "audio_io", kind: "spk", color: "#7fd6a8", n: 4, sp: 0.52 },
+  { a: "screen_cap", b: "evloop", kind: "screen", color: "#7ec8f8", n: 3, sp: 0.42 },
+  { a: "gpu_dml", b: "vision21", kind: "hw_gpu", color: "#ffc078", n: 4, sp: 0.48 },
+  { a: "cpu_fb", b: "vision21", kind: "hw_cpu", color: "#7ec8f8", n: 3, sp: 0.36 },
+  { a: "fsm", b: "evloop", kind: "sec", color: "#7ec8f8", n: 3, sp: 0.40 },
+
+  // L0 Storage <-> L2 Engine
+  { a: "profile", b: "evloop", kind: "data", color: "#b794f4", n: 2, sp: 0.30 },
+  { a: "memory", b: "evloop", kind: "data", color: "#b794f4", n: 3, sp: 0.34 },
+  { a: "dpapi", b: "gemini_live", kind: "sec", color: "#b794f4", n: 2, sp: 0.30 },
+  { a: "evloop", b: "obs", kind: "sec", color: "#7fd6a8", n: 2, sp: 0.28 },
+
+  // L2 Engine <-> L3 Providers <-> L6 Cloud
+  { a: "evloop", b: "gemini_live", kind: "voice", color: "#7ec8f8", n: 4, sp: 0.54 },
+  { a: "evloop", b: "groq_brain", kind: "data", color: "#c4b5fd", n: 3, sp: 0.42 },
+  { a: "gemini_live", b: "cloud_ep", kind: "voice", color: "#7ec8f8", n: 5, sp: 0.58 },
+  { a: "groq_brain", b: "cloud_ep", kind: "data", color: "#c4b5fd", n: 3, sp: 0.44 },
+  { a: "proj_router", b: "cloud_ep", kind: "proj", color: "#ffad75", n: 3, sp: 0.42 },
+
+  // L2/L3 <-> L4 Tools/Projects
+  { a: "evloop", b: "consent", kind: "sec", color: "#7fd6a8", n: 2, sp: 0.35 },
+  { a: "consent", b: "tools55", kind: "tools", color: "#7fd6a8", n: 3, sp: 0.42 },
+  { a: "tools55", b: "yt_single", kind: "tools", color: "#ff7a9d", n: 3, sp: 0.45 },
+  { a: "evloop", b: "vision21", kind: "tools", color: "#7fd6a8", n: 2, sp: 0.36 },
+  { a: "team5", b: "proj_router", kind: "proj", color: "#ffad75", n: 4, sp: 0.46 },
+  { a: "team5", b: "workspace", kind: "proj", color: "#7fd6a8", n: 4, sp: 0.44 },
+  { a: "packager", b: "chrome", kind: "chrome", color: "#d6bcfa", n: 2, sp: 0.30 }
+];
+
+/* ── Live Simulator State ── */
+const sim = {
+  power: true,     // INV-1
+  muted: false,    // INV-2
+  screen: true,    // INV-3
+  gpu: true,       // Phase-C: true = PC AMD DirectML, false = Laptop CPU
+  explode: 1.0,
+  layerFilter: null,
+  mode: "all",
+  search: ""
+};
+
+/* ── 3D Camera State ── */
+const cam = { th: -0.56, ph: 0.58, dist: 1480, tx: 0, ty: 380, tz: 10 };
+let autoRot = true, drag = null, downAt = 0, vel = { th: 0, ph: 0 }, hoveredNode = null, selectedNode = null;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cvs.width = innerWidth * DPR;
+  cvs.height = innerHeight * DPR;
+  cvs.style.width = innerWidth + "px";
+  cvs.style.height = innerHeight + "px";
+}
+addEventListener("resize", resize);
+resize();
+
+function project(x, y, z) {
+  let X = x - cam.tx, Y = y - cam.ty, Z = z - cam.tz;
+  const ct = Math.cos(cam.th), st = Math.sin(cam.th);
+  let x1 = X * ct - Z * st, z1 = X * st + Z * ct;
+  const cp = Math.cos(cam.ph), sp = Math.sin(cam.ph);
+  let y2 = Y * cp - z1 * sp, z2 = Y * sp + z1 * cp;
+  const zc = z2 + cam.dist;
+  const s = 680 / Math.max(zc, 140);
+  return { x: innerWidth / 2 + x1 * s, y: innerHeight / 2 + 18 - y2 * s, s, z: zc };
+}
+
+/* ── Mode & Filter Logic ── */
+const MODE_SETS = {
+  voice: new Set(["audio_io", "screen_cap", "ringbuf", "evloop", "fsm", "gemini_live", "cloud_ep", "main_ui", "profile"]),
+  security: new Set(["dpapi", "obs", "fsm", "screen_cap", "audio_io", "consent", "evloop", "modals900"]),
+  hardware: new Set(["gpu_dml", "cpu_fb", "vision21", "audio_io", "screen_cap", "evloop", "main_ui"]),
+  chrome: new Set(["chrome", "wizard5", "main_ui", "modals900", "packager", "profile", "dpapi"]),
+  tools: new Set(["tools55", "yt_single", "vision21", "consent", "evloop", "modals900"]),
+  projects: new Set(["modals900", "team5", "proj_router", "workspace", "dpapi", "cloud_ep"])
+};
+
+const MODE_DESC = {
+  all: ["পূর্ণ ৭-স্তরের থ্রিডি সিস্টেম স্ট্রাকচার", "নিচে <b>L0 সিকিউরিটি ও মেমরি</b> থেকে শুরু করে উপরে <b>L6 প্যাকেজিং ও ক্লাউড</b> পর্যন্ত পুরো Sonu AI v1.5.8-এর ২৬টি কোর সাবসিস্টেম এবং তাদের মধ্যকার লাইভ ডেটা-প্রবাহ।"],
+  voice: ["ভয়েস + লাইভ স্ক্রিন + রিং-বাফার ফ্লো", "মাইক (16kHz) → ৩-সেকেন্ড রিং-বাফার → `SonuAILive` ইভেন্ট লুপ → `Gemini Live` → স্পিকার (24kHz)। সাথে প্রতি ২.৫ সেকেন্ডে ১টি লাইভ স্ক্রিন ফ্রেম এবং `[LOCAL TIME]` দিন/রাত কনটেক্সট।"],
+  security: ["DPAPI সিকিউরিটি ও ৪টি সিস্টেম ইনভ্যারিয়েন্ট", "<b>INV-1</b>: Agent OFF স্ট্রিম গেট · <b>INV-2</b>: Mute শূন্য-সিগন্যাল · <b>INV-3</b>: Screen প্রাইভেসি টগল · <b>INV-4</b>: DPAPI কী এনক্রিপশন ও ১০০% লোকাল লগ (শূন্য টেলিমেট্রি)।"],
+  hardware: ["ডুয়াল-মেশিন আর্কিটেকচার: PC (AMD GPU) ⇄ Laptop (No GPU)", "ডেস্কটপ পিসিতে `DmlExecutionProvider` (AMD DirectML) ভিশনকে GPU-তে চালায়; আর GPU-ছাড়া ল্যাপটপে স্বয়ংক্রিয় `CPUExecutionProvider` + হালকা UI পেসিং ব্যবহৃত হয়।"],
+  chrome: ["v1.5.8 ডার্ক টাইটেল বার, সোনু আইকন ও ৫-ধাপ উইজার্ড", "`window_chrome.py` প্রতিটি উইন্ডোর ৬৪-বিট HWND-এ ডার্ক ক্যাপশন ও ৩-স্তরের সোনু আইকন বসায়। উইজার্ডে `foot` সবার আগে নিচে প্যাক করায় Step 3 বাটন কখনো কাটে না।"],
+  tools: ["৫৫টি ডেস্কটপ টুল ও একক YouTube প্লেয়ার", "`_lazy()` অন-ডিমান্ড লোডার স্টার্টআপ দ্রুত রাখে, `HumanConsent` সেনসিটিভ কাজ পাহারা দেয়, আর `youtube_video.py` ব্রাউজার না খুলে একক নিজস্ব প্লেয়ারে ভিডিও চালায়।"],
+  projects: ["৫-এজেন্ট স্বয়ংক্রিয় প্রজেক্ট বিল্ডার", "`Planner → Coder → Reviewer → Fixer → Reporter` দল `OpenRouter` (ফ্রি মডেল) বা লোকাল `FreeLLMAPI` ব্যবহার করে `workspace/`-এ পূর্ণ সফটওয়্যার তৈরি করে।"]
+};
+
+function recomputeVisibility() {
+  const q = sim.search.trim().toLowerCase();
+  for (const n of nodes) {
+    n.y = n.baseY * sim.explode;
+    let vis = true;
+    if (sim.layerFilter !== null && n.layer !== sim.layerFilter) vis = false;
+    if (sim.mode !== "all" && MODE_SETS[sim.mode] && !MODE_SETS[sim.mode].has(n.id)) vis = false;
+    if (q) {
+      const hay = (n.id + " " + n.label + " " + n.sub + " " + n.file + " " + n.info).toLowerCase();
+      vis = hay.includes(q);
+    }
+    // Hardware simulator highlight
+    n.hot = false;
+    if (n.id === "gpu_dml" && sim.gpu) n.hot = (sim.mode === "hardware");
+    if (n.id === "cpu_fb" && !sim.gpu) n.hot = (sim.mode === "hardware");
+    if (sim.mode === "chrome" && (n.id === "chrome" || n.id === "wizard5")) n.hot = true;
+    if (!sim.power && ["gemini_live", "cloud_ep", "screen_cap", "ringbuf"].includes(n.id)) {
+      // Dim live session nodes when Agent Power is OFF
+      n.powerDim = true;
+    } else {
+      n.powerDim = false;
+    }
+    n.on = vis;
+  }
+  cam.ty = 375 * sim.explode;
+}
+recomputeVisibility();
+
+function edgeActive(e) {
+  const a = nodes.find(n => n.id === e.a), b = nodes.find(n => n.id === e.b);
+  if (!a || !b || !a.on || !b.on) return { draw: false, particles: false };
+  // Simulator gating!
+  if (!sim.power && ["voice", "mic", "spk", "screen"].includes(e.kind)) {
+    return { draw: true, particles: false, blocked: true };
+  }
+  if (sim.muted && e.kind === "mic") {
+    return { draw: true, particles: false, muted: true };
+  }
+  if (!sim.screen && e.kind === "screen") {
+    return { draw: true, particles: false, blocked: true };
+  }
+  if (e.kind === "hw_gpu" && !sim.gpu) return { draw: true, particles: false, standby: true };
+  if (e.kind === "hw_cpu" && sim.gpu)  return { draw: true, particles: false, standby: true };
+  return { draw: true, particles: true };
+}
+
+/* ── UI Controls Wiring ── */
+document.querySelectorAll(".modebtn[data-m]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    sim.mode = btn.dataset.m;
+    sim.layerFilter = null;
+    document.querySelectorAll(".lg-row").forEach(r => r.classList.remove("active-layer"));
+    document.querySelectorAll(".modebtn[data-m]").forEach(b => b.classList.toggle("on", b === btn));
+    recomputeVisibility();
+    const pair = MODE_DESC[sim.mode];
+    if (pair) {
+      selectedNode = null;
+      document.getElementById("inspTitle").textContent = pair[0];
+      document.getElementById("inspBadges").innerHTML = `<span class="tag">${sim.mode.toUpperCase()}</span><span class="tag ok">v1.5.8 VERIFIED</span>`;
+      document.getElementById("inspText").innerHTML = pair[1];
+      document.getElementById("inspLinks").textContent = "💡 যেকোনো উজ্জ্বল থ্রিডি ব্লকে ক্লিক করলে তার ফাইল ও কোড ডিটেইল দেখা যাবে।";
+    }
+  });
+});
+
+document.querySelectorAll(".lg-row").forEach(row => {
+  row.addEventListener("click", () => {
+    const L = Number(row.dataset.layer);
+    sim.layerFilter = (sim.layerFilter === L) ? null : L;
+    document.querySelectorAll(".lg-row").forEach(r => r.classList.toggle("active-layer", Number(r.dataset.layer) === sim.layerFilter));
+    recomputeVisibility();
+    if (sim.layerFilter !== null) {
+      const meta = LAYER_META[sim.layerFilter];
+      document.getElementById("inspTitle").textContent = `${meta.code} · ${meta.name}`;
+      document.getElementById("inspBadges").innerHTML = `<span class="tag">${meta.code}</span><span class="tag ok">Layer Isolated</span>`;
+      document.getElementById("inspText").innerHTML = `এই স্তরে মোট <b>${nodes.filter(n => n.layer === L).length}টি</b> সাবসিস্টেম রয়েছে। আবার ক্লিক করলে বা 'সব স্তর' চাপলে পূর্ণ ৭-স্তরের ভিউ ফিরে আসবে।`;
+    }
+  });
+});
+
+document.getElementById("layerReset").addEventListener("click", () => {
+  sim.layerFilter = null;
+  document.querySelectorAll(".lg-row").forEach(r => r.classList.remove("active-layer"));
+  recomputeVisibility();
+});
+
+document.getElementById("explodeSlider").addEventListener("input", e => {
+  sim.explode = Number(e.target.value) / 100;
+  document.getElementById("explodeVal").textContent = sim.explode.toFixed(2) + "×";
+  recomputeVisibility();
+});
+
+document.getElementById("searchBox").addEventListener("input", e => {
+  sim.search = e.target.value;
+  recomputeVisibility();
+  const matches = nodes.filter(n => n.on);
+  if (sim.search.trim() && matches.length === 1) selectNode(matches[0]);
+});
+
+// Live Simulator Buttons
+const btnPower = document.getElementById("simPower");
+btnPower.addEventListener("click", () => {
+  sim.power = !sim.power;
+  btnPower.textContent = sim.power ? "ON · LIVE" : "OFF · PARKED";
+  btnPower.className = "sim-pill " + (sim.power ? "on" : "off");
+  recomputeVisibility();
+  selectNode(nodes.find(n => n.id === "fsm"));
+});
+
+const btnMute = document.getElementById("simMute");
+btnMute.addEventListener("click", () => {
+  sim.muted = !sim.muted;
+  btnMute.textContent = sim.muted ? "MUTED (0 PCM)" : "UNMUTED";
+  btnMute.className = "sim-pill " + (sim.muted ? "off" : "on");
+  selectNode(nodes.find(n => n.id === "audio_io"));
+});
+
+const btnScreen = document.getElementById("simScreen");
+btnScreen.addEventListener("click", () => {
+  sim.screen = !sim.screen;
+  btnScreen.textContent = sim.screen ? "SCREEN ON" : "PRIVACY LOCKED";
+  btnScreen.className = "sim-pill " + (sim.screen ? "on" : "off");
+  selectNode(nodes.find(n => n.id === "screen_cap"));
+});
+
+const btnHw = document.getElementById("simHw");
+btnHw.addEventListener("click", () => {
+  sim.gpu = !sim.gpu;
+  btnHw.textContent = sim.gpu ? "PC · AMD DirectML" : "Laptop · CPU Mode";
+  btnHw.className = "sim-pill " + (sim.gpu ? "amber" : "cyan");
+  recomputeVisibility();
+  selectNode(nodes.find(n => n.id === (sim.gpu ? "gpu_dml" : "cpu_fb")));
+});
+
+// Camera buttons
+const btnAutoRot = document.getElementById("btnAutoRot");
+btnAutoRot.addEventListener("click", () => {
+  autoRot = !autoRot;
+  btnAutoRot.textContent = "⟳ Auto-Rotate: " + (autoRot ? "ON" : "OFF");
+});
+document.getElementById("btnTopView").addEventListener("click", () => { autoRot = false; btnAutoRot.textContent = "⟳ Auto-Rotate: OFF"; cam.ph = 1.38; cam.th = -0.35; cam.dist = 1580; });
+document.getElementById("btnFrontView").addEventListener("click", () => { autoRot = false; btnAutoRot.textContent = "⟳ Auto-Rotate: OFF"; cam.ph = 0.22; cam.th = 0.0; cam.dist = 1460; });
+document.getElementById("btnResetCam").addEventListener("click", () => { cam.th = -0.56; cam.ph = 0.58; cam.dist = 1480; cam.tx = 0; cam.ty = 375 * sim.explode; cam.tz = 10; autoRot = true; btnAutoRot.textContent = "⟳ Auto-Rotate: ON"; });
+
+// Audit Modal
+const auditModal = document.getElementById("auditModal");
+document.getElementById("openAuditBtn").addEventListener("click", () => auditModal.classList.add("open"));
+document.getElementById("closeAuditBtn").addEventListener("click", () => auditModal.classList.remove("open"));
+auditModal.addEventListener("click", e => { if (e.target === auditModal) auditModal.classList.remove("open"); });
+
+/* ── Pointer Orbit / Zoom / Hit-Testing ── */
+function hitTest(mx, my) {
+  const hits = [];
+  for (const n of nodes) {
+    if (!n.on) continue;
+    const p = project(n.x, n.y + n.h / 2, n.z);
+    const rx = (n.w * 0.55) * p.s, ry = (n.h * 0.85) * p.s;
+    const dx = (mx - p.x) / Math.max(rx, 24), dy = (my - p.y) / Math.max(ry, 20);
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= 1.25) hits.push({ n, z: p.z, d2 });
+  }
+  hits.sort((a, b) => a.z - b.z);
+  return hits[0] ? hits[0].n : null;
+}
+
+function selectNode(n) {
+  if (!n) return;
+  selectedNode = n;
+  n.glow = 1.2;
+  const meta = LAYER_META[n.layer];
+  document.getElementById("inspTitle").textContent = `${n.label} — ${n.sub}`;
+  document.getElementById("inspBadges").innerHTML =
+    `<span class="tag">${meta.code}</span>` +
+    `<span class="tag ok">${n.badge}</span>` +
+    `<span class="tag path">${n.file}</span>`;
+  document.getElementById("inspText").innerHTML = n.info;
+  const conns = edges.filter(e => e.a === n.id || e.b === n.id)
+    .map(e => e.a === n.id ? "→ " + nodes.find(x => x.id === e.b).label : "← " + nodes.find(x => x.id === e.a).label);
+  document.getElementById("inspLinks").textContent = "🔗 সংযোগ: " + (conns.slice(0, 5).join("  ·  ") || "স্বতন্ত্র মডিউল");
+}
+
+cvs.addEventListener("mousedown", e => {
+  drag = { x: e.clientX, y: e.clientY };
+  downAt = performance.now();
+  cvs.classList.add("drag");
+  vel = { th: 0, ph: 0 };
+});
+addEventListener("mousemove", e => {
+  if (!drag) {
+    hoveredNode = hitTest(e.clientX, e.clientY);
+    cvs.style.cursor = hoveredNode ? "pointer" : "grab";
+    return;
+  }
+  autoRot = false;
+  btnAutoRot.textContent = "⟳ Auto-Rotate: OFF";
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  cam.th += dx * 0.0062;
+  cam.ph = Math.max(0.12, Math.min(1.46, cam.ph + dy * 0.0052));
+  vel = { th: dx * 0.0062, ph: dy * 0.0052 };
+  drag = { x: e.clientX, y: e.clientY };
+});
+addEventListener("mouseup", e => {
+  if (drag && performance.now() - downAt < 240) {
+    const hit = hitTest(e.clientX, e.clientY);
+    if (hit) selectNode(hit);
+  }
+  drag = null;
+  cvs.classList.remove("drag");
+});
+cvs.addEventListener("dblclick", () => document.getElementById("btnResetCam").click());
+cvs.addEventListener("wheel", e => {
+  e.preventDefault();
+  cam.dist = Math.max(660, Math.min(2350, cam.dist + e.deltaY * 1.05));
+}, { passive: false });
+
+/* ── 3D Rendering Helpers ── */
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.round(((n >> 16) & 255) * f));
+  const g = Math.min(255, Math.round(((n >> 8) & 255) * f));
+  const b = Math.min(255, Math.round((n & 255) * f));
+  return `rgb(${r},${g},${b})`;
+}
+
+function drawStarGrid(t) {
+  // Subtle perspective reference grid below L0
+  const y = -36;
+  ctx.strokeStyle = "rgba(233, 160, 192, 0.055)";
+  ctx.lineWidth = 1;
+  for (let g = -420; g <= 420; g += 84) {
+    const a = project(g, y, -260), b = project(g, y, 260);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  for (let z = -260; z <= 260; z += 86) {
+    const a = project(-420, y, z), b = project(420, y, z);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+}
+
+function drawLayerSlabs() {
+  for (let L = 0; L <= 6; L++) {
+    if (sim.layerFilter !== null && sim.layerFilter !== L) continue;
+    const meta = LAYER_META[L];
+    const y = L * 126 * sim.explode - 10;
+    const x0 = -365, x1 = 365, z0 = -175, z1 = 205;
+    const q = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]].map(p => project(...p));
+
+    ctx.beginPath();
+    q.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(q[0].x, q[0].y, q[2].x, q[2].y);
+    grad.addColorStop(0, "rgba(233, 160, 192, 0.032)");
+    grad.addColorStop(1, "rgba(95, 61, 140, 0.058)");
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = (sim.layerFilter === L) ? "rgba(233, 160, 192, 0.45)" : "rgba(233, 160, 192, 0.13)";
+    ctx.lineWidth = (sim.layerFilter === L) ? 1.6 : 1;
+    ctx.stroke();
+
+    // Crisp Layer Tag on front-left corner
+    ctx.textAlign = "left";
+    ctx.font = `bold ${Math.max(9.5, 11 * q[3].s)}px "Consolas", monospace`;
+    ctx.fillStyle = meta.accent;
+    ctx.fillText(`${meta.code}`, q[3].x + 6, q[3].y - 5);
+  }
+}
+
+function drawCurvedConduit(e, t) {
+  const st = edgeActive(e);
+  if (!st.draw) return;
+  const a = nodes.find(n => n.id === e.a), b = nodes.find(n => n.id === e.b);
+  const p1 = project(a.x, a.y + a.h / 2, a.z);
+  const p2 = project(b.x, b.y + b.h / 2, b.z);
+  // 3D Midpoint arched slightly outward/upward for clean separation
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 + 28, mz = (a.z + b.z) / 2;
+  const pm = project(mx, my, mz);
+
+  ctx.save();
+  if (st.blocked || st.muted) {
+    ctx.strokeStyle = "rgba(255, 122, 157, 0.34)";
+    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 1.3;
+  } else if (st.standby) {
+    ctx.strokeStyle = "rgba(181, 145, 166, 0.18)";
+    ctx.setLineDash([3, 5]);
+    ctx.lineWidth = 1.0;
+  } else {
+    const isSel = selectedNode && (selectedNode.id === e.a || selectedNode.id === e.b);
+    ctx.strokeStyle = e.color;
+    ctx.globalAlpha = isSel ? 0.92 : 0.46;
+    ctx.lineWidth = isSel ? 2.5 : 1.5;
+  }
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.quadraticCurveTo(pm.x, pm.y, p2.x, p2.y);
+  ctx.stroke();
+  ctx.restore();
+
+  if (st.particles) {
+    for (let i = 0; i < e.n; i++) {
+      const u = (t * e.sp + i / e.n) % 1;
+      const iu = 1 - u;
+      const px = iu * iu * p1.x + 2 * iu * u * pm.x + u * u * p2.x;
+      const py = iu * iu * p1.y + 2 * iu * u * pm.y + u * u * p2.y;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = e.color;
+      ctx.fill();
+    }
+  }
+}
+
+function drawBox3D(n, t) {
+  const pCenter = project(n.x, n.y + n.h / 2, n.z);
+  const isHover = (hoveredNode === n);
+  const isSel = (selectedNode === n);
+  const pulse = (n.hot || isSel) ? (0.5 + 0.5 * Math.sin(t * 4.2)) : 0;
+  const dimFactor = !n.on ? 0.14 : (n.powerDim ? 0.42 : 1.0);
+
+  const { x, y, z, w, h, d } = n;
+  const pts = [
+    [x - w/2, y,     z - d/2], [x + w/2, y,     z - d/2], [x + w/2, y,     z + d/2], [x - w/2, y,     z + d/2],
+    [x - w/2, y + h, z - d/2], [x + w/2, y + h, z - d/2], [x + w/2, y + h, z + d/2], [x - w/2, y + h, z + d/2]
+  ].map(c => project(...c));
+
+  // Depth-sort the 4 side faces + top face so 360° rotation never tears!
+  const faces = [
+    { idx: [0, 1, 5, 4], f: 0.78 }, // back (-z)
+    { idx: [2, 3, 7, 6], f: 0.90 }, // front (+z)
+    { idx: [1, 2, 6, 5], f: 0.72 }, // right (+x)
+    { idx: [3, 0, 4, 7], f: 0.68 }, // left (-x)
+    { idx: [4, 5, 6, 7], f: 1.24 }  // top (+y)
+  ].map(fa => ({
+    ...fa,
+    z: fa.idx.reduce((acc, i) => acc + pts[i].z, 0) / 4
+  })).sort((a, b) => b.z - a.z);
+
+  // Soft radial aura for active/selected/hovered nodes
+  if (n.on && (isSel || isHover || n.glow > 0.05 || n.hot)) {
+    const rad = (72 + 18 * pulse) * pCenter.s;
+    const g = ctx.createRadialGradient(pCenter.x, pCenter.y, 2, pCenter.x, pCenter.y, rad);
+    const col = isSel ? "rgba(127,214,168,0.34)" : "rgba(233,160,192,0.28)";
+    g.addColorStop(0, col);
+    g.addColorStop(1, "rgba(233,160,192,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(pCenter.x - rad, pCenter.y - rad, rad * 2, rad * 2);
+  }
+
+  const borderAlpha = !n.on ? 0.08 : (isSel ? 0.98 : (isHover ? 0.85 : 0.36 + 0.35 * pulse));
+  const borderCol = isSel ? `rgba(127,214,168,${borderAlpha})` : `rgba(233,160,192,${borderAlpha})`;
+
+  for (const fa of faces) {
+    ctx.beginPath();
+    fa.idx.forEach((ci, k) => k ? ctx.lineTo(pts[ci].x, pts[ci].y) : ctx.moveTo(pts[ci].x, pts[ci].y));
+    ctx.closePath();
+    ctx.fillStyle = shade(n.color, fa.f * dimFactor * (1 + 0.22 * pulse + (isHover ? 0.14 : 0)));
+    ctx.fill();
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = (isSel ? 1.9 : 1.15) * Math.max(0.65, pCenter.s);
+    ctx.stroke();
+  }
+
+  // Labels above top face
+  if (n.on && pCenter.s > 0.36) {
+    const topCenter = project(n.x, n.y + n.h + 12, n.z);
+    ctx.textAlign = "center";
+    ctx.font = `600 ${Math.max(10, 12.2 * pCenter.s)}px "Segoe UI", "Nirmala UI", sans-serif`;
+    ctx.fillStyle = n.powerDim ? "rgba(245,234,242,0.52)" : "#ffffff";
+    ctx.fillText(n.label, topCenter.x, topCenter.y - 12 * pCenter.s);
+
+    if (pCenter.s > 0.48) {
+      ctx.font = `${Math.max(8.5, 9.5 * pCenter.s)}px "Consolas", monospace`;
+      ctx.fillStyle = n.powerDim ? "rgba(181,145,166,0.45)" : "rgba(233,160,192,0.92)";
+      ctx.fillText(n.sub, topCenter.x, topCenter.y + 1 * pCenter.s);
+    }
+    if (pCenter.s > 0.56 && n.badge) {
+      ctx.font = `bold ${Math.max(8, 8.8 * pCenter.s)}px "Consolas", monospace`;
+      ctx.fillStyle = n.badge.includes("FIXED") || n.badge.includes("INV") ? "#7fd6a8" : "#ffc078";
+      ctx.fillText(n.badge, pCenter.x, pCenter.y + 30 * pCenter.s);
+    }
+  }
+}
+
+/* ── Main 60 FPS Render Loop ── */
+let lastT = performance.now();
+function renderFrame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  const t = now / 1000;
+
+  if (autoRot && !drag) cam.th += dt * 0.11;
+  if (!drag && (Math.abs(vel.th) > 0.0003 || Math.abs(vel.ph) > 0.0003)) {
+    cam.th += vel.th * 0.9;
+    cam.ph = Math.max(0.12, Math.min(1.46, cam.ph + vel.ph * 0.9));
+    vel.th *= 0.90;
+    vel.ph *= 0.90;
+  }
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+
+  drawStarGrid(t);
+  drawLayerSlabs();
+
+  // Depth-sort conduits back-to-front
+  const sortedEdges = edges.map(e => {
+    const a = nodes.find(n => n.id === e.a), b = nodes.find(n => n.id === e.b);
+    const z = (project(a.x, a.y, a.z).z + project(b.x, b.y, b.z).z) / 2;
+    return { e, z };
+  }).sort((A, B) => B.z - A.z);
+  for (const item of sortedEdges) drawCurvedConduit(item.e, t);
+
+  // Depth-sort 3D boxes back-to-front
+  const sortedNodes = nodes.map(n => ({ n, z: project(n.x, n.y + n.h / 2, n.z).z }))
+    .sort((A, B) => B.z - A.z);
+  for (const item of sortedNodes) {
+    drawBox3D(item.n, t);
+    if (item.n.glow > 0) item.n.glow = Math.max(0, item.n.glow - dt * 1.4);
+  }
+
+  requestAnimationFrame(renderFrame);
+}
+requestAnimationFrame(renderFrame);
+</script>
+</body>
+</html>
