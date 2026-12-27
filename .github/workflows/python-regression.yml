@@ -48,7 +48,21 @@ jobs:
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
-        run: python -m pytest -q --ignore=tests/test_a3_live_reconnect_integration.py
+        run: |
+          set +e
+          python -m pytest -q --ignore=tests/test_a3_live_reconnect_integration.py 2>&1 | tee "$RUNNER_TEMP/pytest-broad.log"
+          status=${PIPESTATUS[0]}
+          if [[ "$status" -ne 0 ]]; then
+            python - "$RUNNER_TEMP/pytest-broad.log" <<'PY'
+          from pathlib import Path
+          import sys
+          lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
+          for line in lines[-40:]:
+              safe = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=pytest regression diagnostic::{safe}")
+          PY
+          fi
+          exit "$status"
 
       - name: Run reconnect integration test with a hard timeout
         env:
