@@ -51,6 +51,43 @@ def test_task_contract_freezes_brief_latest_instruction_and_exact_office_formats
     assert "no PDF" in prompt
 
 
+def test_approved_charter_outputs_and_acceptance_criteria_are_frozen_into_task_contract():
+    project = {
+        "id": "charter-contract-1",
+        "title": "Northstar",
+        "intro": "Prepare a concise project report.",
+        "project_kind": "office_docs",
+    }
+    charter = {
+        "charter_revision": 3,
+        "original_title": "Northstar",
+        "refined_title": "Northstar Quarterly Report",
+        "required_deliverables": ["reports/Northstar.docx", "PDF investor summary"],
+        "acceptance_criteria": [
+            "The report includes the approved quarterly totals.",
+            "The PDF is searchable and page text is extractable.",
+        ],
+        "performance_baseline": (
+            "Metric: render time\nBaseline: 420 ms\n"
+            "Method: python -m pytest tests/perf/test_render.py -q\n"
+            "Evidence: project_attachments/evidence/render-baseline.txt"
+        ),
+    }
+    contract = build_task_contract(project, modalities={"office"}, charter=charter)
+
+    assert contract.topic_anchor == "Northstar Quarterly Report"
+    assert contract.required_deliverables == ("reports/Northstar.docx", ".pdf")
+    assert contract.allowed_extensions == (".docx", ".pdf")
+    assert contract.charter_revision == 3
+    assert len(contract.charter_acceptance_criteria) == 2
+    assert "Baseline: 420 ms" in contract.charter_performance_baseline
+    prompt = format_contract_prompt(contract)
+    assert "Approved Charter revision: 3" in prompt
+    assert "approved quarterly totals" in prompt
+    newer = build_task_contract(project, modalities={"office"}, charter={**charter, "charter_revision": 4})
+    assert newer.contract_id != contract.contract_id
+
+
 def test_latest_explicit_scope_switch_beats_old_project_domain():
     from core.studio.domain_agents import classify_primary_domain
     from core.studio.media_apk_engine import detect_project_modalities

@@ -31,6 +31,11 @@ def test_draft_charter_pdf_is_registered_separately_from_input_references(tmp_pa
         "out_of_scope": ["Online payments"],
         "required_deliverables": ["Responsive web dashboard"],
         "acceptance_criteria": ["Daily totals can be reviewed."],
+        "performance_baseline": (
+            "Metric: p95 render time\nBaseline: 420 ms\n"
+            "Method: python -m pytest tests/perf/test_render.py -q\n"
+            "Evidence: project_attachments/evidence/render-baseline.txt"
+        ),
         "requirements": [{
             "statement": "Keep the stock table exportable.",
             "filename": "user-blueprint.pdf",
@@ -74,6 +79,9 @@ def test_draft_charter_pdf_is_registered_separately_from_input_references(tmp_pa
     assert project["files"] == [str(source)]
     assert project["charter_status"] == "draft"
     assert result["charter"]["approval_status"] == "draft"
+    charter_markdown = Path(result["charter_markdown_path"]).read_text(encoding="utf-8")
+    assert "Optional performance baseline" in charter_markdown
+    assert "Baseline: 420 ms" in charter_markdown
 
     attachments = project["project_attachments"]
     generated_pdf = next(item for item in attachments if item["kind"] == "generated_blueprint")

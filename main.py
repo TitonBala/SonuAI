@@ -3159,6 +3159,9 @@ class SonuAILive:
             return
         title = str(ev.get("title") or "Project").strip()
         ok = bool(ev.get("ok"))
+        paused = bool(ev.get("paused"))
+        canceled = bool(ev.get("canceled"))
+        pending_step = str(ev.get("pending_step") or "").strip()
         files_n = int(ev.get("files_written") or 0)
         entry = str(ev.get("entry_point") or "").strip()
         ws = str(ev.get("workspace") or "").strip()
@@ -3185,6 +3188,30 @@ class SonuAILive:
                 + (f", primary deliverable: {entry}" if entry else "")
                 + "). Immediately speak to the user warmly in 1-2 short natural sentences in their active language "
                 "confirming that their project/image/video work has been completed and is ready!"
+            )
+        elif paused:
+            checkpoint = pending_step or "a safe checkpoint"
+            if lang == "bn":
+                ui_msg = f"SYS: ⏸ প্রজেক্ট '{title}' {checkpoint} ধাপে বিরতিতে আছে; checkpoint সংরক্ষিত, Resume দিয়ে চালানো যাবে।"
+            elif lang == "hi":
+                ui_msg = f"SYS: ⏸ प्रोजेक्ट '{title}' {checkpoint} चरण पर रुका है; checkpoint सुरक्षित है, Resume से जारी कर सकते हैं।"
+            else:
+                ui_msg = f"SYS: ⏸ Project '{title}' paused at {checkpoint}; its checkpoint is saved and can be resumed."
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT PAUSED]: '{title}' paused safely at {checkpoint}. "
+                "Tell the user it was paused, not completed, and can be resumed from the project panel."
+            )
+        elif canceled:
+            checkpoint = pending_step or "the current safe boundary"
+            if lang == "bn":
+                ui_msg = f"SYS: ⏹ প্রজেক্ট '{title}' {checkpoint} ধাপে বাতিল হয়েছে; অসম্পূর্ণ কাজ সম্পন্ন বলে দেখানো হয়নি।"
+            elif lang == "hi":
+                ui_msg = f"SYS: ⏹ प्रोजेक्ट '{title}' {checkpoint} पर रद्द हुआ; अधूरे काम को पूरा नहीं बताया गया।"
+            else:
+                ui_msg = f"SYS: ⏹ Project '{title}' was canceled at {checkpoint}; partial work is not marked complete."
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT CANCELED]: '{title}' was canceled at {checkpoint}. "
+                "Tell the user it was canceled and is not being reported as completed."
             )
         else:
             ui_msg = f"SYS: ⚠️ Project '{title}' stopped ({err[:90] or 'check Studio log'})."

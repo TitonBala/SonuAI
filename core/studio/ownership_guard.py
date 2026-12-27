@@ -7,19 +7,21 @@ project data to a provider.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import threading
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Iterable
+from typing import Any, Iterable
 
+from core.storage.file_lock import FileLockTimeout, advisory_file_lock
 from core.studio.goal_agent_registry import agent_id_for_stage, get_goal_profile
 
 _MAX_AGENT_FILE_BYTES = 8 * 1024 * 1024
 _LOCK = threading.RLock()
-_ACTIVE_LEASES: dict[tuple[str, str], tuple[str, str, str]] = {}
+_ACTIVE_LEASES: dict[tuple[str, str], tuple[str, str, str, Any]] = {}
 
-_RESERVED_DIRS = {".git", ".sonuai", "project_attachments", "__pycache__"}
+_RESERVED_DIRS = {".git", ".sonuai", ".sonuai-agent-locks", "project_attachments", "__pycache__"}
 _RESERVED_FILES = {
     "deliverables_manifest.json",
     "manifest.json",
@@ -27,6 +29,7 @@ _RESERVED_FILES = {
     "project_charter.json",
     "sonuai_brief.md",
     "sonuai_plan.md",
+    "sonuai_optimization.md",
     "sonuai_build_check.md",
     "sonuai_review.md",
     "sonuai_summary.md",
@@ -39,6 +42,39 @@ _RESERVED_FILES = {
     "run_project.cmd",
     "launch_app.cmd",
 }
+
+_WRITE_CAPABILITY_BY_AGENT = {
+    "chief_researcher": "write_project_charter",
+    "project_architect": "write_project_plan",
+    "code_engineer": "write_owned_code",
+    "builder_verifier": "write_verification_report",
+    "reviewer": "write_review_findings",
+    "code_optimizer": "write_optimization_report",
+    "fixer": "write_reviewed_paths",
+    "delivery_reporter": "write_delivery_report",
+    "document_specialist": "write_owned_document",
+    "spreadsheet_specialist": "write_owned_document",
+    "presentation_specialist": "write_owned_document",
+    "pdf_export_specialist": "write_owned_document",
+    "social_draft_agent": "write_social_draft",
+}
+
+
+def _require_write_capability(
+    workspace: str | Path,
+    project_id: str,
+    agent_id: str,
+    *,
+    require_registered: bool = False,
+) -> None:
+    aid = agent_id_for_stage(agent_id)
+    capability = _WRITE_CAPABILITY_BY_AGENT.get(aid)
+    if not capability:
+        raise PermissionError(f"Agent {aid!r} has no registered text/file write capability.")
+    from core.studio.project_capability_gate import require_agent_capability
+    require_agent_capability(
+        project_id, workspace, aid, capability, require_registered=require_registered,
+    )
 
 
 def _normalized_relative_path(raw_path: str | Path) -> str:
@@ -159,9 +195,13 @@ def acquire_write_lease(
     relative_path: str | Path,
     *,
     allowed_paths: Iterable[str] | None = None,
+    require_registered: bool = False,
 ) -> str:
     """Acquire an exclusive per-project path lease; a same-file writer is blocked."""
     aid = agent_id_for_stage(agent_id)
+    _require_write_capability(
+        workspace, project_id, aid, require_registered=require_registered,
+    )
     target = authorize_agent_write(workspace, aid, relative_path, allowed_paths=allowed_paths)
     root = Path(workspace).expanduser().resolve()
     key = (str(root).casefold(), target.relative_to(root).as_posix().casefold())
@@ -174,8 +214,20 @@ def acquire_write_lease(
             raise PermissionError(
                 f"Write conflict: {current[1]!r} already holds {key[1]!r} for this workspace."
             )
+        # Keep the OS-backed lock open for the full lease lifetime. This makes
+        # ownership enforcement effective across independent processes, while
+        # the in-memory map still supplies a useful agent-name conflict message.
+        lock_digest = hashlib.sha256(key[1].encode("utf-8")).hexdigest()
+        lock_path = root / ".sonuai-agent-locks" / f"{lock_digest}.lock"
+        lock_context = advisory_file_lock(lock_path, timeout=0.0)
+        try:
+            lock_context.__enter__()
+        except FileLockTimeout as exc:
+            raise PermissionError(
+                f"Write conflict: another process already holds {key[1]!r} for this workspace."
+            ) from exc
         token = uuid.uuid4().hex
-        _ACTIVE_LEASES[key] = (owner[0], owner[1], token)
+        _ACTIVE_LEASES[key] = (owner[0], owner[1], token, lock_context)
         return token
 
 
@@ -192,6 +244,12 @@ def release_write_lease(workspace: str | Path, relative_path: str | Path, token:
         if current is None or current[2] != str(token):
             return False
         del _ACTIVE_LEASES[key]
+        try:
+            current[3].__exit__(None, None, None)
+        except Exception:
+            # The lease is removed from process state even if OS unlock reports
+            # an error; closing the descriptor in the lock context releases it.
+            return False
         return True
 
 
@@ -204,15 +262,18 @@ def write_agent_text(
     *,
     allowed_paths: Iterable[str] | None = None,
     max_bytes: int = _MAX_AGENT_FILE_BYTES,
+    require_registered: bool = False,
 ) -> Path:
-    """Safely write one UTF-8 project artifact through an exclusive lease."""
+    """Safely write one UTF-8 project artifact through capability + path gates."""
+    aid = agent_id_for_stage(agent_id)
+    root = Path(workspace).expanduser().resolve()
     rel = _normalized_relative_path(relative_path)
     text = str(content or "")
     if len(text.encode("utf-8")) > max_bytes:
         raise ValueError(f"Agent output exceeds {max_bytes} bytes.")
-    root = Path(workspace).expanduser().resolve()
     token = acquire_write_lease(
-        root, project_id, agent_id, rel, allowed_paths=allowed_paths
+        root, project_id, agent_id, rel, allowed_paths=allowed_paths,
+        require_registered=require_registered,
     )
     temp: Path | None = None
     try:

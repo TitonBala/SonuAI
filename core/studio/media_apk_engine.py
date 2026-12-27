@@ -3423,6 +3423,9 @@ def write_deliverables_manifest(
             "allowed_extensions": list(task_contract.get("allowed_extensions") or []),
             "visual_assets_allowed": bool(task_contract.get("visual_assets_allowed", False)),
             "visual_asset_paths": list(task_contract.get("visual_asset_paths") or []),
+            "charter_revision": int(task_contract.get("charter_revision") or 0),
+            "charter_acceptance_criteria": list(task_contract.get("charter_acceptance_criteria") or []),
+            "charter_performance_baseline": str(task_contract.get("charter_performance_baseline") or ""),
         } if isinstance(task_contract, dict) else None),
         "acceptance": dict(acceptance) if isinstance(acceptance, dict) else None,
         "gpu_hardware": {

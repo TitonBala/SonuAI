@@ -114,6 +114,7 @@ def _local_draft(
             "Applicable syntax/build/tests and format-specific checks have recorded results.",
             "The delivery report distinguishes verified results from limitations.",
         ],
+        "performance_baseline": "",
         "requirements": cited_requirements,
         "source_citations": source_citations,
         "agent_goal_roster": _goal_roster(project, domain),
@@ -139,6 +140,7 @@ def prepare_project_charter_draft(
     log: Callable[[str], None] = lambda _message: None,
     on_stage: Callable[[str, str], None] | None = None,
     cancel_event: Any = None,
+    pause_event: Any = None,
 ) -> dict[str, Any]:
     """Prepare a draft Charter and governance-PDF attachment; never starts a build."""
     p = dict(project or {})
@@ -147,8 +149,17 @@ def prepare_project_charter_draft(
     p["workspace"] = str(root)
     p["charter_required"] = True
     p["schema_version"] = max(2, int(p.get("schema_version") or 1))
-    if cancel_event is not None and cancel_event.is_set():
-        return {"ok": False, "canceled": True, "error": "Charter preparation canceled before intake."}
+
+    def _control_result(step: str) -> dict[str, Any] | None:
+        if cancel_event is not None and cancel_event.is_set():
+            return {"ok": False, "canceled": True, "pending_step": step, "error": "Charter preparation canceled at a safe checkpoint."}
+        if pause_event is not None and pause_event.is_set():
+            return {"ok": False, "paused": True, "pending_step": step, "error": "Charter preparation paused at a safe checkpoint."}
+        return None
+
+    initial_control = _control_result("charter_preparation")
+    if initial_control:
+        return initial_control
 
     from core.studio.domain_agents import classify_primary_domain_with_confidence
     from core.studio.attachment_ingestor import ingest_reference
@@ -167,6 +178,10 @@ def prepare_project_charter_draft(
     if isinstance(refs, str):
         refs = [refs] if refs.strip() else []
     inventory = [ingest_reference(ref) for ref in refs]
+    intake_control = _control_result("charter_preparation")
+    if intake_control:
+        intake_control["reference_inventory"] = inventory
+        return intake_control
     unreadable_pdfs = [
         item for item in inventory
         if Path(str(item.get("filename") or "")).suffix.lower() == ".pdf"
@@ -250,8 +265,10 @@ def prepare_project_charter_draft(
                     "Review and edit the draft before approval."
                 )
 
-    if cancel_event is not None and cancel_event.is_set():
-        return {"ok": False, "canceled": True, "error": "Charter preparation canceled before artifacts were written."}
+    research_control = _control_result("charter_preparation")
+    if research_control:
+        research_control["reference_inventory"] = inventory
+        return research_control
 
     if blueprint is None:
         blueprint = _local_draft(p, domain, inventory, reason=local_only_reason or "Model research was unavailable; review this local draft.")
@@ -277,6 +294,8 @@ def prepare_project_charter_draft(
                 "Approved deliverables exist and pass applicable syntax/build/format checks.",
                 "The delivery report contains actual artifacts and verification evidence.",
             ]
+        baseline = blueprint.get("performance_baseline")
+        blueprint["performance_baseline"] = str(baseline or "").strip()[:2000] if isinstance(baseline, str) else ""
         blueprint["agent_goal_roster"] = _goal_roster(p, domain)
         blueprint["reference_sources"] = [
             {

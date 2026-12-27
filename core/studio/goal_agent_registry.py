@@ -6,6 +6,7 @@ Runtime state lives in ``project_agent_store`` and is persisted per project.
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from typing import Any
 
 PROFILE_VERSION = 1
@@ -60,7 +61,7 @@ _GOAL_PROFILES: dict[str, dict[str, Any]] = {
         "Translate the approved Charter into a deterministic domain route, milestones, and single-owner artifact map.",
         ("agent_goal_roster", "artifact_ownership_map", "handoff_plan"),
         ("project_attachments/plan/**", "sonuai_plan.md"),
-        tools=("read_approved_charter", "propose_agent_handoff"),
+        tools=("read_approved_charter", "propose_agent_handoff", "write_project_plan"),
         prohibited=("change_approved_scope_without_user", "write_specialist_artifacts"),
         approval=("Goal or scope changes require explicit user approval and a new version.",),
     ),
@@ -72,12 +73,20 @@ _GOAL_PROFILES: dict[str, dict[str, Any]] = {
         tools=("read_project_sources", "write_owned_code"),
         prohibited=("write_project_governance", "install_dependencies_without_permission", "publish_or_upload"),
     ),
+    "code_optimizer": _profile(
+        "code_optimizer", "Code Optimizer", "quality",
+        "Run only for an explicit, user-approved optimization objective; record the measured baseline and propose a scoped optimization without editing source.",
+        ("optimization_report",), ("sonuai_optimization.md",),
+        tools=("read_project_sources", "validate_measured_baseline", "write_optimization_report"),
+        prohibited=("write_source", "claim_unmeasured_improvement", "optimize_without_user_objective"),
+        approval=("A reproducible baseline and explicit metric are required before optimization recommendations.",),
+    ),
     "builder_verifier": _profile(
         "builder_verifier", "Builder / Verifier", "quality",
         "Run only permitted, reproducible syntax, build, and test checks; return logs and evidence without editing source.",
         ("build_logs", "verification_report"),
         ("sonuai_build_check.md", "project_attachments/evidence/**"),
-        tools=("read_project_sources", "run_approved_checks"),
+        tools=("read_project_sources", "run_approved_checks", "write_verification_report"),
         prohibited=("write_source", "claim_unrun_tests_passed", "run_unapproved_commands"),
     ),
     "reviewer": _profile(
@@ -85,7 +94,7 @@ _GOAL_PROFILES: dict[str, dict[str, Any]] = {
         "Review the approved Charter, source artifacts, and actual verifier evidence; report concrete findings and paths.",
         ("review_findings",),
         ("sonuai_review.md", "project_attachments/evidence/**"),
-        tools=("read_project_sources", "read_verification_evidence"),
+        tools=("read_project_sources", "read_verification_evidence", "write_review_findings"),
         prohibited=("write_any_project_file", "approve_from_prompt_text_only"),
     ),
     "fixer": _profile(
@@ -102,7 +111,7 @@ _GOAL_PROFILES: dict[str, dict[str, Any]] = {
         "Summarize real artifacts, hashes, test/build evidence, blockers, and limitations without claiming unverified success.",
         ("delivery_summary",),
         ("sonuai_summary.md", "README.md", "run_project.cmd", "launch_app.cmd"),
-        tools=("read_artifacts", "read_verification_evidence"),
+        tools=("read_artifacts", "read_verification_evidence", "write_delivery_report"),
         prohibited=("write_product_source", "claim_unverified_success"),
     ),
     "office_manager": _profile(
@@ -199,6 +208,7 @@ _STAGE_ALIASES = {
     "writer": "code_engineer",
     "builder": "builder_verifier",
     "verifier": "builder_verifier",
+    "optimizer": "code_optimizer",
     "reviewer": "reviewer",
     "fixer": "fixer",
     "debugger": "fixer",
@@ -242,6 +252,19 @@ def _domain_for_project(project: dict[str, Any]) -> str:
         return "code"
 
 
+def _explicit_optimization_request(project: dict[str, Any]) -> bool:
+    """Do not activate the optional optimizer unless the current task asks for it."""
+    latest = str(project.get("last_task") or project.get("task") or "").strip()
+    text = latest or str(project.get("intro") or project.get("brief") or "").strip()
+    low = text.casefold()
+    if re.search(r"\b(?:no|not|without|don['’]?t|do\s+not)\s+(?:for\s+)?(?:code\s+)?optimi[sz](?:e|ation|ing)\b", low):
+        return False
+    return bool(re.search(
+        r"\b(?:optimi[sz](?:e|ation|ing)|performance\s+tuning|reduce\s+latency|improve\s+runtime)\b|পারফরম্যান্স\s*(?:উন্নত|অপ্টিমাইজ)|কর্মক্ষমতা\s*উন্নত",
+        low,
+    ))
+
+
 def build_agent_roster(project: dict[str, Any], *, domain: str | None = None) -> list[dict[str, Any]]:
     """Return only the planned roles for the project's primary domain.
 
@@ -274,6 +297,8 @@ def build_agent_roster(project: dict[str, Any], *, domain: str | None = None) ->
         specialists = ["social_draft_agent"]
     else:
         specialists = ["code_engineer"]
+        if route in {"code", "android_apk"} and _explicit_optimization_request(project):
+            specialists.append("code_optimizer")
 
     if route != "social":
         try:

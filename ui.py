@@ -1810,13 +1810,27 @@ class SonuAIUI:
                 "where_located": str(it.get("workspace") or "—"),
             }
         is_run_now = bool(st_live.get("is_running"))
+        paused_now = bool(st_live.get("is_paused"))
+        resume_available = bool(st_live.get("resume_available"))
         done_now = bool(st_live.get("is_completed"))
         if is_run_now:
             rt_bg, rt_bd = "#10261b", "#22c55e"
             badge_txt = st_live.get("active_agent") or "RUNNING"
             badge_fg = "#4ade80"
             info_fg = "#bbf7d0"
-            status_head = "RUNNING (Green Pulse)"
+            status_head = st_live.get("status_text") or "RUNNING (Green Pulse)"
+        elif paused_now:
+            rt_bg, rt_bd = "#29220f", "#f59e0b"
+            badge_txt = st_live.get("ui_badge") or "Ⅱ PAUSED"
+            badge_fg = "#fbbf24"
+            info_fg = "#fef3c7"
+            status_head = st_live.get("ui_status_line") or "PAUSED · CHECKPOINT SAVED"
+        elif resume_available:
+            rt_bg, rt_bd = "#2b1c12", "#f97316"
+            badge_txt = st_live.get("ui_badge") or "↻ RESUME AVAILABLE"
+            badge_fg = "#fb923c"
+            info_fg = "#ffedd5"
+            status_head = st_live.get("ui_status_line") or "INTERRUPTED · RESUME CHECKPOINT AVAILABLE"
         elif done_now:
             rt_bg, rt_bd = "#0f241f", "#10b981"
             badge_txt = st_live.get("ui_badge") or "\u2713 READY"
@@ -2090,6 +2104,7 @@ class SonuAIUI:
                 ("out_of_scope", "Out of scope (one item per line)", "list"),
                 ("required_deliverables", "Required deliverables (one item per line)", "list"),
                 ("acceptance_criteria", "Acceptance criteria (one item per line)", "list"),
+                ("performance_baseline", "Optional optimizer baseline (metric, baseline value/unit, reproducible method, evidence path)", "multi"),
                 ("open_questions", "Open questions (one item per line)", "list"),
             )
             for key, label_text, kind in fields:
@@ -2349,6 +2364,16 @@ class SonuAIUI:
             _plog(f"✨ {msg_l}" if ok_l else f"ℹ️ {msg_l}")
             self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
 
+        def _pause_proj():
+            ok_p, msg_p = mod.pause_project(dict(it), ui=self)
+            _plog(f"⏸ {msg_p}" if ok_p else f"ℹ️ {msg_p}")
+            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+
+        def _resume_proj():
+            ok_r, msg_r = mod.resume_project(dict(it), ui=self, wait=False)
+            _plog(f"↻ {msg_r}" if ok_r else f"ℹ️ {msg_r}")
+            self._safe_ui(lambda: (self._project_refresh(), self._project_detail()))
+
         def _stop_proj():
             ok_s, msg_s = mod.stop_project(dict(it), ui=self)
             _plog(f"⏹ {msg_s}" if ok_s else f"ℹ️ {msg_s}")
@@ -2380,6 +2405,20 @@ class SonuAIUI:
                   cursor="hand2", activebackground=col["acc2"],
                   activeforeground=col["bg"], padx=9, pady=4,
                   font=("Segoe UI", 8, "bold")).pack(side="left")
+        if is_run_now:
+            pause_requested = bool(st_live.get("pause_requested"))
+            tk.Button(btns,
+                      text="Ⅱ PAUSING…" if pause_requested else "Ⅱ PAUSE",
+                      command=_pause_proj,
+                      state=("disabled" if pause_requested else "normal"),
+                      bg="#43350e", fg="#fbbf24", relief="flat", borderwidth=0,
+                      cursor="hand2", padx=8, pady=4,
+                      font=("Segoe UI", 8, "bold")).pack(side="left", padx=(5, 0))
+        elif resume_available:
+            tk.Button(btns, text="↻ RESUME CHECKPOINT", command=_resume_proj,
+                      bg="#123528", fg="#6ee7b7", relief="flat", borderwidth=0,
+                      cursor="hand2", padx=8, pady=4,
+                      font=("Segoe UI", 8, "bold")).pack(side="left", padx=(5, 0))
         if done_now or dom_spec.get("domain") != "code":
             tk.Button(btns, text=dom_spec["open_btn"], command=_open_deliverable,
                       bg="#123528", fg="#6ee7b7", relief="flat", borderwidth=0,

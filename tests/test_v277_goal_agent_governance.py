@@ -6,6 +6,31 @@ from pathlib import Path
 import pytest
 
 
+def _acquire_lease_in_child(workspace: str, connection) -> None:
+    from core.studio.ownership_guard import acquire_write_lease, release_write_lease
+
+    try:
+        token = acquire_write_lease(workspace, "child-project", "code_engineer", "src/cross-process.py")
+    except PermissionError:
+        connection.send("blocked")
+    else:
+        release_write_lease(workspace, "src/cross-process.py", token)
+        connection.send("acquired")
+    finally:
+        connection.close()
+
+
+def _record_ledger_events_in_child(project_id: str, workspace: str, count: int) -> None:
+    from core.studio.project_agent_store import record_agent_event
+
+    for index in range(count):
+        record_agent_event(
+            project_id, workspace, "project_architect", "working",
+            progress_summary=f"child checkpoint {index}",
+            event_type="multiprocess_test",
+        )
+
+
 def test_goal_profiles_are_versioned_and_domain_rosters_are_minimal():
     from core.studio.goal_agent_registry import build_agent_roster, validate_goal_profile
 
@@ -30,6 +55,68 @@ def test_goal_profiles_are_versioned_and_domain_rosters_are_minimal():
     code_ids = {row["agent_id"] for row in build_agent_roster(projects[0][0], domain="code")}
     assert {"project_architect", "code_engineer", "builder_verifier", "reviewer", "fixer", "delivery_reporter"} <= code_ids
     assert "image_generator" not in code_ids
+    assert "code_optimizer" not in code_ids
+    optimized_project = {**projects[0][0], "last_task": "Optimize startup latency after recording a baseline."}
+    optimized_roster = build_agent_roster(optimized_project, domain="code")
+    optimized_ids = {row["agent_id"] for row in optimized_roster}
+    assert "code_optimizer" in optimized_ids
+    from core.studio.goal_agent_registry import validate_goal_profile
+    optimizer_profile = next(row for row in optimized_roster if row["agent_id"] == "code_optimizer")
+    assert validate_goal_profile(optimizer_profile) == []
+    no_optimizer_project = {**optimized_project, "last_task": "No optimization; only fix the typo."}
+    no_optimizer_ids = {row["agent_id"] for row in build_agent_roster(no_optimizer_project, domain="code")}
+    assert "code_optimizer" not in no_optimizer_ids
+
+
+def test_project_capability_gate_requires_static_and_project_scoped_allowlists(tmp_path):
+    from core.studio.project_agent_store import initialize_project_ledger, ledger_path
+    from core.studio.project_capability_gate import require_agent_capability
+
+    workspace = tmp_path / "capability-project"
+    project = {"id": "capability-project", "workspace": str(workspace), "project_kind": "html_web"}
+    initialize_project_ledger(project, workspace, domain="code")
+
+    allowed = require_agent_capability(
+        project["id"], workspace, "code_engineer", "write_owned_code", require_registered=True,
+    )
+    assert allowed["source"] == "project_ledger"
+    assert allowed["agent_id"] == "code_engineer"
+    with pytest.raises(PermissionError, match="not allowed"):
+        require_agent_capability(project["id"], workspace, "code_engineer", "publish_project")
+    with pytest.raises(PermissionError, match="not an active role"):
+        require_agent_capability(project["id"], workspace, "pdf_export_specialist", "write_owned_document")
+
+    path = ledger_path(workspace)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["agents"]["code_engineer"]["allowed_tools"].remove("write_owned_code")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(PermissionError, match="ledger does not grant"):
+        require_agent_capability(project["id"], workspace, "code_engineer", "write_owned_code")
+
+
+def test_governed_agent_write_requires_an_active_project_ledger_role(tmp_path):
+    from core.studio.ownership_guard import write_agent_text
+    from core.studio.project_agent_store import initialize_project_ledger
+
+    workspace = tmp_path / "governed-write"
+    workspace.mkdir()
+    with pytest.raises(PermissionError, match="not registered"):
+        write_agent_text(
+            workspace, "governed-write", "code_engineer", "src/main.py", "blocked",
+            require_registered=True,
+        )
+
+    project = {
+        "id": "governed-write",
+        "project_kind": "html_web",
+        "last_task": "Build a web app.",
+    }
+    initialize_project_ledger(project, workspace, domain="code")
+    target = write_agent_text(
+        workspace, "governed-write", "code_engineer", "src/main.py", "registered",
+        require_registered=True,
+    )
+    assert target.read_text(encoding="utf-8") == "registered"
 
 
 def test_project_agent_write_guard_blocks_wrong_role_traversal_symlinks_and_conflicts(tmp_path):
@@ -53,6 +140,12 @@ def test_project_agent_write_guard_blocks_wrong_role_traversal_symlinks_and_conf
         write_agent_text(workspace, "project-1", "fixer", "src/other.py", "bad", allowed_paths=["src/main.py"])
     write_agent_text(workspace, "project-1", "fixer", "src/main.py", "fixed", allowed_paths=["src/main.py"])
     assert wrote.read_text(encoding="utf-8") == "fixed"
+    optimizer_report = write_agent_text(
+        workspace, "project-1", "code_optimizer", "sonuai_optimization.md", "read-only report",
+    )
+    assert optimizer_report.is_file()
+    with pytest.raises(PermissionError):
+        write_agent_text(workspace, "project-1", "code_optimizer", "src/main.py", "must not overwrite source")
 
     for path in ("../outside.txt", "project_attachments/manifest.json", "README.md", "C:/outside.py"):
         with pytest.raises(PermissionError):
@@ -73,7 +166,39 @@ def test_project_agent_write_guard_blocks_wrong_role_traversal_symlinks_and_conf
         acquire_write_lease(workspace, "project-2", "code_engineer", "src/leased.py")
     assert not release_write_lease(workspace, "src/leased.py", "wrong-token")
     assert release_write_lease(workspace, "src/leased.py", token)
-    assert acquire_write_lease(workspace, "project-2", "code_engineer", "src/leased.py")
+    token_two = acquire_write_lease(workspace, "project-2", "code_engineer", "src/leased.py")
+    assert release_write_lease(workspace, "src/leased.py", token_two)
+
+
+def test_project_write_lease_is_exclusive_across_processes(tmp_path):
+    import multiprocessing
+    from core.studio.ownership_guard import acquire_write_lease, release_write_lease
+
+    workspace = tmp_path / "cross-process-workspace"
+    workspace.mkdir()
+    token = acquire_write_lease(workspace, "parent-project", "code_engineer", "src/cross-process.py")
+    context = multiprocessing.get_context("spawn")
+
+    def child_result():
+        parent_conn, child_conn = context.Pipe(duplex=False)
+        process = context.Process(target=_acquire_lease_in_child, args=(str(workspace), child_conn))
+        process.start()
+        child_conn.close()
+        assert parent_conn.poll(15), "child process did not report its lease result"
+        result = parent_conn.recv()
+        process.join(15)
+        if process.is_alive():
+            process.terminate()
+            process.join(5)
+        assert process.exitcode == 0
+        parent_conn.close()
+        return result
+
+    try:
+        assert child_result() == "blocked"
+    finally:
+        assert release_write_lease(workspace, "src/cross-process.py", token)
+    assert child_result() == "acquired"
 
 
 def test_project_ledger_persists_goal_version_and_typed_handoff_is_project_scoped(tmp_path):
@@ -132,6 +257,33 @@ def test_project_ledger_persists_goal_version_and_typed_handoff_is_project_scope
             status="done", summary="bad", goal_version=1, artifact_refs=["../outside"],
         )
     assert not validate_typed_handoff(handoff, expected_project_id="project-B")[0]
+
+
+def test_project_ledger_updates_are_not_lost_across_processes(tmp_path):
+    import multiprocessing
+    from core.studio.project_agent_store import initialize_project_ledger, load_project_ledger
+
+    workspace = tmp_path / "ledger-cross-process-workspace"
+    project = {"id": "ledger-race", "workspace": str(workspace), "project_kind": "html_web"}
+    initialize_project_ledger(project, workspace, domain="code")
+    context = multiprocessing.get_context("spawn")
+    processes = [
+        context.Process(target=_record_ledger_events_in_child, args=(project["id"], str(workspace), 5))
+        for _ in range(4)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(30)
+        if process.is_alive():
+            process.terminate()
+            process.join(5)
+            pytest.fail("ledger writer process timed out")
+        assert process.exitcode == 0
+
+    ledger = load_project_ledger(project["id"], workspace)
+    test_events = [event for event in ledger["events"] if event.get("event_type") == "multiprocess_test"]
+    assert len(test_events) == 20
 
 
 def test_reviewer_needs_structured_builder_evidence_not_a_bare_approved_string(tmp_path):

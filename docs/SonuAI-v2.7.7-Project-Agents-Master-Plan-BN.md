@@ -1,13 +1,21 @@
 # SonuAI v2.7.7 — Goal-কেন্দ্রিক Project Agent Master Plan
 
-- **অবস্থা:** বাস্তবায়ন শুরু — Phase 1/P0-এর page-aware PDF intake starter slice; পূর্ণ Phase 1 acceptance এখনো বাকি, এটি v2.7.7 release নয়
+- **অবস্থা:** v2.7.7 implementation/audit চলমান; Phase 1–4-এর source/test slices যুক্ত আছে, কিন্তু domain acceptance, modified-head Windows/Android CI ও release gates এখনো বাকি। এটি এখনো v2.7.7 release নয়।
 - **প্রস্তুতির তারিখ:** 2026-12-16
 
-### Implementation progress
+### Implementation progress (2026-12-16 source + test audit)
 
 - **v2.7.6 complete:** PR #5 `main`-এ merge হয়েছে; `v2.7.6` release-এ main commit `a004d395d1cb72a79860879e0e360f83a32e11a5` থেকে Windows installer এবং debug-signed SonuMobile validation APK প্রকাশিত।
-- **v2.7.7 started:** `actions/pdf_reader.py`-তে local page-wise extraction API যোগ হয়েছে; `projects._read_reference()` এখন 1-based page markers ব্যবহার করে, extraction-error page log করে এবং text না-পাওয়া PDF-কে OCR/cloud কাজ শুরু না করেই খালি/অসমর্থিত reference হিসেবে জানায়।
-- **Starter-slice validation:** `tests/test_v277_project_pdf_intake.py` — 5 passed. PDF chunk retrieval, Charter generation, cloud-project consent, approval gate, attachment registry ও agent ownership এখনো implementation/acceptance বাকি; version number এখনো bump করা হয়নি।
+- **Phase 1/P0 implemented slice:** public page-wise PDF extraction, local attachment inventory/chunk retrieval, page/source-aware Chief Researcher citation checks, revisioned Charter + Bengali blueprint PDF, separate generated-attachment manifest, user approval gate এবং default-OFF `cloud_project_documents` consent/UI notice source ও tests-এ আছে। Scanned/no-text PDF-তে OCR/cloud fallback শুরু হয় না।
+- **Phase 2/P0 implemented slice:** versioned domain roster, project-local persistent ledger, approved goal changes, typed handoff, role/path/symlink guards এবং OS-backed cross-process write/ledger locks যোগ হয়েছে। একই file lease ও concurrent ledger update-এর multiprocessing tests আছে।
+- **Phase 3/P1 implemented slice:** Project detail view-তে Charter/goal/status/evidence; safe stage-boundary pause, checkpoint resume এবং cancel control আছে। Resume saved project stage ও manifest revalidate করে; non-code acceptance resume কেবল in-workspace manifest-verified artifact গ্রহণ করে। In-flight stage শেষ হতে পারে—pause instant process suspension নয়।
+- **Phase 4/P1 partial:** Planner/Coder/Builder/Reviewer/Fixer/Reporter approved Charter/task-contract context পায়; deliverable/acceptance criteria contract ID-তে pinned; Builder/Reviewer evidence gate ও Fixer path scope বজায় আছে। Code Optimizer এখন explicit optimization request-এ conditional stage; labeled metric, measured value, inert method, workspace-contained evidence ও SHA-256 validation ছাড়া provider call হয় না। Optimizer source read-only proposal report দেয়; downstream code edit-এর পরে performance metric পুনরায় চালানো হয়নি বলে final acceptance ইচ্ছাকৃতভাবে pending থাকে।
+- **Phase 5/6:** current 8 image + 7 video wrapper routes এখন deterministic local/mock success tests পায়; test inputs-এর source-image/video hashes অপরিবর্তিত থাকে, কিন্তু fake FFmpeg/provider/model output actual mux, visual quality বা hardware success প্রমাণ করে না। Office route-এ XLSX formula/PPTX layout/PDF extractability-এর local checks আছে, কিন্তু সব format-এর Bengali layout/renderer acceptance নেই। Device/GPU/provider/media matrix ও human visual/render review বাকি, তাই Office/Image/Video-কে universal shipped/complete বলা যাবে না। 3D map এখন `SonuAI_v2.7.7_Draft_Full_3D_Architecture.html`-এ current Charter/governance/optimizer/lifecycle source paths দেখায়; এটি runtime, domain বা device acceptance নয়। পুরোনো v2.7.6 path compatibility redirect হিসেবে রাখা হয়েছে।
+- **Validation on this workspace state:** governance/optimizer/Charter/task-contract/lifecycle + map integrity focus — 43 passed; Office/Image/Video route/format focus — 9 passed. Broad Linux suite with CPU thread caps, excluding only the reconnect integration node that stalled once in an unpartitioned rerun — 871 passed, 8 skipped, 2 warnings, 2 subtests passed (241.65 s); that reconnect integration node separately passed (1 passed, 5.11 s). All collected tests were therefore covered in split runs, but a single latest all-in-one run did not finish. Touched Python modules-এ `py_compile` সফল। Media tests are synthetic/local; physical Windows, Android, provider/GPU and Bengali render acceptance remain separate. This is local evidence only; modified-head GitHub Windows/Android CI এখনো run/verified নয়।
+- **Release/build workflow hardening:** Windows/Android build artifacts source version থেকে নাম পায়; `main` push এবং pull-request build দুটোই current commit/PR head থেকে onedir installer বা APK artifact তৈরি করে; build jobs read-only, artifact upload বাধ্যতামূলক, আর contents-write কেবল guarded `workflow_dispatch` release job-এ। Release job current `main` HEAD ও version-tag target পুনরায় যাচাই করে। YAML syntax PyYAML দিয়ে parse হয়েছে; GitHub Actions execution এখনো হয়নি।
+- **Version gate:** `core/version.py` ও Android metadata এখনো v2.7.6 / 20706; acceptance ও current-head CI সম্পন্ন হওয়ার আগে bump/release নয়।
+
+> Section 2-এর “বর্তমান checkout baseline” হলো initial plan লেখার সময়ের source snapshot; implementation progress ও test evidence-এর বর্তমান অবস্থা এই অংশে হালনাগাদ করা হয়।
 - **লক্ষ্য:** Project section-কে স্থায়ী পরিচয়, নিজস্ব mission/goal, project-scoped memory এবং কঠোর কাজের সীমানাসহ একটি নিরাপদ multi-agent workspace-এ উন্নীত করা।
 - **কেন্দ্রীয় ফোকাস:** Chief Researcher project title, introduction ও সংযুক্ত blueprint PDF বিশ্লেষণ করে source-cited Charter এবং attached blueprint PDF তৈরি করবে; প্রতিটি specialist agent নিজস্ব goal অনুযায়ী কাজ করবে এবং অন্য agent-এর মালিকানাধীন কাজে অননুমোদিত হস্তক্ষেপ করবে না।
 
@@ -56,7 +64,7 @@ v2.7.7-এর মূল পরিবর্তন হবে **task-triggered role
 | Voice | Current mobile audio code network/WebSocket অনুযায়ী adaptive batch size ব্যবহার করে; এক fixed 4,800-byte value নয়। | v2.7.6 attachment-এর fixed 4,800-byte recommendation অন্ধভাবে প্রয়োগ নয়; latency, packet loss ও audio quality মেপে tune করতে হবে। |
 | Vision | `main.py`-এ live screen/frame, mobile ও desktop/webcam input path আছে; `vision/vision_pipeline.py` ও camera broker-ও আছে। তবে status/audit docs full `VisionPipeline`-কে একক production capture path/agent lifecycle-এর সঙ্গে সম্পূর্ণ wired বলে না। | “Vision নেই” বা “সম্পূর্ণ wired”—দুটিই অতিরঞ্জিত। Existing owner/path পুনর্ব্যবহার; Camera/screen/OCR data আলাদা consent, explicit source এবং device acceptance gate পেরোবে। |
 | Brain C1–C9 | পুরোনো v2.7.6 master plan-এ `core/brain` C1–C9-কে সম্পন্ন বলে দাবি আছে; current checkout-এ `core/brain` package নেই। | C1–C9-কে v2.7.7 agent runtime-এর ভিত্তি ধরা হবে না। Source-এ থাকা module/contract দিয়েই versioned architecture নির্ধারণ। |
-| 3D architecture | `SonuAI_v2.7.6_Full_3D_Architecture.html` ৭ layer, ২৯ node ও ৪১ source relationship দেখায়; এটি source map, live telemetry নয়। | v2.7.7 implementation/acceptance pass না হওয়া পর্যন্ত diagram-এ future role-কে “planned” দেখাতে হবে; runtime-certified label নয়। |
+| 3D architecture | `SonuAI_v2.7.7_Draft_Full_3D_Architecture.html`-এ ৭টি layer এবং array থেকে গণনা করা node/relationship count আছে; Charter, goal/capability governance, conditional Optimizer ও cooperative lifecycle node/edge-সহ map করা হয়েছে। এটি source ownership/data flow, live telemetry বা acceptance নয়। | Draft label, source links ও runtime/domain/device সীমাবদ্ধতা স্পষ্ট রাখতে হবে; v2.7.7 implementation/acceptance pass না হওয়া পর্যন্ত কোনো node-কে release/runtime certified বলা যাবে না। |
 
 ### Attachment-গুলো থেকে নেওয়া design input
 
@@ -313,7 +321,7 @@ flowchart TD
 | `agent/planner.py` / `agent/executor.py` | Project goal হলে existing project route-এ handoff; সাধারণ tasks আগের general path-এ। | 53-tool global planner rewrite নয়; coding task router ও ProjectRunner-এর duplicate routing বাদ। |
 | `actions/office_builder.py` + `core/studio/media_apk_engine.py` / `core/studio/pdf_writer.py` | Existing PPTX/XLSX, DOCX ও local report-PDF routes পুনর্ব্যবহার; gap থাকলেই Manager/format-specialist contract, routing ও tests যোগ। | `create_presentation`/`create_spreadsheet` compatibility বজায়; একই format writer-এর duplicate implementation নয়; dependency/font/renderer gated। |
 | `actions/media_studio_tools.py` + `actions/studio_action_manifest.py` | Existing image/video manifest-এর ওপর goal-aware manager profile; supported action-গুলোর status/evidence। | Current 8+7 API stable রাখা; future 14+17 route test ছাড়া enabled নয়; facade delete নয়। |
-| 3D architecture / docs | Implemented vs planned agent profile, PDF flow, ownership gate, actual route count ও acceptance label হালনাগাদ। | Runtime verified নয় এমন node-এ “planned/source-mapped” badge; live telemetry হিসেবে উপস্থাপন নয়। |
+| 3D architecture / docs | Current draft map-এ Charter, role/capability guard, evidence-gated Optimizer, lifecycle এবং Task Contract verifier source paths/edges সংযুক্ত; node/edge count array থেকে আসে। | JavaScript syntax, unique node ID, edge endpoint ও guide-link checks test-এ আছে; source map live telemetry বা domain/runtime/device acceptance নয়। v2.7.7 release approval খোলা। |
 | `core/version.py`, Android version metadata, CI | Implementation/acceptance সম্পন্ন হলে shared version `2.7.7`; Android code হবে existing scheme অনুযায়ী `20707`—CI-তে যাচাই করে। | এই Master Plan লেখার কারণে version number এখনই bump হবে না; current-head Windows/Android build ছাড়া release claim নয়। |
 
 ### সম্ভাব্য নতুন module (শুধু প্রয়োজন প্রমাণ হলে)
@@ -375,7 +383,7 @@ flowchart TD
 - Mixed deliverable-এ secondary route কেবল user explicit চাইলে DAG-তে যুক্ত হয়; `social` draft ও actual publish আলাদা approval।
 - Office route-এ XLSX formulas, DOCX structure, PPTX render ও PDF text/font check।
 - Image/video route-এ source file overwrite নয়; FFmpeg/GPU/provider unavailable হলে success নয়, measured error/fallback।
-- Manifest-এর current 8 image + 7 video action প্রতিটির implemented/unimplemented/error status একরকম test artifact দিয়ে verify; future target count আলাদা label।
+- Current 8 image + 7 video public wrapper route deterministic local/mock output tests-এ covered; FFmpeg/provider/model output stubbed where appropriate, source-image/video hash unchanged। Actual file decode, visual quality, error/fallback behavior, GPU/provider availability ও device acceptance আলাদা gate; future target count আলাদা label।
 
 ### 10.4 Security / regression / release
 
@@ -418,7 +426,7 @@ flowchart TD
 - এই নথি **Master Plan**; এটি source code, `core/version.py` বা Android version এখনই বদলায় না।
 - Implementation অনুমোদিত হলে একবারে shared version source update হবে; প্রস্তাবিত version `2.7.7` এবং existing Android numbering scheme অনুযায়ী `VERSION_CODE=20707`—CI-তে নিশ্চিত না করে release নয়।
 - Release note-এ agent identity/goal features, cited PDF intake ও generated Project blueprint-PDF attachment, format-specific acceptance এবং known limitations আলাদা করে লেখা হবে।
-- `SonuAI_v2.7.6_Full_3D_Architecture.html`-এর source map v2.7.7-এর বাস্তব implementation অনুযায়ী update হবে; future design-কে existing runtime হিসেবে দেখানো হবে না।
+- `SonuAI_v2.7.7_Draft_Full_3D_Architecture.html`-এর source map current Charter/governance/optimizer/lifecycle implementation অনুযায়ী refreshed; role ও handoff-কে runtime acceptance হিসেবে দেখানো হয়নি। Final release gate pass না হওয়া পর্যন্ত এটি draft-ই থাকবে।
 
 ---
 
@@ -434,7 +442,7 @@ flowchart TD
 - `actions/pdf_reader.py`, `actions/office_builder.py`, `core/studio/pdf_writer.py`, `core/studio/media_apk_engine.py`, `actions/studio_action_manifest.py`, `actions/media_studio_tools.py` — বর্তমান PDF/Office/Media read/write/public surfaces ও manifest।
 - `tests/test_task_contract_acceptance.py`, `tests/test_v211_hybrid_mobile_studio_and_research.py` — local report-PDF validation এবং Chief Researcher PNG/dossier test coverage; generated project-blueprint PDF attachment-এর acceptance এখনো প্রস্তাবিত।
 - `core/privacy/consent.py`, `core/security/prompt_guard.py`, `safety.py` — consent, untrusted content ও side-effect boundaries।
-- `docs/SONUAI_V2.7.6_STATUS.md`, `docs/SONUAI_V2.7.6_FINAL_UPDATE_PLAN_BN.md`, `docs/SONUAI_V2.7.6_COMPREHENSIVE_AUDIT_BN.md`, `docs/SONUAI_V2.8.0_ROADMAP_BN.md`, `docs/AGENT_DESIGNS.md`, `SonuAI_v2.7.6_Full_3D_Architecture.html` — current release/source constraints, audit observations, proposals ও architecture source map; adjacent roadmap-কে v2.7.7 scope বা release evidence ধরা হয়নি।
+- `docs/SONUAI_V2.7.6_STATUS.md`, `docs/SONUAI_V2.7.6_FINAL_UPDATE_PLAN_BN.md`, `docs/SONUAI_V2.7.6_COMPREHENSIVE_AUDIT_BN.md`, `docs/SONUAI_V2.8.0_ROADMAP_BN.md`, `docs/AGENT_DESIGNS.md`, `SonuAI_v2.7.7_Draft_Full_3D_Architecture.html` — historical release/source constraints, audit observations, proposals ও current source-map draft; adjacent roadmap-কে v2.7.7 scope বা release evidence ধরা হয়নি।
 
 ### User-provided design documents
 

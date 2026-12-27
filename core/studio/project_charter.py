@@ -89,6 +89,12 @@ def render_charter_markdown(charter: dict[str, Any]) -> str:
             lines = [f"- {item}" for item in _clean_list(values)]
         sections.extend(lines or ["- Not specified in this draft."])
 
+    baseline = str(charter.get("performance_baseline") or "").strip()
+    sections.extend([
+        "",
+        "## Optional performance baseline",
+        baseline if baseline else "Not supplied; the Code Optimizer remains inactive until the user approves a measurable metric, baseline, method, and evidence reference.",
+    ])
     sections.extend(["", "## Source-cited requirements"])
     requirements = _format_citations(charter.get("requirements"), "statement")
     sections.extend(requirements or ["- No verified source citations were returned."])
@@ -550,6 +556,7 @@ def edit_project_charter_draft(
         "refined_introduction": (str, 5000),
         "project_goal": (str, 4000),
         "target_audience": (str, 1000),
+        "performance_baseline": (str, 2000),
     }
     for key, (expected_type, limit) in editable.items():
         if key in (updates or {}):

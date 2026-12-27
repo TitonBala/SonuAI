@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from core.storage.file_lock import advisory_file_lock
 from core.studio.goal_agent_registry import build_agent_roster, get_goal_profile
 
 SCHEMA_VERSION = 1
@@ -39,6 +40,11 @@ def ledger_path(workspace: str | Path) -> Path:
     except ValueError as exc:
         raise PermissionError("Project ledger path escaped its workspace.") from exc
     return path
+
+
+def _ledger_lock_path(workspace: str | Path) -> Path:
+    """Project-private OS lock that serializes cross-process ledger updates."""
+    return _root(workspace) / ".sonuai-agent-locks" / "project-ledger.lock"
 
 
 def _empty(project_id: str) -> dict[str, Any]:
@@ -119,7 +125,7 @@ def initialize_project_ledger(
     if not pid or not root:
         raise ValueError("Project id and workspace are required to initialize agent state.")
     profiles = build_agent_roster(project, domain=domain)
-    with _LOCK:
+    with _LOCK, advisory_file_lock(_ledger_lock_path(root), timeout=15.0):
         data = _load_unlocked(pid, root)
         agents = data.setdefault("agents", {})
         planned_ids = set()
@@ -194,7 +200,7 @@ def record_agent_event(
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     clean_artifacts = _clean_refs(artifact_refs)
     clean_evidence = _clean_refs(evidence_refs)
-    with _LOCK:
+    with _LOCK, advisory_file_lock(_ledger_lock_path(workspace), timeout=15.0):
         data = _load_unlocked(project_id, workspace)
         state = data.setdefault("agents", {}).get(aid)
         if not isinstance(state, dict) or not state.get("planned", True):
@@ -239,7 +245,7 @@ def record_project_handoff(
     """Append a validated handoff without mutating either agent's permissions."""
     from core.studio.typed_handoff import validate_typed_handoff
 
-    with _LOCK:
+    with _LOCK, advisory_file_lock(_ledger_lock_path(workspace), timeout=15.0):
         data = _load_unlocked(project_id, workspace)
         registered = {
             aid for aid, state in data.get("agents", {}).items()
@@ -300,7 +306,7 @@ def request_goal_change(
     profile = get_goal_profile(agent_id)
     aid = profile["agent_id"]
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    with _LOCK:
+    with _LOCK, advisory_file_lock(_ledger_lock_path(workspace), timeout=15.0):
         data = _load_unlocked(project_id, workspace)
         state = data.setdefault("agents", {}).get(aid)
         if not isinstance(state, dict) or not state.get("planned", True):
