@@ -44,7 +44,9 @@ for _stream in (sys.stdout, sys.stderr):
 
 try:
     import sounddevice as sd
-except (ModuleNotFoundError, OSError):
+except Exception:
+    # PortAudio can be installed while its default host (for example PulseAudio
+    # in a headless runner) is unavailable. Keep the UI usable without audio I/O.
     sd = None
 
 try:

@@ -25,9 +25,9 @@ except ImportError:
     ort = None
 try:
     import sounddevice as sd
-except (ImportError, OSError):
-    # Some POSIX Python packages ship the sounddevice module without its
-    # native PortAudio library; wake-word dataset recording stays optional.
+except Exception:
+    # PortAudio may fail during import if the host audio service is unavailable;
+    # recording stays optional and the rest of the agent remains usable.
     sd = None
 
 from actions.wake_word import WakeWordService
