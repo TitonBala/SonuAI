@@ -2729,7 +2729,9 @@ jobs:
     jarsigner_exe = shutil.which("jarsigner")
     built_native = False
     signed_apk = False
-    if android_home and gradle_exe:
+    # CI/unit tests must exercise deterministic project packaging rather than
+    # invoking any Android SDK/Gradle installation inherited from the host.
+    if android_home and gradle_exe and not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
             r = subprocess.run([gradle_exe, "assembleDebug"], cwd=str(and_root), capture_output=True, timeout=120)
             if r.returncode == 0:
