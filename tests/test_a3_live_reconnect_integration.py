@@ -102,6 +102,18 @@ class TestRunSurvivesSwitchReload(unittest.TestCase):
         ui.silent_mode = False
         live = mainmod.SonuAILive(ui)
 
+        # The assertion is specifically about session reload/reconnect. The
+        # real scheduler and monitor independently dispatch blocking probes via
+        # asyncio.to_thread; asyncio.run() joins those executor threads during
+        # test shutdown, which can outlive the CI job's hard timeout. Keep the
+        # production session runner/tasks intact while idling these unrelated
+        # background loops for a deterministic integration test.
+        async def _idle_background_service():
+            await asyncio.Event().wait()
+
+        live._scheduler_loop = _idle_background_service
+        live._monitor_loop = _idle_background_service
+
         async def scenario():
             run_task = asyncio.create_task(live.run())
 
