@@ -7107,7 +7107,26 @@ class SonuAILive:
                     for t in tasks:
                         t.add_done_callback(_on_task_done)
 
-                    await first_death.wait()
+                    try:
+                        await first_death.wait()
+                    except asyncio.CancelledError:
+                        # The application/test runner may cancel ``run()`` during
+                        # shutdown. Do not leave session workers behind when
+                        # cancellation interrupts the normal capped teardown.
+                        for worker in tasks:
+                            if not worker.done():
+                                worker.cancel()
+                        if tasks:
+                            await asyncio.wait(tasks, timeout=5)
+                        if session is not None:
+                            closing = asyncio.create_task(session.close())
+                            await asyncio.wait({closing}, timeout=5)
+                        if session_cm is not None:
+                            exiting = asyncio.create_task(
+                                session_cm.__aexit__(None, None, None)
+                            )
+                            await asyncio.wait({exiting}, timeout=5)
+                        raise
 
                     for t in tasks:
                         if t.done():
