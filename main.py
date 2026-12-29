@@ -2215,6 +2215,41 @@ class SonuAILive:
                 "pc_inventory": False, "notifications": False, "proactive": False,
             }
 
+        # Migrate legacy always-on visual opt-ins to request-driven one-shots.
+        # This prevents old hidden capture toggles from leaving a screen or
+        # camera stream enabled after those Privacy controls were removed.
+        try:
+            profile = up.get_profile()
+            if not profile.get("privacy_request_driven_vision_migrated"):
+                up.save_profile({
+                    "privacy_screen_visible": False,
+                    "privacy_camera_enabled": False,
+                    "privacy_request_driven_vision_migrated": True,
+                })
+                persisted = up.get_profile()
+                if (
+                    persisted.get("privacy_request_driven_vision_migrated") is not True
+                    or persisted.get("privacy_screen_visible") is not False
+                    or persisted.get("privacy_camera_enabled") is not False
+                ):
+                    raise RuntimeError("visual capture revocation could not be persisted")
+                from core.privacy import clear_privacy_cache, privacy_snapshot
+                clear_privacy_cache()
+                prefs = privacy_snapshot()
+        except Exception:
+            # A failed disk migration must not leave old hidden ON choices active
+            # for background workers. Request-driven one-shots still use the
+            # separate cloud-vision gate and Android permission prompt.
+            try:
+                from core.privacy import clear_privacy_cache, set_runtime_disabled
+                clear_privacy_cache()
+                set_runtime_disabled("screen", True)
+                set_runtime_disabled("camera", True)
+            except Exception:
+                pass
+            prefs["screen"] = False
+            prefs["camera"] = False
+
         if not prefs.get("microphone", False):
             try:
                 from actions.wake_word import _pick_engine
@@ -3075,8 +3110,22 @@ class SonuAILive:
             pass
 
     def _rolling_digest(self, limit: int = 2800) -> str:
-        """Flatten the recent-context buffer into the prompt-able string."""
-        joined = "".join(self._rolling_parts)[-MAX_ROLLING_CHARS:]
+        """Flatten recent context, restoring the saved short-term tail after restart."""
+        joined = "".join(getattr(self, "_rolling_parts", []))[-MAX_ROLLING_CHARS:]
+        if not joined:
+            # A prior-session summary is local memory. Do not put it back into a
+            # provider prompt unless both local memory and cloud-memory consent
+            # are currently enabled.
+            try:
+                from core.privacy import is_enabled as _privacy_enabled
+                if _privacy_enabled("memory") and _privacy_enabled("cloud_memory"):
+                    memory = load_memory()
+                    entry = (memory.get("notes") or {}).get("latest_session_context", {})
+                    prior = str((entry.get("value") if isinstance(entry, dict) else entry) or "").strip()
+                    if prior:
+                        joined = "[Prior saved session context]\n" + prior + "\n"
+            except Exception:
+                pass
         if len(joined) > limit:
             joined = joined[-limit:]
             cut = joined.find("\n")
@@ -3090,6 +3139,9 @@ class SonuAILive:
         try:
             with self._phase_lock:
                 self._roll_turns = 0
+            from core.privacy import is_enabled as _privacy_enabled
+            if not _privacy_enabled("memory"):
+                return
             recent = self._rolling_digest(limit=2400)
             if not recent:
                 return
@@ -5356,6 +5408,10 @@ class SonuAILive:
     def agent_off(self):
         """Power the live agent COMPLETELY OFF: close session, mic, speaker,
         wake-word, and lock text input ("এক কথায় সম্পূর্ণ বন্ধ")."""
+        try:
+            self._persist_rolling_summary()
+        except Exception:
+            pass
         self._agent_off = True
         self.agent_state = "off"
         self._ready = False

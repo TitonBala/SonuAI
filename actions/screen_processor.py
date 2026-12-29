@@ -45,10 +45,19 @@ def _get_api_key() -> str:
     return next_key()
 
 
-def _visual_consent(angle: str) -> tuple[bool, tuple[str, ...]]:
-    capability = "camera_vision" if str(angle or "").lower() == "camera" else "screen_process"
+def _visual_consent(
+    angle: str,
+    *,
+    request_driven: bool = False,
+) -> tuple[bool, tuple[str, ...]]:
+    """Check persistent capability consent or the cloud gate for an explicit one-shot request."""
     try:
-        from core.privacy import is_capability_enabled, missing_consents
+        from core.privacy import is_capability_enabled, is_enabled, missing_consents
+        if request_driven:
+            if is_enabled("cloud_vision"):
+                return True, ()
+            return False, ("Allow visual data to be sent to the configured AI provider",)
+        capability = "camera_vision" if str(angle or "").lower() == "camera" else "screen_process"
         return is_capability_enabled(capability), missing_consents(capability)
     except Exception:
         return False, ("privacy settings",)
@@ -170,10 +179,51 @@ def _to_jpeg(img_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-def _selected_visual_source(kind: str) -> tuple[str, str, int | None]:
+def _selected_visual_source(
+    kind: str,
+    user_text: str = "",
+    *,
+    request_driven: bool = False,
+) -> tuple[str, str, int | None]:
     import user_profile as _up
     from core.vision.source_selection import selected_device_id, selected_source
     profile = _up.get_profile()
+    kind = str(kind or "").strip().lower()
+    if request_driven:
+        text = str(user_text or "").strip().lower()
+        sensor_pattern = _SCREEN_WORD_PATTERN if kind == "screen" else _CAMERA_WORD_PATTERN
+        mobile_requested = _device_target_mentioned(text, _MOBILE_DEVICE_PATTERN, sensor_pattern)
+        desktop_requested = _device_target_mentioned(text, _DESKTOP_DEVICE_PATTERN, sensor_pattern)
+        if kind == "camera" and re.search(r"\bwebcam\b", text, re.IGNORECASE):
+            desktop_requested = True
+        if mobile_requested and not desktop_requested:
+            if kind == "screen":
+                source = "mobile_screen"
+            else:
+                back_words = ("rear", "back camera", "পিছনের", "পেছনের", "পিছন ক্যামেরা", "पीछे", "पिछला")
+                front_words = ("front camera", "সামনের", "সামনের ক্যামেরা", "आगे", "सामने", "फ्रंट")
+                if any(word in text for word in back_words):
+                    facing = "back"
+                elif any(word in text for word in front_words):
+                    facing = "front"
+                else:
+                    try:
+                        from core.mobile.mobile_bridge import get_mobile_bridge
+                        current = str((get_mobile_bridge().get_status_snapshot().get("primary_device") or {}).get("camera_facing") or "").lower()
+                    except Exception:
+                        current = ""
+                    facing = current if current in {"front", "back"} else "front"
+                source = f"mobile_camera_{facing}"
+            try:
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                device_id = str(get_mobile_bridge().get_bound_device_id() or "").strip()
+            except Exception:
+                device_id = ""
+            return source, device_id, None
+        # Direct requests default to the local PC sensor; explicit phone requests
+        # above never fall back to it if the paired phone is unavailable.
+        return ("desktop", "", None) if kind == "screen" else ("webcam", "", None)
+
     source = selected_source(profile, kind)
     device_id = selected_device_id(profile, kind)
     camera_index = (
@@ -189,8 +239,34 @@ def _visual_pin_is_current(
     source: str,
     device_id: str = "",
     camera_index: int | None = None,
+    *,
+    request_driven: bool = False,
 ) -> bool:
     try:
+        if request_driven:
+            allowed = {
+                "screen": {"desktop", "mobile_screen"},
+                "camera": {"webcam", "mobile_camera_front", "mobile_camera_back"},
+            }
+            if source not in allowed.get(str(kind or "").lower(), set()):
+                return False
+            if source.startswith("mobile_"):
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                bound_id = str(get_mobile_bridge().get_bound_device_id() or "").strip()
+                return bool(device_id and bound_id and device_id == bound_id)
+            if device_id:
+                return False
+            if camera_index is None:
+                return True
+            if str(kind).lower() != "camera" or not 0 <= int(camera_index) <= 16:
+                return False
+            if source == "webcam":
+                from core.vision.camera_broker import load_saved_camera_index
+                current_index = load_saved_camera_index()
+                if current_index is not None and int(current_index) != int(camera_index):
+                    return False
+            return True
+
         import user_profile as _up
         from core.vision.source_selection import selected_device_id, selected_source
         profile = _up.get_profile()
@@ -208,38 +284,139 @@ def _visual_pin_is_current(
         return False
 
 
-def _capture_mobile_frame(kind: str, source: str, device_id: str, max_age_sec: float = 4.5) -> tuple[bytes, dict]:
+def _capture_mobile_frame(
+    kind: str,
+    source: str,
+    device_id: str,
+    max_age_sec: float = 4.5,
+    *,
+    request_driven: bool = False,
+) -> tuple[bytes, dict]:
     from core.mobile.mobile_bridge import get_mobile_bridge
-    from core.vision.source_selection import remember_mobile_device_if_unset
-    frame, meta = get_mobile_bridge().get_latest_frame(
-        max_age_sec=max_age_sec, source=source, device_id=device_id or None
+    from core.vision.source_selection import mobile_source_aliases, remember_mobile_device_if_unset
+    bridge = get_mobile_bridge()
+    expected_device = str(device_id or "").strip()
+    if request_driven:
+        allowed, missing = _visual_consent(kind, request_driven=True)
+        if not allowed:
+            raise PermissionError("Cloud-vision consent is required: " + ", ".join(missing))
+        bound_device = str(bridge.get_bound_device_id() or "").strip()
+        if not bound_device or (expected_device and expected_device != bound_device):
+            raise RuntimeError("The requested phone is not the authenticated bound device. No alternate device was used.")
+        expected_device = bound_device
+
+    frame, meta = bridge.get_latest_frame(
+        max_age_sec=max_age_sec, source=source, device_id=expected_device or None
     )
+    if not frame and request_driven:
+        source_labels = mobile_source_aliases(source)
+        request_started = time.time()
+        with bridge._lock:
+            for label in source_labels:
+                bridge._request_visual_frames[(expected_device, label)] = request_started
+
+        snapshot = bridge.get_status_snapshot()
+        primary = snapshot.get("primary_device") or {}
+        previously_sharing_screen = bool(primary.get("screen_sharing"))
+        previous_camera_facing = str(primary.get("camera_facing") or "").strip().lower()
+        target_facing = "front" if source.endswith("front") else "back"
+        already_streaming = (
+            previously_sharing_screen
+            if kind == "screen"
+            else previous_camera_facing == target_facing
+        )
+        started_by_request = False
+        try:
+            if not already_streaming:
+                action = "start_screen_share" if kind == "screen" else "switch_camera"
+                params = {"sonu_request_driven_capture": True}
+                if kind == "camera":
+                    params["facing"] = target_facing
+                queued = bridge.send_command(
+                    action,
+                    params,
+                    device_id=expected_device,
+                    wait_timeout=0,
+                )
+                if not queued.get("ok"):
+                    raise RuntimeError(str(queued.get("error") or "The paired phone did not accept the capture request."))
+                started_by_request = True
+
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                if request_driven:
+                    still_allowed, revoked = _visual_consent(kind, request_driven=True)
+                    if not still_allowed:
+                        raise PermissionError(
+                            "Cloud-vision consent changed during mobile capture: " + ", ".join(revoked)
+                        )
+                frame, meta = bridge.get_latest_frame(
+                    max_age_sec=max_age_sec,
+                    source=source,
+                    device_id=expected_device,
+                )
+                try:
+                    captured_ts = float((meta or {}).get("ts") or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    captured_ts = 0.0
+                if frame and captured_ts >= request_started:
+                    break
+                frame, meta = None, {}
+                time.sleep(0.2)
+        finally:
+            with bridge._lock:
+                for label in source_labels:
+                    bridge._request_visual_frames.pop((expected_device, label), None)
+            if started_by_request:
+                try:
+                    if kind == "screen":
+                        bridge.send_command("stop_screen_share", {}, device_id=expected_device, wait_timeout=0)
+                    elif previous_camera_facing in {"front", "back"}:
+                        bridge.send_command(
+                            "switch_camera",
+                            {"facing": previous_camera_facing},
+                            device_id=expected_device,
+                            wait_timeout=0,
+                        )
+                    else:
+                        bridge.send_command(
+                            "switch_camera",
+                            {"facing": "off"},
+                            device_id=expected_device,
+                            wait_timeout=0,
+                        )
+                except Exception:
+                    pass
+            bridge.clear_disallowed_frame_cache()
+
     if not frame:
         if source == "mobile_screen":
-            next_step = "Open Sonu Mobile Connect, start Screen Share, and accept Android's screen-capture prompt."
+            next_step = "Accept Android's screen-capture prompt on the paired phone; the request will stop sharing after the one-shot capture."
         elif source == "mobile_camera_front":
-            next_step = "Select the phone's front camera in Sonu Mobile Connect and keep its live camera feed on."
+            next_step = "Accept the Android camera permission prompt on the paired phone; the one-shot camera will stop after capture."
         else:
-            next_step = "Select the phone's rear camera in Sonu Mobile Connect and keep its live camera feed on."
-        pinned = f" on paired device {device_id}" if device_id else " on the selected paired phone"
+            next_step = "Accept the Android camera permission prompt on the paired phone; the one-shot camera will stop after capture."
+        pinned = f" on authenticated paired device {expected_device}" if expected_device else " on the authenticated paired phone"
         raise RuntimeError(
-            f"Pinned mobile source '{source}'{pinned} has no fresh frame. {next_step} "
+            f"Requested mobile source '{source}'{pinned} did not provide a fresh frame. {next_step} "
             "No alternate source was used."
         )
+
     observed_device = str((meta or {}).get("device_id") or "").strip()
     if not observed_device:
         raise RuntimeError("The selected mobile frame has no verifiable device ID.")
-    expected_device = device_id or remember_mobile_device_if_unset(kind, source, observed_device)
+    if not expected_device:
+        expected_device = remember_mobile_device_if_unset(kind, source, observed_device)
     if not expected_device or expected_device != observed_device:
-        raise RuntimeError("The selected mobile device could not be pinned; no alternate source was used.")
+        raise RuntimeError("The selected mobile device could not be verified; no alternate source was used.")
     try:
         captured_at = float((meta or {}).get("ts"))
     except (TypeError, ValueError, OverflowError) as exc:
         raise RuntimeError("The selected mobile frame has no valid capture timestamp.") from exc
     result_meta = dict(meta or {})
     result_meta.update({"source": source, "device_id": expected_device, "timestamp": captured_at})
-    if not _visual_pin_is_current(kind, source, expected_device):
-        raise RuntimeError("The selected mobile source/device changed during capture; no alternate source was used.")
+    if not _visual_pin_is_current(kind, source, expected_device, request_driven=request_driven):
+        raise RuntimeError("The requested mobile source/device changed during capture; no alternate source was used.")
     return frame, result_meta
 
 
@@ -249,22 +426,27 @@ def _capture_screenshot(
     source: str | None = None,
     device_id: str | None = None,
     return_meta: bool = False,
+    request_driven: bool = False,
 ):
-    ok, missing = _visual_consent("screen")
+    ok, missing = _visual_consent("screen", request_driven=request_driven)
     if not ok:
-        raise PermissionError("Screen capture and cloud-vision consent required: " + ", ".join(missing))
+        raise PermissionError("Cloud-vision consent required: " + ", ".join(missing))
     if source is None:
-        source, selected_device, _ = _selected_visual_source("screen")
+        source, selected_device, _ = _selected_visual_source(
+            "screen", user_text, request_driven=request_driven
+        )
         device_id = selected_device
     source = str(source or "").strip().lower()
     device_id = str(device_id or "").strip()
     if source == "mobile_screen":
-        frame, meta = _capture_mobile_frame("screen", source, device_id)
+        frame, meta = _capture_mobile_frame(
+            "screen", source, device_id, request_driven=request_driven
+        )
         return (frame, meta) if return_meta else frame
     if source != "desktop":
         raise RuntimeError(f"Unsupported pinned screen source: {source!r}")
-    if not _visual_pin_is_current("screen", source):
-        raise RuntimeError("The selected desktop source changed; no alternate source was used.")
+    if not _visual_pin_is_current("screen", source, request_driven=request_driven):
+        raise RuntimeError("The requested desktop source could not be verified; no alternate source was used.")
     if device_id:
         raise RuntimeError("A paired-device ID is invalid for the desktop source.")
     if mss is None:
@@ -292,8 +474,8 @@ def _capture_screenshot(
         captured_at = time.time()
         png_bytes = mss.tools.to_png(shot.rgb, shot.size)
     frame = _to_jpeg(png_bytes)
-    if not _visual_pin_is_current("screen", source):
-        raise RuntimeError("The selected desktop source changed during capture; no alternate source was used.")
+    if not _visual_pin_is_current("screen", source, request_driven=request_driven):
+        raise RuntimeError("The requested desktop source changed during capture; no alternate source was used.")
     meta = {"source": source, "device_id": "", "timestamp": captured_at}
     return (frame, meta) if return_meta else frame
 
@@ -304,39 +486,64 @@ def _capture_camera(
     device_id: str | None = None,
     camera_index: int | None = None,
     return_meta: bool = False,
+    request_driven: bool = False,
+    user_text: str = "",
 ):
-    ok, missing = _visual_consent("camera")
+    ok, missing = _visual_consent("camera", request_driven=request_driven)
     if not ok:
-        raise PermissionError("Camera capture and cloud-vision consent required: " + ", ".join(missing))
+        raise PermissionError("Cloud-vision consent required: " + ", ".join(missing))
     if source is None:
-        source, selected_device, selected_index = _selected_visual_source("camera")
+        source, selected_device, selected_index = _selected_visual_source(
+            "camera", user_text, request_driven=request_driven
+        )
         device_id = selected_device
         camera_index = selected_index
     source = str(source or "").strip().lower()
     device_id = str(device_id or "").strip()
     if source in ("mobile_camera_front", "mobile_camera_back"):
-        frame, meta = _capture_mobile_frame("camera", source, device_id)
+        frame, meta = _capture_mobile_frame(
+            "camera", source, device_id, request_driven=request_driven
+        )
         return (frame, meta) if return_meta else frame
     if source != "webcam":
         raise RuntimeError(f"Unsupported pinned camera source: {source!r}")
-    if not _visual_pin_is_current("camera", source, camera_index=camera_index):
-        raise RuntimeError("The selected webcam source/index changed; no alternate source was used.")
+    if not _visual_pin_is_current(
+        "camera", source, camera_index=camera_index, request_driven=request_driven
+    ):
+        raise RuntimeError("The requested webcam source/index could not be verified; no alternate source was used.")
     if device_id:
         raise RuntimeError("A paired-device ID is invalid for the webcam source.")
     if cv2 is None:
         raise RuntimeError("OpenCV (cv2) is not available for the pinned webcam source.")
 
     from core.vision.camera_broker import capture_verified_frame
-    frame, captured_at = capture_verified_frame(
-        cv2_mod=cv2,
-        preferred_index=camera_index,
-        max_age_sec=5.0,
-        return_timestamp=True,
-    )
+    if request_driven:
+        frame, captured_at, actual_index = capture_verified_frame(
+            cv2_mod=cv2,
+            preferred_index=camera_index,
+            max_age_sec=5.0,
+            return_timestamp=True,
+            return_index=True,
+            request_driven=True,
+        )
+        if actual_index is None:
+            raise RuntimeError("The requested webcam device index could not be verified; no image was sent.")
+        if camera_index is not None and int(camera_index) != int(actual_index):
+            raise RuntimeError("The requested webcam index changed during capture; no alternate camera was used.")
+        camera_index = int(actual_index)
+    else:
+        frame, captured_at = capture_verified_frame(
+            cv2_mod=cv2,
+            preferred_index=camera_index,
+            max_age_sec=5.0,
+            return_timestamp=True,
+        )
     if frame is None:
         raise RuntimeError("Pinned webcam source returned no fresh frame.")
-    if not _visual_pin_is_current("camera", source, camera_index=camera_index):
-        raise RuntimeError("The selected webcam source/index changed during capture; no alternate source was used.")
+    if not _visual_pin_is_current(
+        "camera", source, camera_index=camera_index, request_driven=request_driven
+    ):
+        raise RuntimeError("The requested webcam source/index changed during capture; no alternate source was used.")
     jpeg = _encode_frame_jpeg(frame, balance_exposure=True)
     meta = {"source": source, "device_id": "", "camera_index": camera_index, "timestamp": captured_at}
     return (jpeg, meta) if return_meta else jpeg
@@ -423,6 +630,7 @@ def _analyze_image_text(
     capture_timestamp: float | None = None,
     image_device_id: str | None = None,
     camera_index: int | None = None,
+    request_driven: bool = False,
 ) -> str:
     """Build a visual request; the shared provider boundary sanitizes every image.
 
@@ -430,14 +638,18 @@ def _analyze_image_text(
     which fails closed if freshness, consent, source identity, or local face
     privacy processing cannot be verified.
     """
-    ok, missing = _visual_consent(angle)
+    ok, missing = _visual_consent(angle, request_driven=request_driven)
     if not ok:
-        return "Visual analysis was not sent because required Privacy settings are OFF: " + ", ".join(missing)
+        return "Visual analysis was not sent because Cloud vision is OFF: " + ", ".join(missing)
     source = str(image_source or ("webcam" if angle == "camera" else "desktop"))
     if not _visual_pin_is_current(
-        angle, source, image_device_id or "", camera_index=camera_index
+        angle,
+        source,
+        image_device_id or "",
+        camera_index=camera_index,
+        request_driven=request_driven,
     ):
-        return "Visual analysis was blocked because the selected source/device changed; no image was sent."
+        return "Visual analysis was blocked because the requested source/device could not be verified; no image was sent."
 
     import google.genai.types as gtypes
     from api_keys import vision_generate
@@ -485,9 +697,9 @@ def _analyze_image_text(
     if hi_res_bytes:
         contents.append(gtypes.Part.from_bytes(data=hi_res_bytes, mime_type="image/jpeg"))
     contents.append(prompt)
-    ok, missing = _visual_consent(angle)
+    ok, missing = _visual_consent(angle, request_driven=request_driven)
     if not ok:
-        return "Visual analysis was not sent because required Privacy settings were revoked: " + ", ".join(missing)
+        return "Visual analysis was not sent because Cloud vision consent was revoked: " + ", ".join(missing)
     try:
         resp = vision_generate(
             model,
@@ -498,6 +710,7 @@ def _analyze_image_text(
             pinned_source=source,
             device_id=image_device_id,
             camera_index=camera_index,
+            request_driven=request_driven,
         )
         text = (resp.text or "").strip()
         if not text:
@@ -612,7 +825,9 @@ _CAMERA_WORD_PATTERN = r"(?:camera|webcam|ক্যামেরা|कैमर�
 
 def _device_target_mentioned(text: str, device_pattern: str, target_pattern: str) -> bool:
     """Match device + sensor together, not incidental context like 'on mobile'."""
-    gap = r"[\w'’ -]{0,32}?"
+    # Keep the two cues in the same sentence, but allow natural punctuation
+    # and short connective phrases ("phone, then read its screen").
+    gap = r"[^.!?\n]{0,48}?"
     return bool(
         re.search(rf"{device_pattern}{gap}{target_pattern}|{target_pattern}{gap}{device_pattern}", text, re.IGNORECASE)
     )
@@ -629,37 +844,25 @@ def _source_request_mismatch(angle: str, user_text: str, selected: str) -> str:
         desktop_requested = True
     if mobile_requested and desktop_requested:
         return (
-            "The request names both a phone and PC visual source. Choose which device to inspect, "
-            "then pin that exact source with set_vision_source. No screen or camera was opened."
+            "The request names both a phone and PC visual source. Please specify which device you want Sonu to inspect. "
+            "No screen or camera was opened."
         )
     if angle == "screen":
         if mobile_requested and source != "mobile_screen":
             return (
-                "The request names the phone screen, but the selected screen source is not the paired phone. "
-                "Use vision_status, then set_vision_source(kind='screen', source='mobile_screen'); "
-                "start Screen Share on the phone and accept Android's permission prompt. "
-                "No screen was captured or substituted."
+                "The request names the phone screen, but the request source could not be verified as the authenticated paired phone. "
+                "Reconnect the paired phone and retry. No screen was captured or substituted."
             )
         if desktop_requested and source != "desktop":
-            return (
-                "The request names the computer screen, but the selected screen source is not the PC display. "
-                "Use set_vision_source(kind='screen', source='desktop') and retry. "
-                "No other screen was captured."
-            )
+            return "The PC screen source could not be verified for this request. No other screen was captured."
     elif angle == "camera":
         if mobile_requested and source not in {"mobile_camera_front", "mobile_camera_back"}:
             return (
-                "The request names the phone camera, but a paired-phone camera is not selected. "
-                "Use vision_status, then set_vision_source(kind='camera', source='mobile_camera_front' "
-                "or 'mobile_camera_back'); start that camera in Sonu Mobile Connect. "
-                "No alternate camera was opened."
+                "The request names the phone camera, but the request source could not be verified as the authenticated paired phone. "
+                "Reconnect the paired phone and retry. No alternate camera was opened."
             )
         if desktop_requested and source != "webcam":
-            return (
-                "The request names the PC webcam, but the selected camera source is not the PC webcam. "
-                "Use set_vision_source(kind='camera', source='webcam') and retry. "
-                "No other camera was opened."
-            )
+            return "The PC webcam source could not be verified for this request. No other camera was opened."
         if mobile_requested and ("rear" in text or "back camera" in text or "পিছনের" in text or "पीछे" in text) and source != "mobile_camera_back":
             return "The request asks for the phone's rear camera, but the rear camera is not selected. No camera was opened."
         if mobile_requested and ("front camera" in text or "সামনের" in text or "सामने" in text) and source != "mobile_camera_front":
@@ -685,14 +888,16 @@ def screen_process(
         return "No screen inspection required — reply directly and warmly to the user right now."
 
     angle = _infer_capture_angle(raw_angle, user_text)
-    allowed, missing = _visual_consent(angle)
+    allowed, missing = _visual_consent(angle, request_driven=True)
     if not allowed:
         return (
-            f"Visual analysis is blocked because these Privacy settings are OFF: {', '.join(missing)}. "
-            "Enable them in Settings → Privacy before requesting screen or camera analysis."
+            "Visual data stays local because Cloud vision is OFF in Settings → Privacy. "
+            "No screen or camera was captured."
         )
     print(f"[ScreenProcess] angle={angle!r}  text={user_text!r}")
-    image_source, pinned_device, pinned_camera_index = _selected_visual_source(angle)
+    image_source, pinned_device, pinned_camera_index = _selected_visual_source(
+        angle, user_text, request_driven=True
+    )
     source_mismatch = _source_request_mismatch(angle, user_text, image_source)
     if source_mismatch:
         return source_mismatch
@@ -704,6 +909,8 @@ def screen_process(
                 device_id=pinned_device,
                 camera_index=pinned_camera_index,
                 return_meta=True,
+                request_driven=True,
+                user_text=user_text,
             )
             mime_type = "image/jpeg"
             print("[ScreenProcess] 📷 Pinned camera source captured")
@@ -713,6 +920,7 @@ def screen_process(
                 source=image_source,
                 device_id=pinned_device,
                 return_meta=True,
+                request_driven=True,
             )
             mime_type = "image/jpeg" if _PIL_OK else "image/png"
             print("[ScreenProcess] 🖥️ Pinned screen source captured")
@@ -720,9 +928,9 @@ def screen_process(
         print(f"[ScreenProcess] ❌ Capture error: {type(e).__name__}")
         return f"Visual capture failed: {e}"
 
-    allowed, missing = _visual_consent(angle)
+    allowed, missing = _visual_consent(angle, request_driven=True)
     if not allowed:
-        return "Visual analysis was blocked because required Privacy settings changed during capture: " + ", ".join(missing)
+        return "Visual analysis was blocked because Cloud vision consent changed during capture: " + ", ".join(missing)
     image_source = str((capture_meta or {}).get("source") or image_source)
     image_device_id = str((capture_meta or {}).get("device_id") or pinned_device or "")
     capture_timestamp = (capture_meta or {}).get("timestamp")
@@ -732,8 +940,9 @@ def screen_process(
         image_source,
         image_device_id,
         camera_index=capture_camera_index if angle == "camera" else None,
+        request_driven=True,
     ):
-        return "Visual analysis was blocked because the selected source/device changed; no image was sent."
+        return "Visual analysis was blocked because the requested source/device changed; no image was sent."
     print(f"[ScreenProcess] 📦 {len(image_bytes)} bytes from pinned {image_source} source → provider privacy gate")
     answer = _analyze_image_text(
         image_bytes,
@@ -744,6 +953,7 @@ def screen_process(
         capture_timestamp=capture_timestamp,
         image_device_id=image_device_id,
         camera_index=capture_camera_index if angle == "camera" else None,
+        request_driven=True,
     )
     if player:
         player.write_log(f"SonuAI: {answer}")

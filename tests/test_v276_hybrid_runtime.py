@@ -342,7 +342,7 @@ def test_vision_retry_requires_cloud_and_source_consent_then_counts_usage(monkey
     fake_genai = SimpleNamespace(Client=lambda **_kwargs: fake_client)
     monkeypatch.setitem(sys.modules, "google", types.ModuleType("google"))
     monkeypatch.setattr(sys.modules["google"], "genai", fake_genai, raising=False)
-    monkeypatch.setattr(api_keys, "_require_visual_source_consent", lambda _source=None: None)
+    monkeypatch.setattr(api_keys, "_require_visual_source_consent", lambda _source=None, **_kwargs: None)
     monkeypatch.setattr(api_keys, "get_all_keys", lambda: ["AIza-test-only"])
     monkeypatch.setattr(api_keys, "_expand_vision_model_chain", lambda *_args: ["vision-model"])
     monkeypatch.setattr(api_keys, "_is_model_cooling", lambda *_args: False)
@@ -359,7 +359,7 @@ def test_failed_vision_permission_gate_never_reaches_provider(monkeypatch):
     providers.reset_stats()
     monkeypatch.setattr(
         api_keys, "_require_visual_source_consent",
-        lambda _source=None: (_ for _ in ()).throw(PermissionError("consent required")),
+        lambda _source=None, **_kwargs: (_ for _ in ()).throw(PermissionError("consent required")),
     )
     with pytest.raises(PermissionError):
         api_keys.vision_generate("vision-model", ["private image"], source="camera")

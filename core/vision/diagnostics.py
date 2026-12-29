@@ -16,6 +16,7 @@ _SOURCE_NAMES = {
     "webcam": "PC webcam",
     "mobile_camera_front": "paired phone front camera",
     "mobile_camera_back": "paired phone rear camera",
+    "request_driven": "source inferred from the explicit request (PC by default; paired phone when named)",
 }
 
 
@@ -45,15 +46,11 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
     except Exception:
         privacy = {"screen": False, "camera": False, "cloud_vision": False}
 
-    try:
-        from core.vision.source_selection import selected_device_id, selected_source
-        screen_source = selected_source(current_profile, "screen")
-        camera_source = selected_source(current_profile, "camera")
-        screen_device = selected_device_id(current_profile, "screen")
-        camera_device = selected_device_id(current_profile, "camera")
-    except Exception:
-        screen_source, camera_source = "desktop", "webcam"
-        screen_device = camera_device = ""
+    # One-shot inspection no longer depends on a persisted source selector.
+    # The user's explicit request names the paired phone when desired; otherwise
+    # the local PC screen/webcam is the default source.
+    screen_source = camera_source = "request_driven"
+    screen_device = camera_device = ""
 
     if bridge is None:
         try:
@@ -93,15 +90,10 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
         except Exception:
             return {"state": "diagnostics_unavailable", "age_seconds": None}
 
-    screen_dep = (
-        screen_source == "mobile_screen"
-        or _dependency_available("mss")
-        or _dependency_available("pyautogui")
-    )
-    camera_dep = (
-        camera_source.startswith("mobile_camera_")
-        or _dependency_available("cv2")
-    )
+    # This status describes the PC default; phone availability is reported
+    # separately and never causes an absent local dependency to look available.
+    screen_dep = _dependency_available("mss") or _dependency_available("pyautogui")
+    camera_dep = _dependency_available("cv2")
 
     screen_frame = None
     if screen_source == "mobile_screen":
@@ -111,16 +103,12 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
         camera_frame = mobile_frame(camera_source, bool(privacy.get("camera")), camera_device)
 
     def inspection_state(kind: str, source: str, dependency_ok: bool, cached_frame: dict | None) -> str:
-        if not privacy.get(kind, False):
-            return "waiting_capture_consent"
         if not privacy.get("cloud_vision", False):
             return "waiting_cloud_vision_consent"
         if not dependency_ok:
             return "missing_local_dependency"
-        if source.startswith("mobile_"):
-            return "ready" if cached_frame and cached_frame.get("state") == "fresh" else "waiting_for_mobile_frame"
-        # Do not open a device merely to answer a status query. Actual physical
-        # availability can only be confirmed by the user's explicit inspection.
+        # A status query never captures a device. Request-time Android prompts
+        # and hardware availability are confirmed only when the user asks.
         return "available_on_explicit_request_unverified"
 
     mobile_inputs: dict[str, dict[str, Any]] = {}
@@ -143,8 +131,7 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
 
     return {
         "capture_consent": {
-            "screen": bool(privacy.get("screen", False)),
-            "camera": bool(privacy.get("camera", False)),
+            "request_driven": True,
             "cloud_vision": bool(privacy.get("cloud_vision", False)),
         },
         "screen": {
@@ -181,8 +168,8 @@ def format_vision_status(snapshot: dict[str, Any]) -> str:
     lines = ["Vision input status (this check did not start capture or contact a provider):"]
 
     def _line(label: str, entry: dict[str, Any], kind: str) -> None:
-        source_name = str(entry.get("source_name") or "unknown source")
-        capture = "ON" if consent.get(kind) else "OFF"
+        source_name = str(entry.get("source_name") or "request-driven source")
+        capture = "only on explicit request" if consent.get("request_driven") else "not enabled"
         cloud = "ON" if consent.get("cloud_vision") else "OFF"
         state = str(entry.get("state") or "unknown")
         lines.append(f"- {label}: {source_name}; capture {capture}; cloud vision {cloud}; {state}.")
@@ -199,25 +186,14 @@ def format_vision_status(snapshot: dict[str, Any]) -> str:
     else:
         lines.append("- Paired phone: not currently connected.")
 
-    screen_source = str(screen.get("source") or "")
-    if screen_source == "mobile_screen" and screen.get("state") == "waiting_for_mobile_frame":
-        lines.append("  Next: open Sonu Mobile Connect on the phone and start Screen Share; accept Android's screen-capture prompt.")
-    elif screen.get("state") == "waiting_capture_consent":
-        lines.append("  Next: enable Screen capture in Settings → Privacy.")
-    elif screen.get("state") == "waiting_cloud_vision_consent":
+    if screen.get("state") == "waiting_cloud_vision_consent" or camera.get("state") == "waiting_cloud_vision_consent":
         lines.append("  Next: enable Cloud vision in Settings → Privacy before visual analysis can be sent.")
-    elif screen.get("state") == "missing_local_dependency":
-        lines.append("  Next: install the supported desktop-capture dependency; no fallback source was used.")
-
-    camera_source = str(camera.get("source") or "")
-    if camera_source.startswith("mobile_camera_") and camera.get("state") == "waiting_for_mobile_frame":
-        facing = "Front" if camera_source.endswith("front") else "Back"
-        lines.append(f"  Next: select the {facing.lower()} camera in Sonu Mobile Connect so a fresh phone frame is available.")
-    elif camera.get("state") == "waiting_capture_consent":
-        lines.append("  Next: enable Camera capture in Settings → Privacy.")
-    elif camera.get("state") == "waiting_cloud_vision_consent":
-        lines.append("  Next: enable Cloud vision in Settings → Privacy before visual analysis can be sent.")
-    elif camera.get("state") == "missing_local_dependency":
-        lines.append("  Next: install OpenCV for the selected PC webcam route; no alternate camera was opened.")
+    if screen.get("state") == "missing_local_dependency":
+        lines.append("  PC screen capture needs the supported desktop-capture dependency; a phone screen can be requested separately when paired.")
+    if camera.get("state") == "missing_local_dependency":
+        lines.append("  PC webcam capture needs OpenCV; a paired-phone camera can be requested separately.")
+    lines.append(
+        "- Phone requests: name the paired phone in your request. Sonu Mobile Connect uses Android's own Screen Share or camera permission prompt and stops its one-shot stream after capture."
+    )
 
     return "\n".join(lines)

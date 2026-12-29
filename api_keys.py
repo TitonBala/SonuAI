@@ -253,10 +253,19 @@ def _require_cloud_vision_consent() -> None:
         ) from exc
 
 
-def _require_visual_source_consent(source: str | None = None) -> None:
-    """Also recheck explicit screen/camera capture consent at each provider call."""
+def _require_visual_source_consent(
+    source: str | None = None,
+    *,
+    request_driven: bool = False,
+) -> None:
+    """Recheck cloud consent and, for background work, the source capture opt-in.
+
+    A direct one-shot vision tool call is itself the user's capture request; the
+    provider boundary still requires cloud-vision consent and verifies the
+    source/device pin, timestamp, freshness, and local image sanitization.
+    """
     _require_cloud_vision_consent()
-    if source is None:
+    if source is None or request_driven:
         return
     try:
         from core.privacy import is_frame_source_enabled
@@ -338,11 +347,15 @@ def _require_selected_visual_pin(
     pinned_source: str | None,
     device_id: str | None,
     camera_index: int | None,
+    request_driven: bool = False,
 ) -> None:
-    """Fail closed if the profile's selected source/device changed mid-flight."""
+    """Verify an ephemeral request source or the persisted background source pin.
+
+    Request-driven mobile captures must still match the authenticated one-to-one
+    paired-device lock; automatic/background captures retain the profile pin.
+    """
     try:
         from core.privacy import frame_source_control
-        from core.vision.source_selection import selected_device_id, selected_source
         control = frame_source_control(source)
         if control not in {"screen", "camera"}:
             raise PermissionError("Visual source is unknown; no image was sent.")
@@ -350,6 +363,38 @@ def _require_selected_visual_pin(
         expected = str(pinned_source or "").strip().lower()
         if not expected:
             raise PermissionError("The captured image has no verified source pin; no image was sent.")
+        if request_driven:
+            allowed = {
+                "screen": {"desktop", "mobile_screen"},
+                "camera": {"webcam", "mobile_camera_front", "mobile_camera_back"},
+            }
+            if expected not in allowed[kind] or expected != str(source or "").strip().lower():
+                raise PermissionError("The requested visual source is invalid; no image was sent.")
+            if expected.startswith("mobile_"):
+                expected_device = str(device_id or "").strip()
+                from core.mobile.mobile_bridge import get_mobile_bridge
+                bound_device = str(get_mobile_bridge().get_bound_device_id() or "").strip()
+                if not expected_device or not bound_device or expected_device != bound_device:
+                    raise PermissionError("The requested paired device is not the authenticated bound phone; no image was sent.")
+            elif str(device_id or "").strip():
+                raise PermissionError("A paired-device ID does not belong to the requested local source; no image was sent.")
+            if kind == "camera" and camera_index is not None:
+                try:
+                    expected_index = int(camera_index)
+                    if not 0 <= expected_index <= 16:
+                        raise PermissionError("The requested webcam index is invalid; no image was sent.")
+                    if expected == "webcam":
+                        from core.vision.camera_broker import load_saved_camera_index
+                        current_index = load_saved_camera_index()
+                        if current_index is not None and int(current_index) != expected_index:
+                            raise PermissionError("The requested webcam index changed; no image was sent.")
+                except PermissionError:
+                    raise
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise PermissionError("The requested webcam index is invalid; no image was sent.") from exc
+            return
+
+        from core.vision.source_selection import selected_device_id, selected_source
         import user_profile as _up
         profile = _up.get_profile()
         if selected_source(profile, kind) != expected:
@@ -382,6 +427,7 @@ def _sanitize_visual_contents(
     pinned_source: str | None,
     device_id: str | None,
     camera_index: int | None,
+    request_driven: bool = False,
 ):
     """Replace every inline image with a fresh local face-blurred JPEG.
 
@@ -426,6 +472,7 @@ def _sanitize_visual_contents(
             pinned_source=pinned_source,
             device_id=device_id,
             camera_index=camera_index,
+            request_driven=request_driven,
         )
         privacy_source = str(source or "")
         timestamp = captured_at
@@ -456,6 +503,7 @@ def _sanitize_visual_contents(
             source=privacy_source,
             timestamp=timestamp,
             max_age_sec=max_age,
+            request_driven=request_driven,
         )
         if not safe:
             raise PermissionError(
@@ -470,6 +518,7 @@ def _sanitize_visual_contents(
             pinned_source=pinned_source,
             device_id=device_id,
             camera_index=camera_index,
+            request_driven=request_driven,
         )
     return sanitized, True
 
@@ -484,9 +533,10 @@ def vision_generate(
     pinned_source: str | None = None,
     device_id: str | None = None,
     camera_index: int | None = None,
+    request_driven: bool = False,
 ):
     """Send visual content only after consent, pin, freshness, and local privacy checks."""
-    _require_visual_source_consent(source)
+    _require_visual_source_consent(source, request_driven=request_driven)
     contents, has_inline_images = _sanitize_visual_contents(
         contents,
         source=source,
@@ -494,10 +544,11 @@ def vision_generate(
         pinned_source=pinned_source,
         device_id=device_id,
         camera_index=camera_index,
+        request_driven=request_driven,
     )
 
     def _check_egress_policy():
-        _require_visual_source_consent(source)
+        _require_visual_source_consent(source, request_driven=request_driven)
         if has_inline_images and source is not None:
             try:
                 age = time.time() - float(captured_at)
@@ -510,6 +561,7 @@ def vision_generate(
                 pinned_source=pinned_source,
                 device_id=device_id,
                 camera_index=camera_index,
+                request_driven=request_driven,
             )
 
     # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model

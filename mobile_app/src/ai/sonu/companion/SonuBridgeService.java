@@ -1448,6 +1448,12 @@ public class SonuBridgeService extends Service {
             updateLocalizedNotification();
             return;
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            cameraFacing = "off";
+            updateLocalizedNotification();
+            return;
+        }
         final boolean wantFront = "front".equalsIgnoreCase(facing);
         cameraFacing = wantFront ? "front" : "back";
         updateLocalizedNotification();
@@ -2985,8 +2991,19 @@ public class SonuBridgeService extends Service {
                 detail = ok ? "Captured mobile screen state" : adbGuide;
             } else if ("switch_camera".equals(action)) {
                 String f = params.optString("facing", "back");
-                switchCamera(f);
-                detail = "Phone camera set to: " + f;
+                boolean requestDriven = params.optBoolean("sonu_request_driven_capture", false);
+                if (requestDriven && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    Intent uiIn = new Intent(this, MainActivity.class);
+                    uiIn.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    uiIn.putExtra("request_camera", true);
+                    uiIn.putExtra("request_camera_facing", f);
+                    startActivity(uiIn);
+                    detail = "Prompted Android camera permission for the requested one-shot inspection";
+                } else {
+                    switchCamera(f);
+                    detail = "Phone camera set to: " + f;
+                }
             } else if ("start_screen_share".equals(action)) {
                 Intent uiIn = new Intent(this, MainActivity.class);
                 uiIn.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

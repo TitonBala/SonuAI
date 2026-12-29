@@ -44,7 +44,7 @@ def test_mobile_camera_preview_never_opens_the_pc_webcam(monkeypatch):
     fake_module = types.ModuleType("actions.vision_gesture")
     fake_module.vision_gesture = lambda args, **_kwargs: preview_calls.append(args)
     monkeypatch.setitem(sys.modules, "actions.vision_gesture", fake_module)
-    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (True, ()))
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle, **_kwargs: (True, ()))
     monkeypatch.setattr(
         screen_processor,
         "_selected_visual_source",
@@ -59,7 +59,7 @@ def test_mobile_camera_preview_never_opens_the_pc_webcam(monkeypatch):
 def test_mobile_camera_preview_is_blocked_without_capture_and_cloud_consent(monkeypatch):
     from actions import screen_processor
 
-    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (False, ("camera", "cloud_vision")))
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle, **_kwargs: (False, ("camera", "cloud_vision")))
     monkeypatch.setattr(
         screen_processor,
         "screen_process",
@@ -120,11 +120,11 @@ def test_mobile_frame_ingress_requires_a_real_source_device_identity(tmp_path, m
 def test_phone_specific_screen_request_does_not_fall_back_to_pc_display(monkeypatch):
     from actions import screen_processor
 
-    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (True, ()))
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle, **_kwargs: (True, ()))
     monkeypatch.setattr(
         screen_processor,
         "_selected_visual_source",
-        lambda _kind: ("desktop", "", None),
+        lambda _kind, *_args, **_kwargs: ("desktop", "", None),
     )
     monkeypatch.setattr(
         screen_processor,
@@ -136,18 +136,18 @@ def test_phone_specific_screen_request_does_not_fall_back_to_pc_display(monkeypa
         "angle": "screen",
         "text": "Please read the screen on my phone",
     })
-    assert "mobile_screen" in result
+    assert "names the phone screen" in result
     assert "No screen was captured or substituted" in result
 
 
 def test_phone_camera_request_does_not_fall_back_to_pc_webcam(monkeypatch):
     from actions import screen_processor
 
-    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (True, ()))
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle, **_kwargs: (True, ()))
     monkeypatch.setattr(
         screen_processor,
         "_selected_visual_source",
-        lambda _kind: ("webcam", "", None),
+        lambda _kind, *_args, **_kwargs: ("webcam", "", None),
     )
     monkeypatch.setattr(
         screen_processor,
@@ -159,7 +159,7 @@ def test_phone_camera_request_does_not_fall_back_to_pc_webcam(monkeypatch):
         "angle": "camera",
         "text": "What is in front of my phone camera?",
     })
-    assert "mobile_camera_front" in result
+    assert "names the phone camera" in result
     assert "No alternate camera was opened" in result
 
 

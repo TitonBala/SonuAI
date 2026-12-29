@@ -97,6 +97,8 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_PICK_FILE = 204;
     private static final int REQ_GATE_CAMERA = 205;
     private static final int REQ_QR_UNBIND_VERIFY = 206;
+    private static final int REQ_REQUEST_CAMERA = 207;
+    private String pendingRequestedCameraFacing = "";
 
     // Onboarding Gate CameraX state
     private PreviewView gatePreviewView;
@@ -733,7 +735,27 @@ public class MainActivity extends AppCompatActivity {
             applyPairingUrl(data.toString());
         }
         if (intent.getBooleanExtra("request_screen_share", false) && AppStrings.isQrPairingCompleted(this)) {
-            requestScreenCapture();
+            intent.removeExtra("request_screen_share");
+            if (ensureAgentMasterActive()) requestScreenCapture();
+        }
+        if (intent.getBooleanExtra("request_camera", false) && AppStrings.isQrPairingCompleted(this)) {
+            intent.removeExtra("request_camera");
+            if (!ensureAgentMasterActive()) return;
+            String facing = intent.getStringExtra("request_camera_facing");
+            pendingRequestedCameraFacing = "front".equalsIgnoreCase(facing) ? "front" : "back";
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED) {
+                SonuBridgeService service = SonuBridgeService.INSTANCE;
+                if (service != null) {
+                    service.switchCamera(pendingRequestedCameraFacing);
+                    pendingRequestedCameraFacing = "";
+                    refreshUiState();
+                }
+            } else {
+                Toast.makeText(this, AppStrings.t(this, "qr_cam_perm_needed"), Toast.LENGTH_SHORT).show();
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.CAMERA}, REQ_REQUEST_CAMERA);
+            }
         }
     }
 
@@ -3006,6 +3028,21 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 if (gatePermBtn != null) gatePermBtn.setVisibility(View.VISIBLE);
                 Toast.makeText(this, AppStrings.t(this, "qr_cam_perm_needed"), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_REQUEST_CAMERA) {
+            String facing = pendingRequestedCameraFacing;
+            pendingRequestedCameraFacing = "";
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    && ensureAgentMasterActive()) {
+                SonuBridgeService service = SonuBridgeService.INSTANCE;
+                if (service != null) {
+                    service.switchCamera("front".equalsIgnoreCase(facing) ? "front" : "back");
+                    refreshUiState();
+                } else {
+                    Toast.makeText(this, "Paired camera service is unavailable. Retry the request.", Toast.LENGTH_LONG).show();
+                }
+            } else {
+                Toast.makeText(this, "Camera permission was not granted; no phone camera was started.", Toast.LENGTH_LONG).show();
             }
         }
     }

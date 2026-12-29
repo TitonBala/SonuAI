@@ -453,14 +453,9 @@ def open_app(
     if not app_name:
         return "Please specify which application to open."
 
-    # 1. Inspect the live screen FIRST: if the exact app or browser tab is ALREADY open, focus & verify it!
-    existing_focus = _focus_already_open_window_or_tab(app_name)
-    if existing_focus:
-        if player:
-            player.write_log(f"[open_app:focus] {app_name}")
-        return existing_focus
-
-    # 2. Dedicated Sonu Connected Apps (Facebook, WhatsApp, Messenger, Gmail, Instagram, etc.)
+    # Dedicated Connected Apps must route to Sonu's isolated profile before
+    # inspecting ordinary desktop/browser windows; a personal Chrome tab with
+    # the same service must never satisfy an app-specific open request.
     _ded_key = _DEDICATED_SONU_APPS.get(app_name.lower().strip())
     if _ded_key:
         try:
@@ -470,8 +465,17 @@ def open_app(
                 if player:
                     player.write_log(f"[open_app:dedicated] {_ded_key}")
                 return f"Opened dedicated {app_name} workspace: {msg}"
+            return f"Could not open Sonu's dedicated {app_name} workspace: {msg}"
         except Exception as _de:
             print(f"[open_app] Dedicated app route warning ({_ded_key}): {_de}")
+            return f"Could not open Sonu's dedicated {app_name} workspace ({type(_de).__name__})."
+
+    # Inspect the live screen for ordinary desktop apps only.
+    existing_focus = _focus_already_open_window_or_tab(app_name)
+    if existing_focus:
+        if player:
+            player.write_log(f"[open_app:focus] {app_name}")
+        return existing_focus
 
     # 3. Desktop / Documents / Downloads file or folder check (+ Calibrated PC File Index)
     if app_name.lower().strip() not in _APP_ALIASES:

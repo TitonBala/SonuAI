@@ -95,6 +95,8 @@ _FRAME_SOURCE_CONTROLS: dict[str, str] = {
 _TRUE_VALUES = {"1", "true", "yes", "on", "enabled"}
 _FALSE_VALUES = {"0", "false", "no", "off", "disabled", ""}
 _CACHE_LOCK = threading.Lock()
+_RUNTIME_POLICY_LOCK = threading.Lock()
+_RUNTIME_DISABLED_CONTROLS: set[str] = set()
 _CACHE_SIGNATURE: tuple[str, int, int] | None = None
 _CACHE_PROFILE: dict | None = None
 
@@ -146,19 +148,41 @@ def clear_privacy_cache() -> None:
         _CACHE_PROFILE = None
 
 
+def set_runtime_disabled(control: str, disabled: bool = True) -> bool:
+    """Apply an in-process fail-closed revocation when a durable migration fails."""
+    name = str(control or "").strip().lower()
+    if name not in PRIVACY_CONTROLS:
+        return False
+    with _RUNTIME_POLICY_LOCK:
+        if disabled:
+            _RUNTIME_DISABLED_CONTROLS.add(name)
+        else:
+            _RUNTIME_DISABLED_CONTROLS.discard(name)
+    return True
+
+
+def _runtime_disabled_snapshot() -> set[str]:
+    with _RUNTIME_POLICY_LOCK:
+        return set(_RUNTIME_DISABLED_CONTROLS)
+
+
 def privacy_snapshot(profile: dict | None = None) -> dict[str, bool]:
     """Return all capture/collection choices, defaulting every missing key OFF."""
     source = profile if isinstance(profile, dict) else _load_profile()
-    return {
+    snapshot = {
         name: _coerce_choice(source.get(key, False))
         for name, (key, _label) in PRIVACY_CONTROLS.items()
     }
+    for name in _runtime_disabled_snapshot():
+        snapshot[name] = False
+    return snapshot
 
 
 def is_enabled(control: str, profile: dict | None = None) -> bool:
     """Return whether one opt-in is explicitly enabled."""
-    entry = PRIVACY_CONTROLS.get(str(control or "").strip().lower())
-    if entry is None:
+    name = str(control or "").strip().lower()
+    entry = PRIVACY_CONTROLS.get(name)
+    if entry is None or name in _runtime_disabled_snapshot():
         return False
     source = profile if isinstance(profile, dict) else _load_profile()
     return _coerce_choice(source.get(entry[0], False))
@@ -170,11 +194,13 @@ def missing_consents(
     """Return the human-readable controls missing for a capability."""
     names = CAPABILITY_REQUIREMENTS.get(requirements, ()) if isinstance(requirements, str) else tuple(requirements)
     source = profile if isinstance(profile, dict) else _load_profile()
+    runtime_disabled = _runtime_disabled_snapshot()
     missing = []
-    for name in names:
-        entry = PRIVACY_CONTROLS.get(str(name))
-        if entry is None or not _coerce_choice(source.get(entry[0], False)):
-            missing.append(entry[1] if entry else str(name))
+    for raw_name in names:
+        name = str(raw_name)
+        entry = PRIVACY_CONTROLS.get(name)
+        if entry is None or name in runtime_disabled or not _coerce_choice(source.get(entry[0], False)):
+            missing.append(entry[1] if entry else name)
     return tuple(missing)
 
 

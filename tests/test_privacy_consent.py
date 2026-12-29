@@ -157,6 +157,7 @@ def test_mobile_screen_read_requires_cloud_vision_before_returning_provider_cont
     result = action.mobile_control({"action": "read_screen"})
     assert "stays local" in result.lower()
     assert "cloud vision" in result.lower()
+    assert "no screen or camera was captured" in result.lower()
 
 
 def test_mobile_memory_reads_and_writes_are_blocked_when_opted_out(tmp_path, monkeypatch):
@@ -470,7 +471,7 @@ def test_visual_capture_helpers_reject_screen_camera_and_qr_when_disabled(monkey
     from actions import screen_processor
     from actions import vision_gesture
 
-    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle: (False, ("consent",)))
+    monkeypatch.setattr(screen_processor, "_visual_consent", lambda _angle, **_kwargs: (False, ("consent",)))
     with pytest.raises(PermissionError):
         screen_processor._capture_screenshot()
     with pytest.raises(PermissionError):

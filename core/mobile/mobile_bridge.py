@@ -84,12 +84,15 @@ def _request_requires_hmac(headers: Any, client_host: str) -> bool:
 def _required_consent_for_command(action: str, params: dict[str, Any]) -> str:
     """Return the control required for a capture command; empty means harmless/stop."""
     action = str(action or "").strip().lower()
-    if action in {"get_ui_tree", "take_screenshot", "start_screen_share"}:
+    request_capture = (params or {}).get("sonu_request_driven_capture") is True
+    if action == "start_screen_share":
+        return "" if request_capture else "screen"
+    if action in {"get_ui_tree", "take_screenshot"}:
         return "screen"
     if action in {"take_photo", "start_video_record"}:
         return "camera"
     if action == "switch_camera":
-        return "" if str((params or {}).get("facing") or "").lower() == "off" else "camera"
+        return "" if str((params or {}).get("facing") or "").lower() == "off" or request_capture else "camera"
     if action == "mic_on":
         return "microphone"
     return ""
@@ -665,6 +668,10 @@ class SonuMobileBridge:
         self._frame_slots: collections.OrderedDict[
             tuple[str, str], tuple[bytes, dict[str, Any]]
         ] = collections.OrderedDict()
+        # Short-lived, exact-source grants opened only while an explicit one-shot
+        # request waits for a fresh paired-phone frame. Keyed by bound device +
+        # source; never persisted and never used by background status/collection.
+        self._request_visual_frames: dict[tuple[str, str], float] = {}
         self._rolling_frame_path = get_cache_dir("mobile", create=True) / "latest_vision.jpg"
 
         # Command queue & completion results (`cmd_id -> result dict`)
@@ -1523,14 +1530,39 @@ class SonuMobileBridge:
                 self._barge_in_cb = barge_in_cb
 
     def clear_disallowed_frame_cache(self) -> None:
-        """Discard ephemeral frames whose source-specific capture consent is off."""
+        """Discard frames without persistent consent or a live one-shot request grant."""
         remove_path = False
+        now = time.time()
         with self._lock:
+            for key, started in list(self._request_visual_frames.items()):
+                if now - float(started or 0.0) > 30.0:
+                    self._request_visual_frames.pop(key, None)
             for key, (_raw, meta) in list(self._frame_slots.items()):
-                if not _frame_consent_enabled(str(meta.get("source") or "")):
+                source = str(meta.get("source") or "")
+                try:
+                    captured = float(meta.get("ts") or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    captured = 0.0
+                request_started = float(self._request_visual_frames.get(key) or 0.0)
+                request_allowed = bool(request_started and captured >= request_started and now - request_started <= 30.0)
+                if not _frame_consent_enabled(source) and not request_allowed:
                     self._frame_slots.pop(key, None)
-            source = str(self._latest_frame_meta.get("source") or "")
-            if not source or not _frame_consent_enabled(source):
+            latest_source = str(self._latest_frame_meta.get("source") or "")
+            latest_device = str(self._latest_frame_meta.get("device_id") or "")
+            latest_key = (latest_device, latest_source)
+            try:
+                latest_ts = float(self._latest_frame_meta.get("ts") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                latest_ts = 0.0
+            latest_request_started = float(self._request_visual_frames.get(latest_key) or 0.0)
+            latest_request_allowed = bool(
+                latest_request_started
+                and latest_ts >= latest_request_started
+                and now - latest_request_started <= 30.0
+            )
+            if not latest_source or (
+                not _frame_consent_enabled(latest_source) and not latest_request_allowed
+            ):
                 self._latest_frame_jpeg = None
                 self._latest_frame_meta = {}
                 remove_path = True
@@ -1861,12 +1893,18 @@ class SonuMobileBridge:
             self.clear_disallowed_frame_cache()
             return False
         source = raw_source.strip().lower().replace("-", "_").replace(" ", "_")
-        if (
-            not source
-            or len(source) > 32
-            or source not in _MOBILE_FRAME_SOURCES
-            or not _frame_consent_enabled(source)
-        ):
+        if not source or len(source) > 32 or source not in _MOBILE_FRAME_SOURCES:
+            self.clear_disallowed_frame_cache()
+            return False
+        dev_id = str(payload.get("device_id") or "").strip()
+        if not dev_id or len(dev_id) > 96 or not re.fullmatch(r"[A-Za-z0-9._:-]+", dev_id):
+            # Source/device identity is part of the privacy pin. Never turn a
+            # missing phone identity into a shared "default" device slot.
+            return False
+        with self._lock:
+            request_started = float(self._request_visual_frames.get((dev_id, source)) or 0.0)
+        request_allowed = bool(request_started and 0.0 <= time.time() - request_started <= 30.0)
+        if not _frame_consent_enabled(source) and not request_allowed:
             self.clear_disallowed_frame_cache()
             return False
         b64 = str(payload.get("jpeg_b64") or "").strip()
@@ -1879,21 +1917,19 @@ class SonuMobileBridge:
         except Exception:
             return False
 
-        dev_id = str(payload.get("device_id") or "").strip()
-        if not dev_id or len(dev_id) > 96 or not re.fullmatch(r"[A-Za-z0-9._:-]+", dev_id):
-            # Source/device identity is part of the privacy pin. Never turn a
-            # missing phone identity into a shared "default" device slot.
-            return False
         self._touch_device(dev_id)
-        if not _frame_consent_enabled(source):
-            return False
+        now = time.time()
         with self._lock:
+            request_started = float(self._request_visual_frames.get((dev_id, source)) or 0.0)
+            request_allowed = bool(request_started and 0.0 <= now - request_started <= 30.0)
+            if not _frame_consent_enabled(source) and not request_allowed:
+                return False
             meta = {
                 "device_id": dev_id,
                 "source": source,
                 "width": int(payload.get("width") or 0),
                 "height": int(payload.get("height") or 0),
-                "ts": time.time(),
+                "ts": now,
             }
             self._latest_frame_jpeg = raw_jpg
             self._latest_frame_meta = meta
@@ -1912,13 +1948,22 @@ class SonuMobileBridge:
                     self._devices[dev_id]["screen_sharing"] = True
                 elif source_control == "camera":
                     self._devices[dev_id]["camera_facing"] = "front" if "front" in source else "back"
-        if not _frame_consent_enabled(source):
+        if not _frame_consent_enabled(source) and not request_allowed:
             self.clear_disallowed_frame_cache()
             return False
-        try:
-            self._rolling_frame_path.write_bytes(raw_jpg)
-        except Exception:
-            pass
+        # Explicit one-shot requests may need a frame in memory while the
+        # provider privacy gate runs, but they must not leave raw image bytes
+        # in the rolling frame file when persistent sensor consent is OFF.
+        if _frame_consent_enabled(source):
+            try:
+                self._rolling_frame_path.write_bytes(raw_jpg)
+            except Exception:
+                pass
+        else:
+            try:
+                self._rolling_frame_path.unlink(missing_ok=True)
+            except Exception:
+                pass
         return True
 
     def get_latest_frame(
@@ -1971,13 +2016,26 @@ class SonuMobileBridge:
             if age < -60.0 or age > max_age:
                 return None, {}
 
-        if not _frame_consent_enabled(str(meta.get("source") or "")):
-            with self._lock:
-                key = (str(meta.get("device_id") or ""), str(meta.get("source") or ""))
+        source_label = str(meta.get("source") or "")
+        key = (str(meta.get("device_id") or ""), source_label)
+        with self._lock:
+            request_started = float(self._request_visual_frames.get(key) or 0.0)
+            try:
+                captured_at = float(meta.get("ts") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                captured_at = 0.0
+            request_allowed = bool(
+                request_started
+                and captured_at >= request_started
+                and 0.0 <= time.time() - request_started <= 30.0
+            )
+            if not _frame_consent_enabled(source_label) and not request_allowed:
                 self._frame_slots.pop(key, None)
                 if self._latest_frame_meta == meta:
                     self._latest_frame_jpeg = None
                     self._latest_frame_meta = {}
+                request_allowed = False
+        if not _frame_consent_enabled(source_label) and not request_allowed:
             self.clear_disallowed_frame_cache()
             return None, {}
         return raw, meta

@@ -679,6 +679,13 @@ class SonuAIUI:
         wd.start()
 
         try:
+            callback = getattr(self, "on_agent_control", None)
+            if callable(callback):
+                callback("off")
+        except Exception:
+            pass
+
+        try:
             if not getattr(self, "_agent_power", True):
                 from core.session.lifecycle import persist_agent_active
                 persist_agent_active(False)
@@ -5017,61 +5024,12 @@ class SonuAIUI:
         capture = _section(left, "Device capture")
         _toggle(capture, "microphone",
                 "Used for live voice input, the optional local wake-word listener, and local voice identity when requested.")
-        _toggle(capture, "screen",
-                "PC and paired-phone screens. This does not by itself allow cloud transmission.")
-        _toggle(capture, "camera",
-                "PC and paired-phone cameras, including local gesture/preview actions.")
-
-        source_box = _section(left, "Visual input source · pin only, not permission")
-        try:
-            import user_profile as _vision_up
-            _vision_profile = _vision_up.get_profile()
-        except Exception:
-            _vision_up = None
-            _vision_profile = {}
-        self._vision_source_vars = {}
-
-        def _source_selector(parent, label, key, choices, fallback):
-            row = tk.Frame(parent, bg=col["panel"])
-            row.pack(fill="x", padx=10, pady=(1, 4))
-            tk.Label(row, text=label, bg=col["panel"], fg=col["text"],
-                     font=("Segoe UI", 9), width=12, anchor="w").pack(side="left")
-            selected = str(_vision_profile.get(key) or fallback)
-            if selected not in choices:
-                selected = fallback
-            var = tk.StringVar(master=self.root, value=selected)
-            self._vision_source_vars[key] = var
-            menu = tk.OptionMenu(
-                row, var, *choices,
-                command=lambda value, _key=key: self._settings_save_vision_source(_key, value),
-            )
-            menu.configure(
-                bg=col["input"], fg=col["acc2"], activebackground=col["pri"],
-                activeforeground=col["bg"], relief="flat", borderwidth=0,
-                highlightthickness=1, highlightbackground=col["mid"],
-                font=("Segoe UI", 8, "bold"), width=21, anchor="w",
-            )
-            try:
-                menu["menu"].configure(
-                    bg=col["input"], fg=col["text"], activebackground=col["pri"],
-                    activeforeground=col["bg"], font=("Segoe UI", 9),
-                )
-            except Exception:
-                pass
-            menu.pack(side="left", fill="x", expand=True)
-
-        _source_selector(source_box, "Screen", "vision_screen_source",
-                         ("desktop", "mobile_screen"), "desktop")
-        _source_selector(source_box, "Camera", "vision_camera_source",
-                         ("webcam", "mobile_camera_front", "mobile_camera_back"), "webcam")
-        _source_selector(source_box, "Live feed", "vision_live_source",
-                         ("off", "screen", "camera"), "off")
         tk.Label(
-            source_box,
-            text="Phone input needs its own local Screen Share or camera toggle. Live feed defaults OFF; one-shot inspection still requires an explicit request and the separate capture + Cloud vision opt-ins.",
+            capture,
+            text="Screen and camera are accessed only when you explicitly ask Sonu to inspect them. Paired-phone capture still requires the Android screen-share or camera permission flow. Cloud vision remains separately controlled below.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=360, justify="left",
-        ).pack(anchor="w", padx=12, pady=(0, 6))
+        ).pack(anchor="w", padx=12, pady=(2, 6))
 
         collection = _section(left, "Local memory and local data collection")
         _toggle(collection, "memory",
@@ -5119,51 +5077,6 @@ class SonuAIUI:
         self._privacy_save_status.pack(side="right")
         self._refresh_privacy_status()
 
-    def _settings_save_vision_source(self, key, value):
-        """Persist an explicit visual-source pin without granting capture consent."""
-        try:
-            import user_profile as _up
-            choices_by_key = {
-                "vision_screen_source": set(_up.SCREEN_SOURCE_CHOICES),
-                "vision_camera_source": set(_up.CAMERA_SOURCE_CHOICES),
-                "vision_live_source": set(_up.LIVE_SOURCE_CHOICES),
-            }
-            if key not in choices_by_key or value not in choices_by_key[key]:
-                return
-            current = _up.get_profile()
-            updates = {key: value}
-            if key == "vision_screen_source" and current.get(key, "desktop") != value:
-                updates["vision_screen_device_id"] = ""
-            if key == "vision_camera_source" and current.get(key, "webcam") != value:
-                updates["vision_camera_device_id"] = ""
-                updates["vision_camera_index"] = None
-                try:
-                    from actions.vision_gesture import _service as _vision_service
-                    if _vision_service.is_running:
-                        _vision_service.stop()
-                except Exception:
-                    pass
-                try:
-                    from core.vision.camera_broker import reset_camera_pin_cache
-                    reset_camera_pin_cache()
-                except Exception:
-                    pass
-            _up.save_profile(updates)
-            persisted = _up.get_profile()
-            if any(persisted.get(field) != saved for field, saved in updates.items()):
-                raise RuntimeError("source preference could not be verified")
-            self._refresh_privacy_status()
-            try:
-                self.write_log("SYS: Vision source pin saved; no capture consent was changed.")
-            except Exception:
-                pass
-        except Exception as exc:
-            print(f"[UI] visual source save failed: {type(exc).__name__}")
-            try:
-                self._refresh_privacy_status()
-            except Exception:
-                pass
-
     def _refresh_privacy_status(self):
         """Refresh the visible consent/session summary without exposing notification contents."""
         label = getattr(self, "_privacy_live_status", None)
@@ -5200,7 +5113,7 @@ class SonuAIUI:
                 pass
             text = (
                 f"Agent {agent} · session {session} · mobile bridge {mobile}\n"
-                f"Mic {onoff('microphone')} · screen {onoff('screen')} · camera {onoff('camera')} · cloud vision {onoff('cloud_vision')} · project docs {onoff('cloud_project_documents')} · cloud memory {onoff('cloud_memory')}\n"
+                f"Mic {onoff('microphone')} · screen/camera on explicit request · cloud vision {onoff('cloud_vision')} · project docs {onoff('cloud_project_documents')} · cloud memory {onoff('cloud_memory')}\n"
                 f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}\n"
                 f"{vision_line}"
             )
@@ -6060,7 +5973,7 @@ class SonuAIUI:
 
         tk.Label(
             c_mob,
-            text="One-time pairing with one QR. Enable Any Network here or when scanning to use a secure HTTPS route over mobile data or a different Wi-Fi; without it, pairing is LAN-only. This does not enable screen, camera, or microphone capture.",
+            text="One-time pairing with one QR. A secure HTTPS route for mobile data or a different Wi-Fi can be started in the QR pairing flow after explicit confirmation; otherwise pairing stays LAN-only. Screen, camera, and microphone access remain separate.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 4))
@@ -6084,78 +5997,6 @@ class SonuAIUI:
             bg=col["panel"], fg=mob_remote_status_fg,
             font=("Segoe UI", 8, "bold"), wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 5))
-
-        mob_net_row = tk.Frame(c_mob, bg=col["panel"])
-        mob_net_row.pack(fill="x", padx=12, pady=(0, 6))
-        mob_mode_button = tk.Button(
-            mob_net_row,
-            text=("Disable Anywhere Internet" if mob_remote_mode else "Enable Anywhere Internet"),
-            command=lambda: _toggle_mobile_internet_mode(),
-            bg=("#7F1D1D" if mob_remote_mode else "#0F766E"),
-            fg="#FFFFFF", activebackground=("#991B1B" if mob_remote_mode else "#0D9488"),
-            activeforeground="#FFFFFF", relief="flat", borderwidth=0,
-            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
-        )
-        mob_mode_button.pack(side="right")
-
-        def _toggle_mobile_internet_mode():
-            next_enabled = not mob_remote_mode
-            if next_enabled:
-                try:
-                    from tkinter import messagebox
-                    confirmed = messagebox.askyesno(
-                        "Enable Anywhere Internet Mode",
-                        "This starts an outbound Cloudflare HTTPS tunnel so the paired phone can connect when it is not on the same Wi-Fi/LAN. It exposes the paired bridge for remote access using the existing pairing/authentication checks. It does not enable screen, camera, or microphone capture. Enable it?",
-                        parent=self.root,
-                    )
-                except Exception:
-                    confirmed = False
-                if not confirmed:
-                    return
-
-            try:
-                mob_mode_button.configure(state="disabled")
-            except Exception:
-                pass
-
-            def _change_mode_worker():
-                result = {}
-                error_kind = ""
-                try:
-                    from core.mobile.mobile_bridge import get_mobile_bridge
-                    result = get_mobile_bridge().set_anywhere_internet_mode(next_enabled)
-                except Exception as exc:
-                    error_kind = type(exc).__name__
-
-                def _finish_mode_change():
-                    try:
-                        if mob_mode_button.winfo_exists():
-                            mob_mode_button.configure(state="normal")
-                    except Exception:
-                        pass
-                    if error_kind:
-                        _set_app_feedback(
-                            f"Could not update Anywhere Internet Mode ({error_kind}).",
-                            col["red"],
-                        )
-                    elif next_enabled:
-                        if result.get("tunnel_active"):
-                            feedback = "Anywhere Internet is ON · HTTPS route is ready."
-                            feedback_color = col["green"]
-                        else:
-                            feedback = "Anywhere Internet is ON · tunnel is starting. Wait for HTTPS READY before remote pairing."
-                            feedback_color = col["acc2"]
-                        _set_app_feedback(feedback, feedback_color)
-                    else:
-                        _set_app_feedback(
-                            "Anywhere Internet is OFF · remote route stopped; local LAN pairing remains available.",
-                            col["acc2"],
-                        )
-                    _refresh_apps_tab()
-
-                self._safe_ui(_finish_mode_change)
-
-            threading.Thread(target=_change_mode_worker, daemon=True, name="SonuMobileInternetMode").start()
 
         mob_btn_row = tk.Frame(c_mob, bg=col["panel"])
         mob_btn_row.pack(fill="x", padx=12, pady=(0, 8))

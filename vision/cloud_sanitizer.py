@@ -38,14 +38,14 @@ def _pipeline() -> VisionPipeline:
         return _PIPELINE
 
 
-def _consent_allows(source: str) -> bool:
+def _consent_allows(source: str, *, request_driven: bool = False) -> bool:
     try:
         from core.privacy import is_enabled, is_frame_source_enabled, frame_source_control
         if not is_enabled("cloud_vision"):
             return False
         control = frame_source_control(source)
         if control:
-            return is_frame_source_enabled(source)
+            return bool(request_driven or is_frame_source_enabled(source))
         return str(source or "").strip().lower().replace("-", "_") in {
             "manual", "user_image", "image_file", "upload"
         }
@@ -59,6 +59,7 @@ def sanitize_image_for_cloud(
     source: str,
     timestamp: float | None = None,
     max_age_sec: float = 5.0,
+    request_driven: bool = False,
 ) -> tuple[bytes | None, str]:
     """Return a JPEG with locally detected faces blurred, or ``None`` + reason.
 
@@ -67,7 +68,7 @@ def sanitize_image_for_cloud(
     stored, logged, cached, or returned by this helper.
     """
     source = str(source or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not _consent_allows(source):
+    if not _consent_allows(source, request_driven=request_driven):
         return None, "consent_not_enabled"
 
     try:
@@ -110,7 +111,7 @@ def sanitize_image_for_cloud(
         return None, result.skipped_reason or "privacy_processing_failed"
     # Consent may be revoked while local inference is running. Check again at
     # the egress boundary, after processing and immediately before encoding.
-    if not _consent_allows(source):
+    if not _consent_allows(source, request_driven=request_driven):
         return None, "consent_revoked"
     try:
         ok, encoded = cv2.imencode(
