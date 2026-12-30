@@ -47,20 +47,50 @@ jobs:
       - name: Download offline voice assets (bundled inside the exe)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Continue"
           New-Item -ItemType Directory -Force assets\voice | Out-Null
+          $failed = @()
+          function Get-Asset($url, $dest, $label) {
+            try {
+              curl.exe -L --fail --silent --show-error -o $dest $url
+              if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK $label $([math]::Round((Get-Item $dest).Length/1MB,1)) MB"
+            } catch {
+              Write-Warning "ASSET-FAIL $label : $($_.Exception.Message)"
+              $script:failed += $label
+            }
+          }
           # Hindi mouth: piper hi int8 voice (sherpa-onnx release)
-          Invoke-WebRequest -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2" -OutFile "$env:RUNNER_TEMP\hi.tar.bz2"
-          tar -xf "$env:RUNNER_TEMP\hi.tar.bz2" -C "$env:RUNNER_TEMP"
-          Copy-Item "$env:RUNNER_TEMP\vits-piper-hi_IN-priyamvada-medium-int8\*.onnx" assets\voice\
-          Copy-Item "$env:RUNNER_TEMP\vits-piper-hi_IN-priyamvada-medium-int8\*.onnx.json" assets\voice\
+          Get-Asset "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2" "$env:RUNNER_TEMP\hi.tar.bz2" "hi-piper-tar"
+          if (Test-Path "$env:RUNNER_TEMP\hi.tar.bz2") {
+            New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hi-extract" | Out-Null
+            tar -xf "$env:RUNNER_TEMP\hi.tar.bz2" -C "$env:RUNNER_TEMP\hi-extract"
+            $onnx = Get-ChildItem -Recurse "$env:RUNNER_TEMP\hi-extract" -Filter "*.onnx" | Select-Object -First 1
+            if ($onnx) {
+              Copy-Item $onnx.FullName "assets\voice\hi_IN-priyamvada-medium.onnx" -Force
+              Write-Host "ASSET-OK hi-piper-onnx $([math]::Round($onnx.Length/1MB,1)) MB ($($onnx.Name))"
+              $cfg = "$($onnx.FullName).json"
+              if (Test-Path $cfg) { Copy-Item $cfg "assets\voice\hi_IN-priyamvada-medium.onnx.json" -Force; Write-Host "ASSET-OK hi-piper-json" }
+              else { Write-Warning "hi piper config json not found next to onnx" }
+            } else { $failed += "hi-piper-extract"; Write-Warning "ASSET-FAIL hi-piper-extract: no .onnx inside tar" }
+          }
           # Bengali mouth: tiny-swara INT8 ONNX (Apache-2.0, BF/BM voices)
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" -OutFile "assets\voice\tiny-swara-int8.onnx"
+          Get-Asset "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" "assets\voice\tiny-swara-int8.onnx" "tiny-swara-bn"
           # Bengali ear: tinyasr bn model (Apache-2.0) - gunzip .tzf.gz to .tzf
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/bn.tzf.gz" -OutFile "$env:RUNNER_TEMP\bn.tzf.gz"
-          python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\bn.tzf.gz','rb'), open(r'assets\voice\bn.tzf','wb'))"
-          # Silero VAD required by the tinyasr loader
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/snakers4/silero-vad/main/src/silero_vad/data/silero_vad.onnx" -OutFile "assets\voice\silero_vad.onnx"
+          Get-Asset "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/bn.tzf.gz" "$env:RUNNER_TEMP\bn.tzf.gz" "tinyasr-bn-gz"
+          if (Test-Path "$env:RUNNER_TEMP\bn.tzf.gz") {
+            try {
+              python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\bn.tzf.gz','rb'), open(r'assets\voice\bn.tzf','wb'))"
+              if ($LASTEXITCODE -ne 0) { throw "gunzip exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK tinyasr-bn-tzf"
+            } catch { $failed += "tinyasr-bn-gunzip"; Write-Warning "ASSET-FAIL tinyasr-bn-gunzip : $($_.Exception.Message)" }
+          }
+          # Silero VAD required by the tinyasr loader (repo default branch is master)
+          Get-Asset "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx" "assets\voice\silero_vad.onnx" "silero-vad"
           Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
+          $mouth = (Test-Path "assets\voice\hi_IN-priyamvada-medium.onnx") -or (Test-Path "assets\voice\tiny-swara-int8.onnx")
+          if (-not $mouth) { throw "All offline mouth assets failed: $($failed -join ', ')" }
+          if ($failed.Count -gt 0) { Write-Warning "Some voice assets missing (offline engine degrades gracefully): $($failed -join ', ')" }
 
       - name: Build tinyasr DLL (offline ear, best effort)
         continue-on-error: true
