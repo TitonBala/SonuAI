@@ -295,3 +295,52 @@ def test_phone_stream_tools_and_source_hints_are_registered():
     assert '"vision_status":     (_vision_status, 10)' in source
     assert "mobile_camera_front" in source and "mobile_screen" in source
     assert "Optional continuous/live feed defaults OFF" in prompt
+
+
+def test_vision_status_reports_persisted_one_shot_sources_without_device_ids(monkeypatch):
+    from core.vision import diagnostics
+
+    seen = []
+
+    class PinnedPhoneBridge:
+        def get_status_snapshot(self):
+            return {
+                "connected": True,
+                "active_count": 1,
+                "primary_device": {"screen_sharing": False, "camera_facing": "off"},
+            }
+
+        def get_latest_frame_status(self, *, source, device_id=None, **_kwargs):
+            seen.append((source, device_id))
+            return {"state": "fresh", "age_seconds": 0.2}
+
+        def capture_pc_screen_jpeg(self, **_kwargs):
+            raise AssertionError("status must never capture a frame")
+
+    monkeypatch.setattr(diagnostics, "_dependency_available", lambda _name: False)
+    profile = {
+        "vision_screen_source": "mobile_screen",
+        "vision_screen_device_id": "phone-1",
+        "vision_camera_source": "mobile_camera_back",
+        "vision_camera_device_id": "phone-1",
+        "vision_live_source": "off",
+        "privacy_screen_visible": True,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+    }
+    snapshot = diagnostics.vision_status_snapshot(profile=profile, bridge=PinnedPhoneBridge())
+    report = diagnostics.format_vision_status(snapshot)
+
+    assert snapshot["screen"]["source"] == "mobile_screen"
+    assert snapshot["camera"]["source"] == "mobile_camera_back"
+    assert snapshot["screen"]["dependency_available"] is True
+    assert snapshot["camera"]["dependency_available"] is True
+    assert snapshot["screen"]["state"] == "fresh_mobile_frame_available"
+    assert snapshot["camera"]["state"] == "fresh_mobile_frame_available"
+    assert ("mobile_screen", "phone-1") in seen
+    assert ("mobile_camera_back", "phone-1") in seen
+    assert "PC desktop screen" not in report
+    assert "PC webcam" not in report
+    assert "phone-1" not in report
+    assert snapshot["capture_started"] is False
+    assert snapshot["provider_contacted"] is False

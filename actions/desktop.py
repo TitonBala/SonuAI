@@ -36,6 +36,14 @@ def _get_desktop() -> Path:
     return Path.home() / "Desktop"
 
 
+def _file_access_reason(path: Path | str, mode: str = "move") -> str:
+    """Return '' if the sensitive-path firewall allows this desktop operation."""
+    from core.security.prompt_guard import check_sensitive_file_access
+
+    allowed, reason = check_sensitive_file_access(path, mode=mode)
+    return "" if allowed else reason
+
+
 BLOCKED_KEYWORDS = [
     "os.remove", "shutil.rmtree", "shutil.rm",
     "subprocess.run", "subprocess.Popen", "subprocess.call",
@@ -60,55 +68,14 @@ def _is_safe_code(code: str) -> tuple[bool, str]:
 
 
 def _execute_generated_code(code: str) -> str:
-    """Safely executes desktop automation code."""
-    safe, reason = _is_safe_code(code)
-    if not safe:
-        return f"⛔ Blocked for safety: {reason}"
+    """Generated-code execution is disabled.
 
-    try:
-        import pyautogui
-    except ImportError:
-        return "pyautogui is not installed, sir."
-
-    allowed_globals = {
-        "pyautogui": pyautogui,
-        "Path": Path,
-        "shutil": shutil,
-        "time": __import__("time"),
-        "os": type("os", (), {
-            "path": os.path,
-            "listdir": os.listdir,
-            "getcwd": os.getcwd,
-        })(),
-        "__builtins__": {
-            "print": print,
-            "len": len,
-            "str": str,
-            "int": int,
-            "float": float,
-            "bool": bool,
-            "list": list,
-            "dict": dict,
-            "range": range,
-            "enumerate": enumerate,
-            "sorted": sorted,
-            "isinstance": isinstance,
-            "hasattr": hasattr,
-            "getattr": getattr,
-            "max": max,
-            "min": min,
-            "sum": sum,
-        }
-    }
-
-    output_lines = []
-    allowed_globals["print"] = lambda *args: output_lines.append(" ".join(str(a) for a in args))
-
-    try:
-        exec(code, allowed_globals)
-        return "\n".join(output_lines) if output_lines else "Task completed successfully."
-    except Exception as e:
-        return f"Execution error: {e}\n\nCode attempted:\n{code[:200]}"
+    Retained as a fail-closed compatibility shim: desktop tasks must use the
+    declarative built-in handlers below rather than executing model-written
+    Python with filesystem/automation capabilities.
+    """
+    _ = code
+    return "⛔ Blocked for safety: generated desktop code execution is disabled."
 
 
 def _handle_desktop_task(task: str) -> str:
@@ -218,18 +185,27 @@ def organize_desktop(mode: str = "by_type") -> str:
           'by_date'  — groups by month (2024-01, 2024-02, etc.)
     """
     desktop = _get_desktop()
+    reason = _file_access_reason(desktop, "move")
+    if reason:
+        return reason
     moved   = []
     skipped = []
 
-    for item in desktop.iterdir():
-        if item.is_dir() or item.name.startswith("."):
+    for item in list(desktop.iterdir()):
+        try:
+            if item.is_dir() or item.is_symlink() or item.name.startswith("."):
+                continue
+        except Exception:
             continue
 
-        if item.suffix.lower() == ".lnk":
+        if item.suffix.lower() in (".lnk", ".url"):
             continue
 
         if mode == "by_date":
-            mtime      = datetime.fromtimestamp(item.stat().st_mtime)
+            try:
+                mtime      = datetime.fromtimestamp(item.stat().st_mtime)
+            except Exception:
+                continue
             folder_name = mtime.strftime("%Y-%m")
         else:
             ext        = item.suffix.lower()
@@ -240,13 +216,18 @@ def organize_desktop(mode: str = "by_type") -> str:
                     break
 
         target_dir = desktop / folder_name
-        target_dir.mkdir(exist_ok=True)
         new_path = target_dir / item.name
 
-        if new_path.exists():
+        if (
+            new_path.exists()
+            or new_path.is_symlink()
+            or _file_access_reason(item, "move")
+            or _file_access_reason(new_path, "move")
+        ):
             skipped.append(item.name)
             continue
 
+        target_dir.mkdir(parents=True, exist_ok=True)
         shutil.move(str(item), str(new_path))
         moved.append(f"{item.name} → {folder_name}/")
 
@@ -257,7 +238,7 @@ def organize_desktop(mode: str = "by_type") -> str:
         if len(moved) > 8:
             result += f"\n... and {len(moved)-8} more."
     if skipped:
-        result += f"\n{len(skipped)} files skipped (name conflict)."
+        result += f"\n{len(skipped)} files skipped (name conflict or protected)."
     return result
 
 
@@ -288,22 +269,39 @@ def clean_desktop() -> str:
     with today's date — fast cleanup without deleting anything.
     """
     desktop     = _get_desktop()
+    reason = _file_access_reason(desktop, "move")
+    if reason:
+        return reason
     today       = datetime.now().strftime("%Y-%m-%d")
     archive_dir = desktop / f"Desktop Archive {today}"
-    archive_dir.mkdir(exist_ok=True)
+    archive_dir.mkdir(parents=True, exist_ok=True)
 
     moved = 0
-    for item in desktop.iterdir():
-        if item.is_dir() or item.name.startswith("."):
+    skipped = 0
+    for item in list(desktop.iterdir()):
+        try:
+            if item.is_dir() or item.is_symlink() or item.name.startswith("."):
+                continue
+        except Exception:
             continue
-        if item.suffix.lower() == ".lnk":
+        if item.suffix.lower() in (".lnk", ".url"):
             continue
         new_path = archive_dir / item.name
-        if not new_path.exists():
-            shutil.move(str(item), str(new_path))
-            moved += 1
+        if (
+            new_path.exists()
+            or new_path.is_symlink()
+            or _file_access_reason(item, "move")
+            or _file_access_reason(new_path, "move")
+        ):
+            skipped += 1
+            continue
+        shutil.move(str(item), str(new_path))
+        moved += 1
 
-    return f"Desktop cleaned. {moved} files moved to '{archive_dir.name}'."
+    result = f"Desktop cleaned. {moved} files moved to '{archive_dir.name}'."
+    if skipped:
+        result += f" {skipped} protected/conflicting file(s) were skipped."
+    return result
 
 
 def get_desktop_stats() -> str:

@@ -252,6 +252,43 @@ def test_vision_generate_sanitizes_image_and_rechecks_source_pin_at_egress(monke
     assert provider_seen == []
 
 
+def test_request_driven_provider_boundary_rechecks_persisted_pin_only_when_used(monkeypatch):
+    import api_keys
+    import user_profile as up
+    from core.mobile import mobile_bridge
+
+    profile = {
+        "vision_screen_source": "mobile_screen",
+        "vision_screen_device_id": "phone-1",
+        "vision_camera_source": "webcam",
+        "vision_camera_device_id": "",
+        "vision_camera_index": None,
+    }
+    monkeypatch.setattr(up, "get_profile", lambda: dict(profile))
+    monkeypatch.setattr(
+        mobile_bridge,
+        "get_mobile_bridge",
+        lambda: SimpleNamespace(get_bound_device_id=lambda: "phone-1"),
+    )
+
+    kwargs = {
+        "source": "mobile_screen",
+        "pinned_source": "mobile_screen",
+        "device_id": "phone-1",
+        "camera_index": None,
+        "request_driven": True,
+        "enforce_source_pin": True,
+    }
+    api_keys._require_selected_visual_pin(**kwargs)
+    profile["vision_screen_source"] = "desktop"
+    with pytest.raises(PermissionError, match="selected visual source changed"):
+        api_keys._require_selected_visual_pin(**kwargs)
+
+    # An explicitly named phone source is a one-shot override; it still must
+    # match the authenticated device but does not rewrite or enforce the default pin.
+    api_keys._require_selected_visual_pin(**{**kwargs, "enforce_source_pin": False})
+
+
 def test_wake_word_status_is_truthful_and_does_not_open_audio(monkeypatch):
     from actions import wake_word
 
