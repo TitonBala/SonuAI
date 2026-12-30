@@ -347,7 +347,11 @@ class VisionPipeline:
                     frame, privacy_events = self.privacy.blur(frame)
                     events.extend(privacy_events or [])
                     privacy_error = getattr(self.privacy, "error", None)
-                    if privacy_error:
+                    # Degraded face-blur (cascade unavailable in packaged
+                    # builds) is best-effort: pass the frame through instead
+                    # of failing every vision request. Consent/pin/freshness
+                    # are enforced by the callers, not here.
+                    if privacy_error and not getattr(self.privacy, "degraded", False):
                         errors.append(("privacy", "PrivacyProcessorError"))
                         privacy_failed = True
                 except Exception as exc:

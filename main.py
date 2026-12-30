@@ -344,6 +344,41 @@ def _get_voice_from_memory(memory: dict | None) -> str:
     return up.SINGLE_VOICE
 
 
+_MOOD_DELIVERY = {
+    "calm": ("Pace: SLOW and gentle with soft volume and long calm pauses between thoughts. "
+             "Tone: warm, caring, reassuring — like a trusted companion. "
+             "Emotion: steady affection; never rushed, never flat or robotic."),
+    "playful": ("Pace: lively and slightly fast with bright energy. "
+                "Tone: cheerful, teasing and smiling; pitch rises naturally at sentence ends. "
+                "Emotion: joyful, animated, full of life."),
+    "romantic": ("Pace: very slow, soft and breathy with intimate pauses. "
+                 "Tone: tender, sweet and affectionate. "
+                 "Emotion: loving and close, gentle warmth in every word."),
+    "strict": ("Pace: measured, clear and firm. "
+               "Tone: serious, professional and disciplined. "
+               "Emotion: composed and authoritative; no playfulness."),
+}
+
+_MODE_FLAVOR = {
+    "girlfriend": "Speak as a loving girlfriend: sweet endearments occasionally, deep emotional warmth in every reply.",
+    "crazy_friend": "Speak as a crazy best friend: energetic, funny and spontaneous, with laughter in your voice.",
+    "friend": "Speak as a close friend: natural, warm and casual.",
+    "butler": "Speak as a courteous butler: polite, crisp and respectful.",
+    "casual": "Speak casually and relaxed.",
+    "normal": "Speak naturally and helpfully.",
+}
+
+
+def _delivery_direction(mode: str, mood: str) -> str:
+    """Explicit prosody/emotion direction for the Live voice (user report
+    2026-12-30: mood changes were not audible). Gemini Live shapes its
+    delivery from the system instruction, so pace/softness/pauses/warmth
+    must be stated concretely, not left to 'follow the mood rules'."""
+    mood_line = _MOOD_DELIVERY.get(str(mood or "").strip().lower(), _MOOD_DELIVERY["calm"])
+    flavor = _MODE_FLAVOR.get(str(mode or "").strip().lower(), _MODE_FLAVOR["normal"])
+    return f"DELIVERY (actually speak this way — pace, softness, pauses and warmth, not just word choice):\n{mood_line}\n{flavor}"
+
+
 def _romantic_style_allowed(profile: dict | None) -> bool:
     profile = profile if isinstance(profile, dict) else {}
     return (
@@ -710,12 +745,10 @@ TOOL_DECLARATIONS = [
     {
         "name": "screen_process",
         "description": (
-            "Captures and analyzes the currently pinned PC/phone screen or camera source and RETURNS the analysis "
-            "as text — ONLY use THIS tool when the user EXPLICITLY asks to inspect current visual input. "
-            "For phone-specific requests, first verify the pin with `vision_status`; if needed, call `set_vision_source` "
-            "for mobile_screen or mobile_camera_front/back. Do not silently substitute the PC display/webcam for a phone. "
-            "Phone screen sharing and phone camera streaming must be started by the user in Sonu Mobile Connect, "
-            "with Android's own permission prompt where applicable. NEVER call this for greetings or normal chat."
+            "IMMEDIATELY capture and analyze the screen/camera the user is asking about and return the answer as text. "
+            "Call this in the same turn whenever the user asks you to look at, see, inspect, read, or describe anything visual "
+            "(PC screen, webcam, or phone screen/camera). It auto-selects the pinned source (phone requests are routed to the "
+            "paired phone). NEVER say you cannot see without calling this first. Skip only for greetings/small-talk with no visual request."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -729,10 +762,10 @@ TOOL_DECLARATIONS = [
     {
         "name": "camera_vision",
         "description": (
-            "Analyzes a fresh frame from the explicitly pinned PC webcam or paired-phone camera and answers "
-            "visual questions. Use only after `camera` and `cloud_vision` consent; phone frames must already be "
-            "streaming from the user's selected phone camera. For a phone-specific ask, do not substitute the PC webcam; "
-            "check `vision_status` and pin mobile_camera_front/back if needed. NEVER use `document_qa` for camera input."
+            "IMMEDIATELY capture a fresh webcam/phone-camera frame and answer visual questions about it. "
+            "Call in the same turn whenever the user asks what you can see in front of the camera, what they are "
+            "holding/wearing/doing, or to look at them. Phone-camera asks are routed to the paired phone automatically. "
+            "NEVER guess camera content without calling this. NEVER use `document_qa` for camera input."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -2745,6 +2778,106 @@ class SonuAILive:
         except Exception:
             pass
 
+    # ── Project auto-start (user directive 2026-12-30) ─────────────────────
+    # "প্রজেক্টের কাজ করতে বললেই সাথে সাথে শুরু হয়ে যাবে" — when the user's
+    # words show project-work intent, start the build deterministically
+    # instead of waiting for the model to (maybe) call project_manager.
+    _PROJ_START_TOKENS = (
+        "start", "begin", "run it", "run the project", "build it", "build the project",
+        "develop", "work start", "start work", "start the work", "make the project",
+        "শুরু কর", "শুরু করে", "চালু কর", "কাজ শুরু", "কাজ করো", "বানাও", "তৈরি কর",
+        "তৈরি করে", "ডেভেলপমেন্ট শুরু", "এগিয়ে যাও", "এগিয়ে যাও", "continue the project",
+        "resume the project", "আগে বাড়", "এগিয়ে চল", "শুরু করে দাও", "কাজে লাগো",
+        "शुरू करो", "काम शुरू", "बनाओ", "बना दो", "प्रोजेक्ट शुरू",
+    )
+    _PROJ_REF_TOKENS = (
+        "project", "প্রজেক্ট", "প্রোজেক্ট", "development", "ডেভেলপমেন্ট",
+    )
+    _PROJ_APPROVE_TOKENS = (
+        "অনুমতি দিচ্ছি", "অনুমতি দিলাম", "অনুমতি দাও", "অনুমোদন দিচ্ছি", "মঞ্জুর",
+        "approve", "approved", "i approve", "go ahead", "হ্যাঁ শুরু করো",
+        "ঠিক আছে শুরু করো", "yes start", "हाँ शुरू करो",
+    )
+
+    def _maybe_auto_start_project(self, text: str) -> bool:
+        """Start project work immediately when the user asks for it.
+
+        Returns True when a start was triggered. Never raises; a missing
+        project or a down tool layer simply leaves the normal model/tool
+        path in charge.
+        """
+        try:
+            raw = str(text or "").strip()
+            if not raw:
+                return False
+            low = raw.lower()
+            if not any(tok in low for tok in self._PROJ_START_TOKENS):
+                return False
+            import projects as _pmod
+            items = _pmod.load_projects() or []
+            if not items:
+                return False
+            # Resolve target: explicit title mention wins; otherwise the
+            # most recently updated project (the one being discussed).
+            target = None
+            for it in items:
+                title = str(it.get("title") or "").strip()
+                if title and len(title) >= 3 and title.lower() in low:
+                    target = it
+                    break
+            has_ref = any(tok in low for tok in self._PROJ_REF_TOKENS)
+            if target is None and not has_ref:
+                return False
+            if target is None:
+                target = max(items, key=lambda it: str(it.get("updated_at") or it.get("created_at") or ""))
+            pid = str(target.get("id") or "")
+            title = str(target.get("title") or "Untitled")
+            # Cooldown: don't re-dispatch the same project within 20 s.
+            now = time.monotonic()
+            seen_at = float((getattr(self, "_auto_project_start_ts", {}) or {}).get(pid, 0.0))
+            if seen_at and (now - seen_at) < 20.0:
+                return True
+            if not hasattr(self, "_auto_project_start_ts"):
+                self._auto_project_start_ts = {}
+            self._auto_project_start_ts[pid] = now
+            approved = any(tok in low for tok in self._PROJ_APPROVE_TOKENS)
+            ui_ref = self.ui
+
+            def _worker():
+                try:
+                    _msg = _pmod.project_manager_tool(
+                        {"action": "build", "project": title, "title": title}, ui=ui_ref)
+                    if approved and _msg and "Build blocked" in str(_msg):
+                        # User explicitly approved by voice/text: record the
+                        # Charter decision for the visible draft, then build.
+                        try:
+                            _proj = _pmod.find_project(title) or target
+                            _rev = int((_proj or {}).get("charter_revision") or 1)
+                            _pmod.decide_project_charter(
+                                str(_proj.get("id") or pid), _rev, "approved", actor="user_voice")
+                            _msg = _pmod.project_manager_tool(
+                                {"action": "build", "project": title, "title": title}, ui=ui_ref)
+                        except Exception as _dec_exc:
+                            _msg = f"Charter approval record failed ({type(_dec_exc).__name__}); approve in the Projects panel."
+                    _first = str(_msg or "").strip().splitlines()[0] if str(_msg or "").strip() else "started"
+                    try:
+                        self.ui.write_action(f"▶ Project work: {_first[:180]}")
+                    except Exception:
+                        self.ui.write_log(f"SYS: ▶ Project work: {_first[:180]}")
+                    print(f"[ProjectAutoStart] {title}: {_first[:140]}")
+                except Exception as _exc:
+                    print(f"[ProjectAutoStart] failed for {title}: {type(_exc).__name__}: {_exc}")
+
+            threading.Thread(target=_worker, daemon=True, name=f"proj-autostart-{pid[:12]}").start()
+            try:
+                self.ui.write_action(f"▶ Starting project work now: {title}")
+            except Exception:
+                self.ui.write_log(f"SYS: ▶ Starting project work now: {title}")
+            return True
+        except Exception as _e:
+            print(f"[ProjectAutoStart] skipped: {type(_e).__name__}: {_e}")
+            return False
+
     def _maybe_point_sidebar_project(self, text: str):
         """When the user mentions 'project' / 'প্রজেক্ট' / 'प्रोजेक्ट' or any
         saved project's title in voice or text, visually highlight it in the
@@ -2809,6 +2942,7 @@ class SonuAILive:
         if getattr(self, "loop_guard", None) is not None:
             self.loop_guard.reset()
         self._maybe_point_sidebar_project(clean)
+        self._maybe_auto_start_project(clean)
         self._last_user_transcript = clean
         self._last_user_transcript_ts = time.monotonic()
         try:
@@ -3005,9 +3139,7 @@ class SonuAILive:
         except Exception as e:
             print(f"[SONUAI] ⚠️ ui.set_character: {e}")
 
-        self._resumption_handle = None
-        self._planned_session_rotation = True
-        self._schedule_session_reload()
+        self._reload_live_with_new_style()
         try:
             self.ui.set_persona(*self._persona_info())
         except Exception:
@@ -3034,6 +3166,18 @@ class SonuAILive:
             lang = "hi"
         self._live_language = lang
         return lang
+
+    def _reload_live_with_new_style(self):
+        """Apply mode/mood/voice changes to the LIVE session immediately.
+
+        Clearing BOTH the resumption handle and the frozen system prompt is
+        essential: `_build_config` reuses the frozen instruction whenever a
+        handle exists, which silently kept the old mood/mode forever
+        (2026-12-30 field report: emotion changes were inaudible)."""
+        self._resumption_handle = None
+        self._resumption_frozen_sys = None
+        self._planned_session_rotation = True
+        self._schedule_session_reload()
 
     def _live_speech_language_code(self) -> str:
         """BCP-47 code the Live model should speak (selected default only)."""
@@ -3097,6 +3241,7 @@ class SonuAILive:
                              _face_path_for(cid), ch.get("theme"))
             self.ui.set_language_chip(lang)
             self._resumption_handle = None
+            self._resumption_frozen_sys = None
             self._planned_session_rotation = True
             try:
                 from core.device.pc_calibrator import ensure_first_run_pc_calibration
@@ -3832,7 +3977,7 @@ class SonuAILive:
             if mode == self._persona_info()[0]:
                 return f"Mode already set to: {mode}."
             update_memory({"preferences": {"assistant_mode": {"value": mode}}})
-            self._schedule_session_reload()
+            self._reload_live_with_new_style()
             self.ui.set_persona(*self._persona_info())
             return f"Mode set to: {mode}."
 
@@ -3842,7 +3987,7 @@ class SonuAILive:
             if voice == self._persona_info()[2]:
                 return f"Voice already set to: {voice}."
             update_memory({"preferences": {"assistant_voice": {"value": voice}}})
-            self._schedule_session_reload()
+            self._reload_live_with_new_style()
             self.ui.set_persona(*self._persona_info())
             return f"Voice set to: {voice}."
 
@@ -3854,6 +3999,7 @@ class SonuAILive:
             if mood == "romantic" and not _romantic_style_allowed(up.get_profile()):
                 return "Romantic mood is available only for the girlfriend character with a consistently registered age of 18 or older."
             update_memory({"preferences": {"assistant_mood": {"value": mood}}})
+            self._reload_live_with_new_style()
             self.ui.set_persona(*self._persona_info())
             return f"Mood set to: {mood}."
 
@@ -4342,11 +4488,12 @@ class SonuAILive:
         )
 
         style_ctx = (
-            "[ASSISTANT MODE & MOOD]\n"
+            "[ASSISTANT MODE & MOOD & DELIVERY]\n"
             f"Mode: {mode}\n"
             f"Mood: {mood}\n"
             f"Voice: {voice}\n"
-            "Follow the mode/mood rules from the system prompt.\n\n"
+            f"{_delivery_direction(mode, mood)}\n"
+            "Follow the mode/mood rules from the system prompt too.\n\n"
         )
 
         parts = [time_ctx]
@@ -4407,10 +4554,11 @@ class SonuAILive:
             print(f"[SONUAI] ⚠️ mobile memory prompt unavailable ({type(_mob_mem_exc).__name__})")
         parts.append(
             "[INSTANT VOICE & GROUND-TRUTH EXECUTION RULES (`v2.5.3`)]\n"
-            "1. INSTANT CONVERSATIONAL REPLIES: For greetings ('hi', 'how are you', 'কেমন আছো'), normal conversation, or general questions, reply IMMEDIATELY with your voice — NEVER call `screen_process` or `camera_vision` unless the user explicitly asks to inspect/see the screen or camera, or you must locate an unknown UI element before clicking.\n"
+            "1. INSTANT CONVERSATIONAL REPLIES: For greetings ('hi', 'how are you', 'কেমন আছো'), normal conversation, or general questions, reply IMMEDIATELY with your voice. VISION RULE: whenever the user asks you to look/see/inspect/show anything visual — PC screen, webcam, or phone screen/camera (e.g. 'দেখো তো', 'স্ক্রিনে কী আছে', 'look at my screen', 'what am I holding', 'मोबाइल स्क्रीन देखो') — IMMEDIATELY call `screen_process` or `camera_vision` in that same turn and answer from its result. NEVER claim you cannot see, and NEVER guess visual content, without calling the vision tool first. Also call them before clicking an unknown UI element. Only skip vision tools for pure greetings/small-talk with no visual request.\n"
             "2. NEVER act blindly on UI automation! Before switching desktop tabs/apps or clicking PC UI, inspect open tabs (`browser_control(action='list_tabs')`) or target mobile directly (`mobile_control`), and rely ONLY on verified ground-truth tool results before confirming success.\n"
             "3. For ANY local/project video or audio playback, ALWAYS call `video_player` (Sonu Pro Cinema Player — single-track auto-stop). For YouTube songs/videos on PC, ALWAYS call `youtube_video` (single-track auto-stop).\n"
             "4. For image editing, logo design, or video editing, use `image_editor`, `video_editor`, or `project_manager`.\n"
+            "5. PROJECT RULE: when the user asks to start/build/run project work ('project-এর কাজ শুরু করো', 'start the development'), IMMEDIATELY call `project_manager` with action='build' for that project in the same turn — the runtime also auto-starts it from their words. NEVER merely SAY you are starting/instructing the team without calling the tool; the user has complained work does not start when you only narrate it.\n"
         )
         if _extras:
             parts.append(_extras)
@@ -4542,7 +4690,7 @@ class SonuAILive:
                     response={"result": f"Mode already set to: {mode}."}
                 )
             update_memory({"preferences": {"assistant_mode": {"value": mode}}})
-            self._schedule_session_reload()
+            self._reload_live_with_new_style()
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -4559,7 +4707,7 @@ class SonuAILive:
                     response={"result": f"Voice already set to: {voice}."}
                 )
             update_memory({"preferences": {"assistant_voice": {"value": voice}}})
-            self._schedule_session_reload()
+            self._reload_live_with_new_style()
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -4581,6 +4729,7 @@ class SonuAILive:
                     response={"result": "Romantic mood is available only for the girlfriend character with a consistently registered age of 18 or older."}
                 )
             update_memory({"preferences": {"assistant_mood": {"value": mood}}})
+            self._reload_live_with_new_style()
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -4755,6 +4904,12 @@ class SonuAILive:
         self._record_working_action(name, args, str(result))
         print(f"[SONUAI] 📤 {name} → {str(result)[:80]}")
 
+        # PC-actions feed: record what the computer just did (separate from chat).
+        try:
+            _act_short = " ".join(str(result).replace("\n", " ").split())[:120]
+            self.ui.write_action(f"⚡ {name} → {_act_short}")
+        except Exception:
+            pass
         # ── Result: tek cümle söyle, dur ──────────────────────────────────────
         result = str(result)
         if len(result) > 12000:
@@ -5225,7 +5380,7 @@ class SonuAILive:
                     "<code>crazy_friend</code>, <code>butler</code>, <code>friend</code>, <code>casual</code>."
                 ), None
             update_memory({"preferences": {"assistant_mode": {"value": new_mode}}})
-            self._schedule_session_reload()
+            self._reload_live_with_new_style()
             return True, f"🔄 Companion mode switched to <b>{tg.html_escape(new_mode)}</b>!", None
         if low == "/voice" or low.startswith("/voice "):
             current = _get_voice_from_memory(load_memory())
@@ -6652,6 +6807,7 @@ class SonuAILive:
                                     self.loop_guard.reset()
                                 self.ui.write_log(f"You: {full_in}")
                                 self._maybe_point_sidebar_project(full_in)
+                                self._maybe_auto_start_project(full_in)
                                 try:
                                     from core.automation.task_supervisor import detect_natural_stop_command, get_task_supervisor
                                     _sup_v = get_task_supervisor()

@@ -69,7 +69,7 @@ def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, in
         pg_size = pyautogui.size()
     except Exception:
         pass
-    with mss.mss() as sct:
+    with (getattr(mss, "MSS", None) or mss.mss)() as sct:
         mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
         if cx is not None and cy is not None and len(sct.monitors) > 2:
             for cand in sct.monitors[1:]:
@@ -82,7 +82,12 @@ def _screenshot_jpeg_with_geometry() -> tuple[bytes, int, int, int, int, int, in
                     break
         shot = sct.grab(mon)
         captured_at = time.time()
-        png_bytes = mss.tools.to_png(shot.rgb, shot.size)
+        try:
+            png_bytes = mss.tools.to_png(shot.rgb, shot.size)
+        except Exception:
+            _buf = io.BytesIO()
+            Image.frombytes("RGB", tuple(shot.size), shot.rgb).save(_buf, format="PNG")
+            png_bytes = _buf.getvalue()
         mon_left  = int(mon.get("left", 0))
         mon_top   = int(mon.get("top", 0))
         real_w, real_h = int(shot.size[0]), int(shot.size[1])
