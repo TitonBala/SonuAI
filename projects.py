@@ -2727,6 +2727,34 @@ class ProjectRunner:
 
     # ── the serial six-agent run ──
     def run(self) -> dict:
+        """Build with on-demand MCP servers: the free servers bound to this
+        project's domain auto-start before work begins and auto-stop the
+        moment the run finishes (success, failure, pause or cancel). A
+        missing/crashing MCP server never blocks the build."""
+        _mcp_mgr = None
+        _mcp_ids: list[str] = []
+        try:
+            from core.studio.mcp_manager import get_mcp_manager
+            _mcp_mgr = get_mcp_manager()
+            _mcp_ids = _mcp_mgr.ensure_for_project(
+                self.project, workspace=str(self._resolved_ws()))
+            if _mcp_ids:
+                self.log(f"🔌 [MCP] Auto-started for this project: {', '.join(_mcp_ids)}")
+        except Exception as _mcp_exc:
+            self.log(f"⚠️ [MCP] Auto-start skipped: {type(_mcp_exc).__name__}: {_mcp_exc}")
+            _mcp_mgr = None
+            _mcp_ids = []
+        try:
+            return self._run_impl()
+        finally:
+            if _mcp_mgr is not None and _mcp_ids:
+                try:
+                    _mcp_mgr.stop_all(_mcp_ids)
+                    self.log("🛑 [MCP] Auto-stopped after project work finished.")
+                except Exception:
+                    pass
+
+    def _run_impl(self) -> dict:
         p = self.project
 
         def _control_result(status: str, pending_step: str, steps=None, completed=None, *, files_written: int = 0, artifacts=None) -> dict:

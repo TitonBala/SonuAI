@@ -2773,6 +2773,26 @@ class SonuAILive:
         clean = (text or "").strip()
         if not clean:
             return
+        # ── Strict default-language lock (typed/mobile conversation) ──────
+        # Only text in the selected default language is shown/acted on. An
+        # explicit "switch to <language>" command flips the default first
+        # (and is itself allowed through). Internal command-deck buttons
+        # (source="deck") are app chrome, not conversation, so exempt.
+        _src = str(source or "pc").strip().lower()
+        if _src != "deck":
+            try:
+                from core.live_language import detect_language_switch, text_matches_language
+                _default_lang = self._current_live_language()
+                _switch_to = detect_language_switch(clean)
+                if _switch_to:
+                    if _switch_to != _default_lang:
+                        self._switch_language(_switch_to, source="text")
+                    # Explicit switch commands always pass the gate.
+                elif not text_matches_language(clean, _default_lang):
+                    print(f"[LangLock] ⏩ Skipped non-default-language text ({_src})")
+                    return
+            except Exception:
+                pass
         self._last_user_activity_ts = time.monotonic()
         # v2.4.0: Lock reply audio output strictly to whichever device sent this message!
         if str(source or "pc").lower() == "mobile":
@@ -2997,6 +3017,32 @@ class SonuAILive:
         self.ui.write_log(f"CHARACTER: {disp} active — own memory loaded.")
         return f"Character set to: {disp}."
 
+    def _current_live_language(self) -> str:
+        """Cached selected default language for the live-session lock.
+
+        Refreshed from the profile on first use and on every successful
+        `_switch_language`, so per-chunk gate checks never hit disk.
+        """
+        cached = str(getattr(self, "_live_language", "") or "").strip().lower()
+        if cached in up.ALLOWED_LANGS:
+            return cached
+        try:
+            lang = str(up.get_profile().get("language") or "hi").strip().lower()
+        except Exception:
+            lang = "hi"
+        if lang not in up.ALLOWED_LANGS:
+            lang = "hi"
+        self._live_language = lang
+        return lang
+
+    def _live_speech_language_code(self) -> str:
+        """BCP-47 code the Live model should speak (selected default only)."""
+        try:
+            from core.live_language import live_language_code
+            return live_language_code(self._current_live_language())
+        except Exception:
+            return "hi-IN"
+
     def _switch_language(self, lang, source: str = "ui") -> str:
         lang = up.normalize_lang(lang)
         if not lang:
@@ -3012,7 +3058,9 @@ class SonuAILive:
             recent_ts = float(getattr(self, "_last_user_transcript_ts", 0.0) or 0.0)
             is_fresh = (recent_ts > 0.0) and ((time.monotonic() - recent_ts) <= 25.0)
             from core.studio.token_optimizer import is_explicit_language_switch_command
-            if not (is_fresh and is_explicit_language_switch_command(recent_txt, target_lang=lang)):
+            from core.live_language import detect_language_switch as _dls
+            _cmd_ok = is_explicit_language_switch_command(recent_txt, target_lang=lang) or _dls(recent_txt) == lang
+            if not (is_fresh and _cmd_ok):
                 cur_name = up.LANG_NAMES.get(cur_lang, cur_lang)
                 log(f"Blocked unprompted model set_language({lang!r}) — keeping user profile language={cur_lang} ({cur_name})")
                 return (
@@ -3021,11 +3069,15 @@ class SonuAILive:
                     f"Reply strictly in {cur_name}!"
                 )
         up.save_profile({"language": lang})
+        # Strict default-language lock: the new language becomes THE default
+        # for the live conversation until the user explicitly switches again.
+        self._live_language = lang
         try:
             self.ui.set_language_chip(lang)
         except Exception:
             pass
         self._resumption_handle = None
+        self._resumption_frozen_sys = None
         self._planned_session_rotation = True
         self._schedule_session_reload()
         name = up.LANG_NAMES.get(lang, lang)
@@ -4394,6 +4446,7 @@ class SonuAILive:
                 sliding_window=types.SlidingWindow()
             ),
             speech_config=types.SpeechConfig(
+                language_code=self._live_speech_language_code(),
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
                         voice_name=voice
@@ -6428,6 +6481,11 @@ class SonuAILive:
         out_buf, in_buf, model_txt_buf = [], [], []
         frames_this_turn = 0
         streamed = []          # output chunks already shown live in the chat
+        # ── Strict default-language lock state (per utterance/turn) ──
+        in_tail_buf = []               # skipped non-default input chunks
+        pending_voice_switch = ""      # explicit switch seen mid-utterance
+        out_lang_accum = ""            # model output text this turn
+        out_lang_suppressed = False    # output detected in a non-default language
 
         try:
             while not getattr(self, "_agent_off", False):
@@ -6471,34 +6529,83 @@ class SonuAILive:
                             # only strip leading whitespace on the very first chunk.
                             raw_txt = sc.output_transcription.text
                             if raw_txt and raw_txt.strip():
-                                txt = raw_txt.lstrip() if not streamed else raw_txt
-                                out_buf.append(raw_txt.strip())
-                                streamed.append(txt)
-                                try:
-                                    self.ui.write_log_stream(txt)
-                                    self.ui.add_api_stats(
-                                        tokens=max(1, len(txt) // 4))
-                                except Exception:
-                                    pass
+                                # ── Language lock: judge the growing reply;
+                                # a non-default language suppresses the turn
+                                # (already-streamed head is cleared from the box).
+                                out_lang_accum += raw_txt
+                                if not out_lang_suppressed:
+                                    try:
+                                        from core.live_language import detect_text_language as _dtl
+                                        _det_out = _dtl(out_lang_accum)
+                                        if _det_out != "unknown" and _det_out != self._current_live_language():
+                                            out_lang_suppressed = True
+                                            print(f"[LangLock] ⏩ Suppressed non-default-language reply ({_det_out})")
+                                            try:
+                                                self.ui.clear_active_ai_turn()
+                                            except Exception:
+                                                pass
+                                    except Exception:
+                                        pass
+                                if not out_lang_suppressed:
+                                    txt = raw_txt.lstrip() if not streamed else raw_txt
+                                    out_buf.append(raw_txt.strip())
+                                    streamed.append(txt)
+                                    try:
+                                        self.ui.write_log_stream(txt)
+                                        self.ui.add_api_stats(
+                                            tokens=max(1, len(txt) // 4))
+                                    except Exception:
+                                        pass
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = sc.input_transcription.text.strip()
                             if txt:
-                                in_buf.append(txt)
-                                joined_in = " ".join(in_buf)
-                                self._last_user_transcript = joined_in
-                                self._last_user_transcript_ts = time.monotonic()
-                                self._last_user_activity_ts = self._last_user_transcript_ts
-                                # Mark human consent immediately as live input transcription arrives,
-                                # BEFORE Gemini emits response.tool_call (which precedes turn_complete)!
+                                # ── Language lock (input): only the selected
+                                # default language is heard/committed. Other
+                                # languages go to a tail buffer that is only
+                                # rescued when it turns out to be an explicit
+                                # "switch to <language>" command.
+                                _in_accepted = False
                                 try:
-                                    if self._wants_session_wide_lease(joined_in):
-                                        from safety import grant_task_permission_lease
-                                        grant_task_permission_lease("all", ttl_sec=86400.0)
-                                    if self._check_affirmative_text(joined_in):
-                                        self._mark_human_confirmed(source="voice", raw_text=joined_in)
+                                    from core.live_language import detect_language_switch as _dls_in, text_matches_language as _tml_in
+                                    _cur_lang_in = self._current_live_language()
+                                    if in_buf:
+                                        _in_accepted = True
+                                    elif in_tail_buf:
+                                        _tail_candidate = " ".join(in_tail_buf + [txt])
+                                        _sw_tail = _dls_in(_tail_candidate)
+                                        if _sw_tail:
+                                            pending_voice_switch = _sw_tail
+                                            in_buf.extend(in_tail_buf)
+                                            in_tail_buf = []
+                                            _in_accepted = True
+                                    else:
+                                        _sw_first = _dls_in(txt)
+                                        if _sw_first:
+                                            pending_voice_switch = _sw_first
+                                            _in_accepted = True
+                                        elif _tml_in(txt, _cur_lang_in):
+                                            _in_accepted = True
                                 except Exception:
-                                    pass
+                                    _in_accepted = True
+                                if not _in_accepted:
+                                    in_tail_buf.append(txt)
+                                if _in_accepted:
+                                    in_buf.append(txt)
+                                    joined_in = " ".join(in_buf)
+                                    self._last_user_transcript = joined_in
+                                    self._last_user_transcript_ts = time.monotonic()
+                                    self._last_user_activity_ts = self._last_user_transcript_ts
+                                    # Mark human consent immediately as live input transcription arrives,
+                                    # BEFORE Gemini emits response.tool_call (which precedes turn_complete)!
+                                    try:
+                                        if self._wants_session_wide_lease(joined_in):
+                                            from safety import grant_task_permission_lease
+                                            grant_task_permission_lease("all", ttl_sec=86400.0)
+                                        if self._check_affirmative_text(joined_in):
+                                            self._mark_human_confirmed(source="voice", raw_text=joined_in)
+                                    except Exception:
+                                        pass
 
                         _ist = str(getattr(sc, "interaction_status", "") or "")
                         _turn_done = bool(sc.turn_complete) or _ist.endswith("IDLE")
@@ -6514,6 +6621,26 @@ class SonuAILive:
                                 pass
 
                             full_in = " ".join(in_buf).strip()
+                            # ── Language lock (turn commit): an explicit
+                            # switch command flips the default NOW; a purely
+                            # non-default utterance is skipped entirely.
+                            _tail_in_full = " ".join(in_tail_buf).strip()
+                            try:
+                                from core.live_language import detect_language_switch as _dls_turn, text_matches_language as _tml_turn
+                                _sw_turn = pending_voice_switch or _dls_turn(full_in) or _dls_turn(_tail_in_full)
+                                if _sw_turn:
+                                    if _sw_turn != self._current_live_language():
+                                        print(f"[LangLock] 🌐 Explicit voice switch → {_sw_turn}")
+                                        self._switch_language(_sw_turn, source="voice")
+                                    if not full_in:
+                                        full_in = _tail_in_full
+                                elif full_in and not _tml_turn(full_in, self._current_live_language()):
+                                    print("[LangLock] ⏩ Skipped non-default-language utterance")
+                                    full_in = ""
+                            except Exception:
+                                pass
+                            in_tail_buf = []
+                            pending_voice_switch = ""
                             if full_in and self._is_self_echo_transcript(full_in):
                                 print(f"[EchoShield] 🛡️ Ignored self-echo transcript: {full_in[:90]}")
                                 full_in = ""
@@ -6549,8 +6676,18 @@ class SonuAILive:
                             in_buf = []
 
                             full_out = "".join(streamed).strip() or " ".join(out_buf).strip()
+                            if out_lang_suppressed:
+                                # Reply was in a non-default language — it
+                                # must not reach the chat box or echo shield.
+                                full_out = ""
                             if not full_out and model_txt_buf:
                                 full_out = "".join(model_txt_buf).strip()
+                                try:
+                                    from core.live_language import text_matches_language as _tml_out
+                                    if full_out and not _tml_out(full_out, self._current_live_language()):
+                                        full_out = ""
+                                except Exception:
+                                    pass
                             model_txt_buf = []
                             if full_out:
                                 self._record_ai_utterance_for_echo_shield(full_out)
@@ -6572,6 +6709,8 @@ class SonuAILive:
                                 self.ui.set_state("LISTENING")
                             streamed = []
                             out_buf = []
+                            out_lang_accum = ""
+                            out_lang_suppressed = False
                             frames_this_turn = 0
 
                             if full_out or frames_this_turn > 0:

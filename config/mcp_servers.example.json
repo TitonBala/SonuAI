@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "filesystem": { "enabled": true },
+    "git": { "enabled": true },
+    "context7": { "enabled": true },
+    "sqlite": { "enabled": true },
+    "memory": { "enabled": true },
+    "sequential-thinking": { "enabled": true },
+    "fetch": { "enabled": true },
+    "comfyui": { "enabled": false },
+    "ffmpeg": { "enabled": false }
+  }
+}

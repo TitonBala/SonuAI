@@ -223,7 +223,15 @@ def get_goal_profile(agent_id: str) -> dict[str, Any]:
     profile = _GOAL_PROFILES.get(key)
     if profile is None:
         raise KeyError(f"Unknown project agent profile: {agent_id}")
-    return deepcopy(profile)
+    out = deepcopy(profile)
+    # Best free MCP servers bound to this agent (auto-start/auto-stop are
+    # owned by core.studio.mcp_manager; listed here as the agent's skills).
+    try:
+        from core.studio.mcp_manager import AGENT_MCP_BINDINGS
+        out["mcp_servers"] = list(AGENT_MCP_BINDINGS.get(key, ()))
+    except Exception:
+        out["mcp_servers"] = []
+    return out
 
 
 def agent_id_for_stage(stage: str) -> str:

@@ -50,6 +50,8 @@ class LiveVoiceAndTextFixesTest(unittest.TestCase):
 
         obj = mainmod.SonuAILive.__new__(mainmod.SonuAILive)
         obj._agent_off = False
+        # Strict default-language lock: this scenario runs in English only.
+        obj._live_language = "en"
         obj._phase_lock = threading.Lock()
         obj._speaking_lock = threading.Lock()
         obj._is_speaking = False
@@ -108,8 +110,8 @@ class LiveVoiceAndTextFixesTest(unittest.TestCase):
                     server_content=SimpleNamespace(
                         interrupted=False,
                         model_turn=None,
-                        output_transcription=SimpleNamespace(text=" Main theek hoon."),
-                        input_transcription=SimpleNamespace(text="Kaise ho?"),
+                        output_transcription=SimpleNamespace(text=" I am fine."),
+                        input_transcription=SimpleNamespace(text="How are you?"),
                         turn_complete=True,
                         interaction_status=None,
                     ),
@@ -134,9 +136,9 @@ class LiveVoiceAndTextFixesTest(unittest.TestCase):
 
         # Both turns must have queued all 3 audio frames and preserved the space in "Hello Titon!"
         self.assertEqual(obj.audio_in_queue.qsize(), 3)
-        self.assertEqual(streamed_chunks, ["Hello", " Titon!", "<END>", "Main theek hoon.", "<END>"])
+        self.assertEqual(streamed_chunks, ["Hello", " Titon!", "<END>", "I am fine.", "<END>"])
         self.assertIn("You: Hi", logged_lines)
-        self.assertIn("You: Kaise ho?", logged_lines)
+        self.assertIn("You: How are you?", logged_lines)
 
     def test_deliver_text_falls_back_when_live_socket_unavailable(self):
         import main as mainmod

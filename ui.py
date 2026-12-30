@@ -1183,6 +1183,12 @@ class SonuAIUI:
                   borderwidth=0, activebackground=col["acc2"],
                   activeforeground=col["bg"], cursor="hand2",
                   font=("Segoe UI", 9, "bold")).pack(side="right")
+        tk.Button(head, text="MCP SERVERS",
+                  command=self._open_mcp_panel,
+                  bg=col["input"], fg=col["pri"], relief="flat",
+                  borderwidth=0, activebackground=col["mid"],
+                  activeforeground=col["pri"], cursor="hand2",
+                  font=("Segoe UI", 9, "bold")).pack(side="right", padx=(0, 8))
 
         body = tk.Frame(win, bg=col["bg"])
         body.pack(fill="both", expand=True, padx=18, pady=(0, 14))
@@ -1277,6 +1283,124 @@ class SonuAIUI:
                 fn()
             except Exception:
                 pass
+
+    def _open_mcp_panel(self):
+        """Free MCP servers for the Project Studio — auto-start on demand,
+        auto-stop after work. Shows per-domain servers, which agents use
+        them, and Start/Stop controls."""
+        col = self.col
+        parent = getattr(self, "_proj_win", None) or self.root
+        try:
+            from core.studio.mcp_manager import get_mcp_manager
+            mgr = get_mcp_manager()
+        except Exception as exc:
+            messagebox.showerror("MCP unavailable", f"{type(exc).__name__}: {exc}", parent=parent)
+            return
+        win = tk.Toplevel(parent)
+        win.title("MCP Servers — Project Studio")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=col["panel"])
+        win.geometry("860x620")
+        win.minsize(720, 480)
+        try:
+            win.transient(parent)
+        except Exception:
+            pass
+        started_here: list[str] = []
+
+        body = tk.Frame(win, bg=col["panel"])
+        body.pack(fill="both", expand=True, padx=16, pady=12)
+        tk.Label(body, text="FREE MCP SERVERS  ·  AUTO-START ON DEMAND  ·  AUTO-STOP AFTER WORK",
+                 bg=col["panel"], fg=col["pri"], font=("Consolas", 10, "bold")).pack(anchor="w")
+        tk.Label(body, text="Coding, image, video, office and general servers are bound to the "
+                             "Project Studio agents as skills. They launch only when a project run needs "
+                             "them and stop automatically when the work finishes (or after 180s idle).",
+                 bg=col["panel"], fg=col["dim"], wraplength=820, justify="left",
+                 font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 10))
+
+        list_frame = tk.Frame(body, bg=col["panel"])
+        list_frame.pack(fill="both", expand=True)
+
+        def _selected_workspace() -> str:
+            try:
+                items = getattr(self, "_proj_items", []) or []
+                idx = int(getattr(self, "_proj_sel", 0) or 0)
+                if 0 <= idx < len(items):
+                    return str(items[idx].get("workspace") or ".")
+            except Exception:
+                pass
+            return "."
+
+        def _refresh():
+            for child in list_frame.winfo_children():
+                child.destroy()
+            state_colors = {"running": "#22c55e", "stopped": col["dim"],
+                            "disabled": col["dim"], "unavailable": "#ef4444",
+                            "unknown": col["dim"]}
+            for st in mgr.all_status():
+                row = tk.Frame(list_frame, bg=col["input"], highlightbackground=col["mid"],
+                               highlightthickness=1)
+                row.pack(fill="x", pady=(0, 6))
+                left_txt = tk.Frame(row, bg=col["input"])
+                left_txt.pack(side="left", fill="x", expand=True, padx=10, pady=6)
+                domains = "/".join(st.get("domains") or [])
+                agents = ", ".join(st.get("agents") or [])
+                tk.Label(left_txt,
+                         text=f"● {st['display']}  [{domains}]  —  {st['state']}"
+                              + (f"  ·  tools: {', '.join(st.get('tools') or [])}" if st.get("tools") else ""),
+                         bg=col["input"], fg=state_colors.get(st["state"], col["text"]),
+                         anchor="w", justify="left", font=("Segoe UI", 9, "bold")).pack(fill="x")
+                sub = st.get("description") or ""
+                if agents:
+                    sub += f"  ·  Agents: {agents}"
+                if st["state"] == "unavailable":
+                    sub += "  ·  Needs the runtime on PATH (or enable it in Settings)."
+                tk.Label(left_txt, text=sub, bg=col["input"], fg=col["dim"],
+                         anchor="w", justify="left", wraplength=600,
+                         font=("Segoe UI", 8)).pack(fill="x")
+                btns = tk.Frame(row, bg=col["input"])
+                btns.pack(side="right", padx=10)
+                sid = st["id"]
+                if st["state"] == "running":
+                    tk.Button(btns, text="STOP", cursor="hand2", relief="flat", borderwidth=0,
+                              bg=col["mid"], fg=col["text"], font=("Segoe UI", 8, "bold"),
+                              command=lambda s=sid: (mgr.stop(s),
+                                                     started_here.remove(s) if s in started_here else None,
+                                                     self._safe_ui(_refresh))).pack(side="left", padx=(0, 6))
+                elif st.get("enabled") and st["state"] in ("stopped", "unavailable"):
+                    def _start(s=sid):
+                        def _job():
+                            if mgr.ensure_started(s, _selected_workspace()) and s not in started_here:
+                                started_here.append(s)
+                            self._safe_ui(_refresh)
+                        threading.Thread(target=_job, daemon=True).start()
+                    tk.Button(btns, text="START", cursor="hand2", relief="flat", borderwidth=0,
+                              bg=col["pri"], fg=col["bg"], font=("Segoe UI", 8, "bold"),
+                              command=_start).pack(side="left", padx=(0, 6))
+
+        _refresh()
+        foot = tk.Frame(body, bg=col["panel"])
+        foot.pack(fill="x", pady=(8, 0))
+        tk.Button(foot, text="REFRESH", cursor="hand2", relief="flat", borderwidth=0,
+                  bg=col["mid"], fg=col["text"], font=("Segoe UI", 8, "bold"),
+                  command=lambda: self._safe_ui(_refresh)).pack(side="left")
+        tk.Button(foot, text="CLOSE", cursor="hand2", relief="flat", borderwidth=0,
+                  bg=col["pri"], fg=col["bg"], font=("Segoe UI", 8, "bold"),
+                  command=lambda: win.destroy()).pack(side="right")
+
+        def _on_close():
+            # Auto-stop anything this panel started — work window closed.
+            try:
+                if started_here:
+                    mgr.stop_all(list(started_here))
+            except Exception:
+                pass
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        win.protocol("WM_DELETE_WINDOW", _on_close)
 
     def close_projects_window(self) -> bool:
         """Close ONLY the Projects Studio Toplevel modal (never terminates SonuAI.exe)."""
@@ -2829,13 +2953,13 @@ class SonuAIUI:
             self.write_log("SYS: " + ("Recording requested." if command == "__record_start__" else "Recording stop requested."))
             if self.on_text_command:
                 text = "start recording" if command == "__record_start__" else "stop recording"
-                threading.Thread(target=self.on_text_command, args=(text,), daemon=True).start()
+                threading.Thread(target=self.on_text_command, args=(text, "deck"), daemon=True).start()
             return
         self.vision_mode = (mode or self.vision_mode).upper()
         self._safe_ui(self._refresh_deck_status)
         self.write_log("SYS: Command deck → " + command)
         if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(command,), daemon=True).start()
+            threading.Thread(target=self.on_text_command, args=(command, "deck"), daemon=True).start()
 
     def _refresh_deck_status(self):
         if hasattr(self, "_vision_status"):
@@ -2963,7 +3087,7 @@ class SonuAIUI:
         self._start_arcade_game("face_filter")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command,
-                             args=("start vision gesture",), daemon=True).start()
+                             args=("start vision gesture", "deck"), daemon=True).start()
 
         def close():
             self.arcade_open = False
@@ -7613,6 +7737,24 @@ class SonuAIUI:
         if not getattr(self, "_agent_power", True):
             self.write_log("SYS: Agent is OFF — press PC AGENT ON first.")
             return "break"
+        # ── Strict default-language lock (typed chat) ── Only the selected
+        # default language is shown/acted on; an explicit "switch to
+        # <language>" command passes (main.py flips the default).
+        try:
+            from core.live_language import detect_language_switch as _dls_ui, text_matches_language as _tml_ui
+            _ui_lang = str(getattr(self, "_lang", "hi") or "hi").lower()
+            if _ui_lang not in ("hi", "en", "bn"):
+                _ui_lang = "hi"
+            if not _dls_ui(text) and not _tml_ui(text, _ui_lang):
+                _notices = {
+                    "hi": "SYS: केवल हिन्दी में बात करें — अन्य भाषा का संदेश छोड़ दिया गया।",
+                    "en": "SYS: Please use English only — messages in other languages are skipped.",
+                    "bn": "SYS: শুধু বাংলায় কথা বলুন — অন্য ভাষার বার্তা বাদ দেওয়া হয়েছে।",
+                }
+                self.write_log(_notices.get(_ui_lang, _notices["hi"]))
+                return "break"
+        except Exception:
+            pass
         self._set_input("")
         self._cmd_history.append(text)
         if len(self._cmd_history) > 50:
@@ -8971,6 +9113,29 @@ class SonuAIUI:
 
     def write_log_stream_end(self):
         self._safe_ui(self._write_log_stream_end)
+
+    def clear_active_ai_turn(self):
+        """Delete the in-flight streamed AI turn (used by the strict
+        default-language lock when a reply turns out to be in another
+        language). Safe no-op when no stream is active."""
+        self._safe_ui(self._clear_active_ai_turn)
+
+    def _clear_active_ai_turn(self):
+        try:
+            if getattr(self, "_stream_active", False):
+                self.log_text.configure(state="normal")
+                try:
+                    self.log_text.delete("active_ai_turn_start", tk.END)
+                except Exception:
+                    pass
+                try:
+                    self.log_text.mark_unset("active_ai_turn_start")
+                except Exception:
+                    pass
+                self.log_text.configure(state="disabled")
+                self._stream_active = False
+        except Exception:
+            pass
 
     def _flush_typing_now(self):
         """Finish any in-flight queued entries instantly before streaming."""
