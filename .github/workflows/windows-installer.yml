@@ -211,8 +211,8 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SonuAI-Setup-${{ steps.source_version.outputs.version }}
-          path: installer\SonuAI-Setup-${{ steps.source_version.outputs.version }}.exe
+          name: SonuAI-Setup-offline-voice
+          path: installer\SonuAI-Setup-*.exe
           if-no-files-found: error
           retention-days: 30
 
