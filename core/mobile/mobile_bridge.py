@@ -2874,7 +2874,7 @@ class SonuMobileBridge:
             mon_left, mon_top = 0, 0
             try:
                 import mss
-                with mss.mss() as sct:
+                with (getattr(mss, "MSS", None) or mss.mss)() as sct:
                     idx = 1 if len(sct.monitors) > 1 else 0
                     mon = sct.monitors[idx]
                     mon_left = int(mon.get("left", 0) or 0)

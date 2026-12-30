@@ -57,7 +57,12 @@ jobs:
           from pathlib import Path
           import sys
           lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
-          for line in lines[-40:]:
+          # Failed-test names FIRST (GitHub caps annotations at 10): without
+          # this the diagnostic only kept early progress lines and the actual
+          # failures were invisible. Then the tail for context.
+          interesting = [ln for ln in lines if ln.startswith(("FAILED ", "ERROR ", "E   "))]
+          picked = (interesting[:6] + lines[-4:]) if interesting else lines[-10:]
+          for line in picked:
               safe = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error title=pytest regression diagnostic::{safe}")
           PY

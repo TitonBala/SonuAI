@@ -24,25 +24,62 @@ class FacePrivacyProcessor:
         self.config = config or FacePrivacyConfig()
         self._classifier = None
         self._error: str | None = None
+        # Degraded = cascade file unavailable (common in packaged builds).
+        # Face blur is a best-effort privacy aid: degraded processing must
+        # NOT fail the whole vision pipeline (consent/pin/freshness gates
+        # upstream remain fully enforced).
+        self.degraded: bool = False
+        self.degraded_reason: str = ""
 
     @property
     def error(self) -> str | None:
         return self._error
 
+    def _cascade_candidates(self) -> list[str]:
+        import os
+        import sys
+        name = "haarcascade_frontalface_default.xml"
+        paths: list[str] = []
+        try:
+            import cv2
+            base = str(getattr(cv2.data, "haarcascades", "") or "")
+            if base:
+                paths.append(os.path.join(base, name))
+        except Exception:
+            pass
+        meipass = getattr(sys, "_MEIPASS", "")
+        roots = [meipass, os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ""]
+        for root in roots:
+            if root:
+                paths.append(os.path.join(root, "cv2", "data", name))
+                paths.append(os.path.join(root, "cv2", "haarcascades", name))
+        return [p for p in paths if p]
+
     def _load(self) -> bool:
         if self._classifier is not None:
             self._error = None
+            self.degraded = False
             return True
         try:
             import cv2
-            path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-            self._classifier = cv2.CascadeClassifier(path)
-            if self._classifier.empty():
-                raise RuntimeError("Haar face cascade could not be loaded")
-            self._error = None
-            return True
+            last_exc: Exception | None = None
+            for path in self._cascade_candidates():
+                try:
+                    clf = cv2.CascadeClassifier(path)
+                    if not clf.empty():
+                        self._classifier = clf
+                        self._error = None
+                        self.degraded = False
+                        self.degraded_reason = ""
+                        return True
+                except Exception as exc:  # keep trying other locations
+                    last_exc = exc
+            raise RuntimeError(f"Haar cascade not found ({last_exc})") if last_exc else RuntimeError("Haar cascade not found")
         except Exception as exc:
-            self._error = f"Face privacy unavailable: {exc}"
+            # Best-effort aid unavailable → degraded pass-through, not failure.
+            self._error = None
+            self.degraded = True
+            self.degraded_reason = f"Face privacy degraded (no cascade): {exc}"
             return False
 
     def detect(self, frame: Any) -> list[VisionEvent]:

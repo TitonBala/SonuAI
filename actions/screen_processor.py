@@ -10,9 +10,31 @@ except ImportError:
     cv2 = None
 try:
     import mss
-    import mss.tools
 except ImportError:
     mss = None
+
+
+def _open_mss():
+    """Open an mss screencapture session across mss versions.
+
+    mss >= 10 renamed `mss.mss` to `mss.MSS` (the old name is deprecated and
+    may be removed); prefer the new name, fall back to the legacy one.
+    """
+    cls = getattr(mss, "MSS", None) or getattr(mss, "mss", None)
+    if cls is None:
+        raise RuntimeError("mss is not installed")
+    return cls()
+
+
+def _shot_to_png(shot) -> bytes:
+    """Convert an mss shot to PNG bytes (mss.tools is gone in newer mss)."""
+    try:
+        import mss.tools as _mt
+        return _mt.to_png(shot.rgb, shot.size)
+    except Exception:
+        buf = io.BytesIO()
+        PIL.Image.frombytes("RGB", tuple(shot.size), shot.rgb).save(buf, format="PNG")
+        return buf.getvalue()
 from pathlib import Path
 
 try:
@@ -513,7 +535,7 @@ def _capture_screenshot(
         cx, cy = int(pt[0]), int(pt[1])
     except Exception:
         pass
-    with mss.mss() as sct:
+    with _open_mss() as sct:
         mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
         if cx is not None and cy is not None and len(sct.monitors) > 2:
             for cand in sct.monitors[1:]:
@@ -526,7 +548,7 @@ def _capture_screenshot(
                     break
         shot = sct.grab(mon)
         captured_at = time.time()
-        png_bytes = mss.tools.to_png(shot.rgb, shot.size)
+        png_bytes = _shot_to_png(shot)
     frame = _to_jpeg(png_bytes)
     if not _visual_pin_is_current(
         "screen",
@@ -856,12 +878,14 @@ _VISUAL_INTENT_TOKENS = (
     # English visual / screen / camera / file cues
     "screen", "display", "monitor", "window", "desktop", "tab", "browser",
     "camera", "webcam", "selfie", "look", "see", "watch", "show", "read",
-    "what is this", "what's this", "whats this", "on my", "in front",
+    "what is this", "what's this", "whats this", "on my", "in front", "happening",
+    "visible", "showing", "scene", "around you", "right now in front",
     "photo", "image", "picture", "pic", "video", "error", "code", "file",
     "folder", "wear", "shirt", "dress", "face", "hand", "holding", "color",
     # Bengali visual cues
     "স্ক্রিন", "মনিটর", "ক্যামেরা", "দেখ", "দেখো", "দেখতে", "কি আছে", "কী আছে",
     "পড়", "পড়", "পড়ে", "ছবি", "ফটো", "ভিডিও", "হাতে", "মুখ", "পোশাক", "ফাইল", "কোড",
+    "সামনে", "চারপাশ", "উপরে", "ভেতরে", "দৃশ্য", "কী হচ্ছে", "কি হচ্ছে",
     # Hindi / Hinglish visual cues
     "स्क्रीन", "कैमरा", "देख", "देखो", "दिख", "पढ़", "फोटो", "तस्वीर", "हाथ", "चेहरा",
     "dekh", "dekho", "dikha", "kya hai ye", "ye kya",

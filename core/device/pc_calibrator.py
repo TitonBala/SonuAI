@@ -181,7 +181,7 @@ def _detect_screen_geometry() -> dict[str, Any]:
     if width <= 0 or height <= 0:
         try:
             import mss
-            with mss.mss() as sct:
+            with (getattr(mss, "MSS", None) or mss.mss)() as sct:
                 mon = sct.monitors[1 if len(sct.monitors) > 1 else 0]
                 width = int(mon.get("width") or 0)
                 height = int(mon.get("height") or 0)
@@ -622,9 +622,24 @@ def run_full_pc_calibration(
     base_dir: Optional[Path] = None,
     custom_roots: Optional[list[Path]] = None,
     persist_to_memory: bool = True,
+    progress_cb=None,
 ) -> dict[str, Any]:
-    """Index PC app/file metadata only while its independent privacy opt-in is enabled."""
+    """Index PC app/file metadata only while its independent privacy opt-in is enabled.
+
+    `progress_cb(stage, fraction)` (optional) fires at honest stage
+    boundaries for the animated first-run calibration window:
+    "system" (0.15) → "apps" (0.55) → "files" (0.85) → "saving" (1.0).
+    """
     global _MEM_CACHE, _CALIBRATION_IN_PROGRESS
+
+    def _progress(stage: str, fraction: float) -> None:
+        if progress_cb is None:
+            return
+        try:
+            progress_cb(stage, fraction)
+        except Exception:
+            pass
+
     if not _pc_inventory_enabled():
         cancel_pc_calibration()
         return _consent_required_snapshot()
@@ -634,14 +649,17 @@ def run_full_pc_calibration(
         _CALIBRATION_IN_PROGRESS = True
     try:
         sys_info = _detect_screen_geometry()
+        _progress("system", 0.15)
         apps = (
             _scan_windows_installed_apps()
             if platform.system() == "Windows"
             else _scan_posix_installed_apps()
         )
+        _progress("apps", 0.55)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
         files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+        _progress("files", 0.85)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
         elapsed_ms = int(round((time.monotonic() - t0) * 1000.0))
@@ -661,6 +679,7 @@ def run_full_pc_calibration(
             "files": files,
         }
 
+        _progress("saving", 1.0)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
         local_json, vault_json = _calibration_paths(base_dir)
@@ -773,6 +792,23 @@ def ensure_first_run_pc_calibration(
     """
     if not _pc_inventory_enabled():
         cancel_pc_calibration()
+        # First-run offer (2026-12-30 rebuild): after the setup quiz the user
+        # must actually be ASKED about the PC scan — previously consent was
+        # never requested anywhere, so calibration silently never ran. The UI
+        # shows the animated calibration window only after explicit opt-in;
+        # declining is remembered so launches stay silent afterwards.
+        if ui is not None and not force:
+            try:
+                import user_profile as _up_offer
+                _prof = _up_offer.get_profile()
+                if not _prof.get("pc_inventory_declined"):
+                    _offer = getattr(ui, "offer_first_run_calibration", None)
+                    if callable(_offer):
+                        _offer()
+                        return {"schema_version": CALIBRATION_SCHEMA_VERSION,
+                                "calibration_offered": True, "apps": [], "files": [], "workspaces": []}
+            except Exception:
+                pass
         return _consent_required_snapshot()
 
     existing = None if force else load_pc_calibration(base_dir)
@@ -786,7 +822,18 @@ def ensure_first_run_pc_calibration(
             ).start()
         return existing
 
+    # Animated first-run calibration (2026-12-30): the UI window runs the
+    # scan on a worker thread while stage animations play on the Tk thread.
     if ui is not None:
+        _animate = getattr(ui, "animate_pc_calibration", None)
+        if callable(_animate):
+            try:
+                _animate(lambda cb: run_full_pc_calibration(
+                    base_dir=base_dir, persist_to_memory=True, progress_cb=cb))
+                return {"schema_version": CALIBRATION_SCHEMA_VERSION,
+                        "calibration_started": True, "apps": [], "files": [], "workspaces": []}
+            except Exception:
+                pass
         try:
             ui.write_log("SYS: 🔍 Running First-Time Complete PC Calibration (scanning installed apps & essential files)...")
         except Exception:

@@ -3549,6 +3549,278 @@ class SonuAIUI:
         except Exception:
             return "Voice configuration not yet received."
 
+    # ── Animated PC calibration (2026-12-30 rebuild) ───────────────────────
+    # First-run flow rebuilt per user directive: an animated calibration
+    # window (radar sweep + live stage ticks + progress) shown right after
+    # setup. The scan itself runs on a worker thread; Tk `after` drives the
+    # animation on the UI thread. Consent is asked explicitly in the window.
+    _CALIB_STAGES = (
+        ("system", "Detecting display & hardware"),
+        ("apps", "Scanning installed applications"),
+        ("files", "Indexing folders & essential files"),
+        ("saving", "Saving calibration to Sonu's memory"),
+    )
+
+    def offer_first_run_calibration(self):
+        """First-run consent + animated scan (called on any thread)."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.offer_first_run_calibration)
+            return
+        if getattr(self, "_calib_win", None) is not None:
+            try:
+                if self._calib_win.winfo_exists():
+                    return
+            except Exception:
+                pass
+        self._show_calibration_window(offer_consent=True)
+
+    def animate_pc_calibration(self, work_fn):
+        """Run work_fn(progress_cb) on a worker thread with full animation."""
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(lambda: self.animate_pc_calibration(work_fn))
+            return
+        if getattr(self, "_calib_win", None) is not None:
+            try:
+                if self._calib_win.winfo_exists():
+                    return
+            except Exception:
+                pass
+        self._show_calibration_window(offer_consent=False, work_fn=work_fn)
+
+    def _show_calibration_window(self, offer_consent: bool, work_fn=None):
+        col = self.col
+        win = tk.Toplevel(self.root)
+        win.title("PC Calibration")
+        _apply_window_identity(win, win.title())
+        win.configure(bg=col["panel"])
+        win.geometry("560x440")
+        win.resizable(False, False)
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+        self._calib_win = win
+        state = {"angle": 0.0, "frac": 0.0, "target_frac": 0.0,
+                 "stage_idx": 0, "done": False, "frame": 0}
+        self._calib_state = state
+
+        body = tk.Frame(win, bg=col["panel"])
+        body.pack(fill="both", expand=True, padx=18, pady=(14, 12))
+        tk.Label(body, text="PC CALIBRATION", bg=col["panel"], fg=col["pri"],
+                 font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        intro = tk.Label(
+            body,
+            text=("Sonu learns your computer once — screen, installed apps, key folders and "
+                  "files — so it can find and open everything instantly later. The scan runs "
+                  "locally; only names/paths are indexed on this PC."),
+            bg=col["panel"], fg=col["dim"], justify="left", wraplength=520,
+            font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 8))
+
+        # Radar canvas animation.
+        radar = tk.Canvas(body, width=524, height=150, bg=col["input"],
+                          highlightthickness=1, highlightbackground=col["mid"])
+        radar.pack(fill="x", pady=(0, 10))
+        cx, cy = 262, 75
+        for r in (26, 48, 68):
+            radar.create_oval(cx - r, cy - r, cx + r, cy + r, outline=col["mid"], width=1)
+        radar.create_line(cx - 68, cy, cx + 68, cy, fill=col["mid"])
+        radar.create_line(cx, cy - 68, cx, cy + 68, fill=col["mid"])
+        import math as _math
+        blips = []
+        for _i, (_fr, _ang) in enumerate(((0.35, 40), (0.6, 130), (0.8, 200), (0.5, 285), (0.72, 330))):
+            _bx = cx + _fr * 66 * _math.cos(_math.radians(_ang))
+            _by = cy + _fr * 66 * _math.sin(_math.radians(_ang))
+            _oid = radar.create_oval(_bx - 3, _by - 3, _bx + 3, _by + 3, fill=col["dim"], outline="")
+            blips.append((_oid, _ang))
+        sweep_id = radar.create_line(cx, cy, cx + 68, cy, fill=col["pri"], width=2)
+        center_id = radar.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill=col["pri"], outline="")
+
+        # Stage rows.
+        stage_labels = {}
+        stages_frame = tk.Frame(body, bg=col["panel"])
+        stages_frame.pack(fill="x", pady=(0, 8))
+        for key, label in self._CALIB_STAGES:
+            row = tk.Frame(stages_frame, bg=col["panel"])
+            row.pack(fill="x", pady=2)
+            glyph = tk.Label(row, text="\u25cb", bg=col["panel"], fg=col["dim"],
+                             font=("Segoe UI", 12, "bold"), width=3)
+            glyph.pack(side="left")
+            tk.Label(row, text=label, bg=col["panel"], fg=col["text"],
+                     font=("Segoe UI", 10)).pack(side="left")
+            stage_labels[key] = glyph
+
+        # Progress bar.
+        bar = tk.Canvas(body, width=524, height=14, bg=col["input"],
+                        highlightthickness=1, highlightbackground=col["mid"])
+        bar.pack(fill="x", pady=(2, 6))
+        detail = tk.Label(body, text="", bg=col["panel"], fg=col["pri"],
+                          font=("Segoe UI", 9, "bold"))
+        detail.pack(anchor="w", pady=(0, 8))
+
+        # Consent + buttons (offer mode only).
+        consent_var = tk.BooleanVar(value=True)
+        consent_box = tk.Checkbutton(
+            body, text="Yes — scan my PC and remember the inventory on this computer",
+            variable=consent_var, bg=col["panel"], fg=col["text"],
+            activebackground=col["panel"], activeforeground=col["text"],
+            selectcolor=col["input"], font=("Segoe UI", 9))
+        btn_row = tk.Frame(body, bg=col["panel"])
+        btn_row.pack(fill="x", pady=(4, 0))
+        later_btn = tk.Button(btn_row, text="Later", cursor="hand2", relief="flat",
+                              borderwidth=0, bg=col["mid"], fg=col["text"],
+                              font=("Segoe UI", 9, "bold"), padx=14, pady=5)
+        start_btn = tk.Button(btn_row, text="START CALIBRATION", cursor="hand2",
+                              relief="flat", borderwidth=0, bg=col["pri"], fg=col["bg"],
+                              font=("Segoe UI", 9, "bold"), padx=14, pady=5)
+        done_btn = tk.Button(btn_row, text="DONE", cursor="hand2", relief="flat",
+                             borderwidth=0, bg=col["pri"], fg=col["bg"],
+                             font=("Segoe UI", 9, "bold"), padx=18, pady=5)
+
+        def _close():
+            state["done"] = True
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._calib_win = None
+
+        def _set_stage(key, frac):
+            keys = [k for k, _ in self._CALIB_STAGES]
+            try:
+                idx = keys.index(key)
+            except ValueError:
+                return
+            state["stage_idx"] = idx + 1
+            state["target_frac"] = max(state["target_frac"], float(frac))
+            for j, (k2, _l) in enumerate(self._CALIB_STAGES):
+                g = stage_labels.get(k2)
+                if g is None:
+                    continue
+                if j < idx:
+                    g.configure(text="\u2713", fg=col["green"])
+                elif j == idx:
+                    g.configure(text="\u25d0", fg=col["pri"])
+            detail.configure(text=f"Done: {dict(self._CALIB_STAGES)[key]}…")
+
+        def _finish(snap, err):
+            state["target_frac"] = 1.0
+            for _k, _l in self._CALIB_STAGES:
+                g = stage_labels.get(_k)
+                if g is not None:
+                    g.configure(text="\u2713", fg=col["green"])
+            if err is not None:
+                detail.configure(text=f"Calibration stopped ({type(err).__name__}). Sonu will retry on the next launch.")
+                try:
+                    self.write_log(f"SYS: PC calibration stopped: {type(err).__name__}")
+                except Exception:
+                    pass
+            else:
+                apps_n = int((snap or {}).get("apps_count", 0) or 0)
+                files_n = int((snap or {}).get("files_count", 0) or 0)
+                ws_n = int((snap or {}).get("workspaces_count", 0) or 0)
+                detail.configure(text=f"Complete — {apps_n} apps · {files_n} files · {ws_n} folders indexed.")
+                try:
+                    self.write_action(f"✓ PC calibration complete: {apps_n} apps, {files_n} files, {ws_n} folders")
+                except Exception:
+                    pass
+            later_btn.pack_forget()
+            start_btn.pack_forget()
+            done_btn.pack(side="right")
+            win.after(3500, _close)
+
+        def _animate_tick():
+            if state.get("done") or not win.winfo_exists():
+                return
+            state["frame"] += 1
+            state["angle"] = (state["angle"] + 5.0) % 360.0
+            rad = _math.radians(state["angle"])
+            radar.coords(sweep_id, cx, cy, cx + 68 * _math.cos(rad), cy + 68 * _math.sin(rad))
+            for oid, bang in blips:
+                diff = (state["angle"] - bang) % 360.0
+                radar.itemconfigure(oid, fill=col["pri"] if diff < 40 else col["dim"])
+            # Running-stage spinner glyph cycles.
+            spin = ("\u25d0", "\u25d3", "\u25d1", "\u25d2")[state["frame"] // 6 % 4]
+            for j, (k2, _l) in enumerate(self._CALIB_STAGES):
+                if j == state["stage_idx"] and not state["done"]:
+                    g = stage_labels.get(k2)
+                    if g is not None and g.cget("text") not in ("\u2713",):
+                        g.configure(text=spin)
+            # Smooth progress.
+            state["frac"] += (state["target_frac"] - state["frac"]) * 0.12
+            if state["target_frac"] > state["frac"] and state["target_frac"] - state["frac"] < 0.002:
+                state["frac"] = state["target_frac"]
+            bar.delete("fill")
+            bar.create_rectangle(1, 1, max(2, int(522 * state["frac"])), 13,
+                                 fill=col["pri"], outline="", tags="fill")
+            win.after(50, _animate_tick)
+
+        def _begin(consented: bool):
+            consent_box.pack_forget()
+            later_btn.pack_forget()
+            start_btn.pack_forget()
+            intro.configure(text="Scanning your computer now — this usually takes a few seconds. "
+                                 "Sonu will remember your apps and folders from this calibration.")
+            detail.configure(text="Starting…")
+            win.after(60, _animate_tick)
+
+            def _cb(stage, frac):
+                self._safe_ui(lambda: _set_stage(stage, frac))
+
+            def _job():
+                snap, err = None, None
+                try:
+                    if work_fn is not None:
+                        snap = work_fn(_cb)
+                    else:
+                        from core.device.pc_calibrator import run_full_pc_calibration
+                        snap = run_full_pc_calibration(progress_cb=_cb)
+                except Exception as _e:
+                    err = _e
+                self._safe_ui(lambda: _finish(snap, err))
+
+            threading.Thread(target=_job, daemon=True, name="pc-calibration-anim").start()
+
+        def _on_start():
+            if not consent_var.get():
+                _on_later()
+                return
+            try:
+                import user_profile as _upc
+                _upc.save_profile({"privacy_pc_inventory_enabled": True, "pc_inventory_declined": False})
+                try:
+                    from core.privacy import clear_privacy_cache
+                    clear_privacy_cache()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            _begin(True)
+
+        def _on_later():
+            try:
+                import user_profile as _upc
+                _upc.save_profile({"pc_inventory_declined": True})
+            except Exception:
+                pass
+            _close()
+
+        if offer_consent:
+            consent_box.pack(anchor="w", pady=(2, 6))
+            later_btn.configure(command=_on_later)
+            later_btn.pack(side="left")
+            start_btn.configure(command=_on_start)
+            start_btn.pack(side="right")
+            detail.configure(text="Your permission is asked first — nothing is scanned until you press START.")
+        else:
+            _begin(True)
+        done_btn.configure(command=_close)
+        win.protocol("WM_DELETE_WINDOW", _close)
+        win.lift()
+        try:
+            win.focus_force()
+        except Exception:
+            pass
+
     def _load_chat_style_cfg(self) -> dict:
         """Load allow-listed chat preferences without allowing user colors to override Rose."""
         raw = {}
@@ -3612,14 +3884,9 @@ class SonuAIUI:
             font=("Segoe UI", 8, "bold"), anchor="e",
         )
         self._chat_status_label.pack(side="right", padx=(8, 0))
-        self._chat_style_button = tk.Button(
-            title_row, text="Aa", command=self._open_chat_customizer,
-            bg=col["input"], fg=col["pri"], relief="flat", borderwidth=0,
-            activebackground=col["pri"], activeforeground=col["bg"],
-            highlightthickness=1, highlightbackground=col["mid"],
-            cursor="hand2", font=("Segoe UI", 8, "bold"), padx=6, pady=2,
-        )
-        self._chat_style_button.pack(side="right", padx=(8, 0))
+        # Conversation Customization ("Aa") button removed 2026-12-30 by
+        # user directive — the transcript uses fixed messenger-style bubbles.
+        self._chat_style_button = None
         # Keep connection state compact on the title row and put readiness detail
         # on its own line. This avoids a long status string colliding with the title.
         self._chat_subtitle = tk.Label(
@@ -3672,6 +3939,25 @@ class SonuAIUI:
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._new_chat_button.pack(side="right")
+        # ── Separate PC-actions feed (2026-12-30): computer actions are
+        # shown here, ABOVE the conversation, and never mixed into chat. ──
+        self._action_frame = tk.Frame(self.log_frame, bg=chat_panel)
+        self._action_frame.pack(fill="x", padx=14, pady=(0, 6))
+        tk.Label(self._action_frame, text="\u26a1 PC ACTIONS", bg=chat_panel,
+                 fg=col["acc2"], font=("Segoe UI", 7, "bold")).pack(anchor="w")
+        self._action_text = tk.Text(
+            self._action_frame, fg=col["text"], bg=col["input"],
+            insertbackground=col["text"], borderwidth=0, wrap="word",
+            font=("Segoe UI", 8), height=3, padx=8, pady=4,
+            highlightthickness=1, highlightbackground=chat_border,
+        )
+        self._action_text.pack(fill="x", pady=(3, 0))
+        self._action_text.tag_config("act", foreground=col["acc2"],
+                                     font=("Segoe UI", 8), spacing3=2)
+        self._action_text.tag_config("act_dim", foreground=col["dim"],
+                                     font=("Segoe UI", 8, "italic"))
+        self._action_text.insert(tk.END, "No PC actions yet — actions Sonu takes on this computer will appear here.", "act_dim")
+        self._action_text.configure(state="disabled")
         self.log_text = tk.Text(self.log_frame, fg=col["text"],
                                 bg=chat_panel,
                                 insertbackground=col["text"], borderwidth=0,
@@ -3760,27 +4046,34 @@ class SonuAIUI:
             margin = metrics["margin"]
             width = palette["borderwidth"]
             relief = palette["relief"]
+            # Messenger layout (2026-12-30): YOUR messages are right-side
+            # bubbles, SONU AI's are left-side bubbles — like two people in
+            # a normal chat app. Long text wraps inside its own bubble band.
             self.log_text.tag_config(
                 "you_hdr", foreground=self.col["pri"], background=palette["user_bg"],
-                font=header_font, lmargin1=margin, lmargin2=margin, rmargin=10,
+                font=header_font, justify="right",
+                lmargin1=110, lmargin2=110, rmargin=10,
                 spacing1=metrics["spacing1"], spacing3=2,
                 borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
                 "you", foreground=self.col["text"], background=palette["user_bg"],
-                font=body_font, lmargin1=margin, lmargin2=margin, rmargin=10,
+                font=body_font, justify="right",
+                lmargin1=110, lmargin2=110, rmargin=10,
                 spacing1=0, spacing3=metrics["spacing3"],
                 borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
                 "ai_hdr", foreground=self.col["acc"], background=palette["ai_bg"],
-                font=header_font, lmargin1=12, lmargin2=12, rmargin=10,
+                font=header_font, justify="left",
+                lmargin1=12, lmargin2=12, rmargin=110,
                 spacing1=metrics["spacing1"], spacing3=2,
                 borderwidth=width, relief=relief,
             )
             self.log_text.tag_config(
                 "ai", foreground=self.col["text"], background=palette["ai_bg"],
-                font=body_font, lmargin1=12, lmargin2=12, rmargin=10,
+                font=body_font, justify="left",
+                lmargin1=26, lmargin2=26, rmargin=110,
                 spacing1=0, spacing3=metrics["spacing3"],
                 borderwidth=width, relief=relief,
             )
@@ -3817,157 +4110,10 @@ class SonuAIUI:
             pass
 
     def _open_chat_customizer(self):
-        """Open persistent transcript controls; all surfaces stay derived from Rose."""
-        if threading.current_thread() is not self._main_thread:
-            self._safe_ui(self._open_chat_customizer)
-            return
-        old = getattr(self, "_chat_style_win", None)
-        if old is not None:
-            try:
-                if old.winfo_exists():
-                    old.lift()
-                    old.focus_force()
-                    return
-            except Exception:
-                pass
-
-        col = self.col
-        win = tk.Toplevel(self.root)
-        self._chat_style_win = win
-        win.title("Customize Conversation · Sonu AI")
-        _apply_window_identity(win, win.title())
-        win.configure(bg=col["bg"])
-        win.resizable(False, False)
-        cw, ch = 500, 500
-        try:
-            self.root.update_idletasks()
-            rx = self.root.winfo_rootx() + max(0, (self.W - cw) // 2)
-            ry = self.root.winfo_rooty() + max(0, (self.H - ch) // 2)
-        except Exception:
-            rx, ry = 60, 60
-        win.geometry(f"{cw}x{ch}+{max(20, rx)}+{max(20, ry)}")
-
-        wrap = tk.Frame(
-            win, bg=col["panel"], highlightbackground=col["pri"],
-            highlightthickness=1, padx=16, pady=14,
-        )
-        wrap.pack(fill="both", expand=True, padx=10, pady=10)
-        tk.Label(
-            wrap, text="✧ CONVERSATION CUSTOMIZATION", bg=col["panel"],
-            fg=col["pri"], font=("Consolas", 10, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            wrap,
-            text="Tune readability and message details. SonuAI's Rose brand colors stay unchanged.",
-            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
-            wraplength=440, justify="left",
-        ).pack(anchor="w", pady=(3, 12))
-
-        refreshers = []
-
-        def _seg_row(parent, label, key, options):
-            row = tk.Frame(parent, bg=col["panel"])
-            row.pack(fill="x", pady=4)
-            tk.Label(
-                row, text=label, width=14, anchor="w", bg=col["panel"],
-                fg=col["text"], font=("Segoe UI", 9, "bold"),
-            ).pack(side="left")
-            buttons = {}
-
-            def _refresh():
-                selected = self._chat_style_cfg.get(key)
-                for value, button in buttons.items():
-                    active = value == selected
-                    button.configure(
-                        bg=col["pri"] if active else col["input"],
-                        fg=col["bg"] if active else col["text"],
-                    )
-
-            def _choose(value):
-                updated = dict(self._chat_style_cfg)
-                updated[key] = value
-                self._chat_style_cfg = normalize_chat_style(updated)
-                self._save_chat_style_cfg()
-                self._apply_chat_appearance()
-                for refresh in refreshers:
-                    refresh()
-
-            for value, title in options:
-                button = tk.Button(
-                    row, text=title, command=lambda picked=value: _choose(picked),
-                    bg=col["input"], fg=col["text"],
-                    activebackground=col["pri"], activeforeground=col["bg"],
-                    relief="flat", borderwidth=0, cursor="hand2",
-                    font=("Segoe UI", 8, "bold"), padx=8, pady=3,
-                )
-                button.pack(side="left", padx=2)
-                buttons[value] = button
-            refreshers.append(_refresh)
-            _refresh()
-
-        _seg_row(
-            wrap, "Text size", "font_size",
-            [(9, "S · 9"), (10, "M · 10"), (12, "L · 12"), (14, "XL · 14")],
-        )
-        _seg_row(
-            wrap, "Typeface", "font_family",
-            [("Segoe UI", "Segoe UI"), ("Arial", "Arial"), ("Consolas", "Mono")],
-        )
-        _seg_row(
-            wrap, "Message spacing", "density",
-            [("compact", "Compact"), ("comfortable", "Comfort"), ("spacious", "Spacious")],
-        )
-        _seg_row(
-            wrap, "Bubble style", "bubble_style",
-            [("soft", "Soft"), ("outline", "Outline"), ("minimal", "Minimal")],
-        )
-        _seg_row(
-            wrap, "Timestamps", "show_timestamps",
-            [(True, "Show"), (False, "Hide")],
-        )
-        _seg_row(
-            wrap, "Speaker badges", "show_icons",
-            [(True, "Show"), (False, "Hide")],
-        )
-
-        tk.Label(
-            wrap, text="Style changes apply immediately; timestamp and badge choices affect new messages.",
-            bg=col["panel"], fg=col["dim"], font=("Segoe UI", 8),
-            wraplength=440, justify="left",
-        ).pack(anchor="w", pady=(10, 2))
-        foot = tk.Frame(wrap, bg=col["panel"])
-        foot.pack(fill="x", pady=(10, 0))
-
-        def _reset_defaults():
-            self._chat_style_cfg = dict(CHAT_STYLE_DEFAULTS)
-            self._save_chat_style_cfg()
-            self._apply_chat_appearance()
-            for refresh in refreshers:
-                refresh()
-
-        def _open_input_settings():
-            try:
-                win.destroy()
-            except Exception:
-                pass
-            self._open_composer_customizer()
-
-        tk.Button(
-            foot, text="Reset", command=_reset_defaults,
-            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
-            font=("Segoe UI", 8, "bold"), padx=10, pady=5, cursor="hand2",
-        ).pack(side="left")
-        tk.Button(
-            foot, text="Input box…", command=_open_input_settings,
-            bg=col["input"], fg=col["pri"], relief="flat", borderwidth=0,
-            font=("Segoe UI", 8, "bold"), padx=10, pady=5, cursor="hand2",
-        ).pack(side="left", padx=(8, 0))
-        tk.Button(
-            foot, text="Done", command=win.destroy,
-            bg=col["pri"], fg=col["bg"], activebackground=col["acc"],
-            activeforeground=col["bg"], relief="flat", borderwidth=0,
-            font=("Segoe UI", 8, "bold"), padx=14, pady=5, cursor="hand2",
-        ).pack(side="right")
+        # Removed 2026-12-30 (user directive): the Conversation
+        # Customization panel is retired — fixed messenger-style bubbles
+        # are built in. No-op kept for stale references.
+        return None
 
     def _refresh_chat_status(self):
         """Show concise connection state separately from mic/mobile readiness details."""
@@ -7778,6 +7924,16 @@ class SonuAIUI:
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", tk.END)
         self.log_text.configure(state="disabled")
+        _at = getattr(self, "_action_text", None)
+        if _at is not None:
+            try:
+                _at.configure(state="normal")
+                _at.delete("1.0", tk.END)
+                _at.insert(tk.END, "No PC actions yet — actions Sonu takes on this computer will appear here.", "act_dim")
+                _at.configure(state="disabled")
+            except Exception:
+                pass
+        self._action_started = False
 
     # ── State management ─────────────────────────────────────────────────────
 
@@ -8942,6 +9098,52 @@ class SonuAIUI:
     def write_log(self, text: str):
         self._safe_ui(self._write_log, text)
 
+    # ── PC actions feed (separate from conversation, 2026-12-30) ──────────
+    _ACTION_EMOJI_PREFIXES = (
+        "\u25b6", "\u25b6\ufe0f", "\u2713", "\u2714", "\U0001f50c", "\U0001f6d1",
+        "\U0001f4e5", "\u23f3", "\U0001f50a", "\U0001f4f7", "\U0001f5a5\ufe0f",
+        "\U0001f310", "\U0001f50d", "\u26a1", "\U0001f680", "\U0001f4c2",
+        "\U0001f4f1", "\U0001f4bb", "\U0001f3b5", "\u25cf",
+    )
+
+    @classmethod
+    def _is_action_line(cls, s: str) -> bool:
+        t = str(s or "").strip()
+        if t.lower().startswith("sys:"):
+            t = t[4:].strip()
+        return any(t.startswith(p) for p in cls._ACTION_EMOJI_PREFIXES)
+
+    def write_action(self, text: str):
+        """Record a PC action in the actions feed above the conversation."""
+        self._safe_ui(self._emit_action_entry, str(text or ""))
+
+    def _emit_action_entry(self, raw_text: str):
+        s = str(raw_text or "").strip()
+        if not s:
+            return
+        if s.lower().startswith("sys:"):
+            s = s[4:].strip()
+        widget = getattr(self, "_action_text", None)
+        if widget is None:
+            return
+        try:
+            widget.configure(state="normal")
+            if not getattr(self, "_action_started", False):
+                widget.delete("1.0", tk.END)
+                self._action_started = True
+            widget.insert(tk.END, s + "\n", "act")
+            # Trim to the most recent ~60 action lines.
+            try:
+                lines = int(widget.index("end-1c").split(".")[0])
+                if lines > 60:
+                    widget.delete("1.0", f"{lines - 59}.0")
+            except Exception:
+                pass
+            widget.see(tk.END)
+            widget.configure(state="disabled")
+        except Exception:
+            pass
+
     def _write_log(self, text: str):
         self.typing_queue.append(text)
         if getattr(self, "_gpu_engine", None) is not None:
@@ -9071,6 +9273,12 @@ class SonuAIUI:
                 self._insert_rich_segments(body, "ai")
                 self.log_text.insert(tk.END, "\n\n", "ai")
                 return
+
+        # PC actions go to their own feed above the conversation — never
+        # mixed into the chat (2026-12-30 user directive).
+        if self._is_action_line(s):
+            self._emit_action_entry(s)
+            return
 
         self._ensure_clean_turn_break()
         if tl.startswith("err:") or "error" in tl or "failed" in tl:

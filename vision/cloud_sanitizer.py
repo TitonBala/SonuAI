@@ -97,10 +97,15 @@ def sanitize_image_for_cloud(
     except Exception:
         return None, "image_decoder_unavailable"
 
+    # The frame was received NOW; its embedded timestamp may come from a
+    # phone clock skewed minutes from this PC. The pipeline enforces its own
+    # 5s freshness window, so clamp very old (but caller-allowed) timestamps
+    # to receipt time instead of failing every mobile capture.
+    packet_ts = captured_at if age <= 4.0 else time.time()
     packet = FramePacket(
         frame=frame,
         sequence=next(_SEQUENCE),
-        timestamp=captured_at,
+        timestamp=packet_ts,
         source=source,
     )
     try:

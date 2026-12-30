@@ -575,7 +575,13 @@ def vision_generate(
                 age = time.time() - float(captured_at)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise PermissionError("Capture time could not be verified; no image was sent.") from exc
-            if age < -60.0 or age > 5.0:
+            # Mobile frames carry the PHONE's clock, which can skew minutes
+            # from the PC clock; the frame was still requested-and-received
+            # just now, so allow a wider window for phone sources.
+            _is_mobile_src = str(source or "").startswith("mobile_")
+            _max_age = 120.0 if _is_mobile_src else 5.0
+            _min_age = -300.0 if _is_mobile_src else -60.0
+            if age < _min_age or age > _max_age:
                 raise PermissionError("The captured image is stale; no image was sent.")
             _require_selected_visual_pin(
                 source=source,
@@ -586,8 +592,10 @@ def vision_generate(
                 enforce_source_pin=enforce_source_pin,
             )
 
-    # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
+    # 20s per attempt + key rotation + automatic 404/429/503/timeout model
     # fallback + Groq Vision failover. Import remains lazy for test/CLI startup.
+    # (The old 7.5s attempt timeout killed every vision call on slower
+    # networks/connections — user-initiated one-shots may take longer.)
     from google import genai          # ← kept inside vision_generate (test pin)
     import time
     seq = _expand_vision_model_chain(model, fallback_model)
@@ -598,7 +606,7 @@ def vision_generate(
             "No Gemini API keys configured — add one in config/api_keys.json")
     t_start = time.monotonic()
     for m in seq:
-        if (time.monotonic() - t_start) > 15.5:
+        if (time.monotonic() - t_start) > 45.0:
             break
         _check_egress_policy()
         for idx, k in enumerate(keys):
@@ -608,7 +616,7 @@ def vision_generate(
             try:
                 client = genai.Client(
                     api_key=k,
-                    http_options={"api_version": "v1beta", "timeout": 7500},
+                    http_options={"api_version": "v1beta", "timeout": 20000},
                 )
                 _check_egress_policy()
                 resp = client.models.generate_content(
