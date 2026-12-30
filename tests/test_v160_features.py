@@ -105,6 +105,10 @@ class ProjectsOpenRouterAndFreeLLMV160Test(unittest.TestCase):
             res = projects.ProjectRunner(p, transport=fake_transport).run()
             self.assertTrue(res["ok"])
             self.assertGreaterEqual(res["files_written"], 1)
+            self.assertEqual(Path(res["workspace"]).resolve(), Path(td).resolve())
+            self.assertTrue(res["acceptance"]["ok"])
+            self.assertEqual(res["files_written"], len(res["acceptance"]["verified_files"]))
+            self.assertTrue(projects.verify_project_build_artifacts(res)["ok"])
             self.assertTrue((Path(td) / "index.html").exists())
 
     def test_ui_project_run_does_not_check_missing_record_api_key(self):

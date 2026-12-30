@@ -14,6 +14,7 @@ import collections
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -413,6 +414,8 @@ localStorage.setItem("sonu_dev_id", DEV_ID);
 let micStream = null, micCtx = null, micRequested = false, micRequestGeneration = 0;
 let camStream = null, camTimer = null, spkActive = false, spkCtx = null;
 let speakerGeneration = 0, speakerAbortController = null;
+let replyAudioOptOut = localStorage.getItem("sonu_reply_audio_opt_out") === "true";
+let replyAudioAutoEnabled = false;
 const speakerSources = new Set();
 let audioStateSeq = Number(localStorage.getItem("sonu_audio_state_seq") || "0");
 if (!Number.isSafeInteger(audioStateSeq) || audioStateSeq < 0) audioStateSeq = 0;
@@ -530,6 +533,12 @@ async function toggleMic() {{
   micRequested = true;
   bumpAudioStateSeq();
   btn.classList.add("active");
+  // A mic-started conversation should return Sonu's voice to this phone by
+  // default; a deliberate speaker-button OFF is remembered and respected.
+  if (!replyAudioOptOut && !spkActive) {{
+    replyAudioAutoEnabled = true;
+    void toggleSpeaker(false);
+  }}
   void pairNow();
   try {{
     const stream = await navigator.mediaDevices.getUserMedia({{audio: {{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}}});
@@ -538,6 +547,7 @@ async function toggleMic() {{
       return;
     }}
     micStream = stream;
+    replyAudioAutoEnabled = false;
     micCtx = new (window.AudioContext || window.webkitAudioContext)({{sampleRate: 16000}});
     const src = micCtx.createMediaStreamSource(micStream);
     const proc = micCtx.createScriptProcessor(4096, 1, 1);
@@ -557,14 +567,23 @@ async function toggleMic() {{
       bumpAudioStateSeq();
       stopMicTracks();
       btn.classList.remove("active");
+      if (replyAudioAutoEnabled && !replyAudioOptOut && spkActive) {{
+        replyAudioAutoEnabled = false;
+        void toggleSpeaker(false);
+      }}
       void pairNow();
       document.getElementById("statusTxt").textContent = "Mic note: " + e.message;
     }}
   }}
 }}
 
-async function toggleSpeaker() {{
+async function toggleSpeaker(fromUser = true) {{
   spkActive = !spkActive;
+  if (fromUser) {{
+    replyAudioOptOut = !spkActive;
+    localStorage.setItem("sonu_reply_audio_opt_out", String(replyAudioOptOut));
+    replyAudioAutoEnabled = false;
+  }}
   const generation = ++speakerGeneration;
   if (speakerAbortController) {{ speakerAbortController.abort(); speakerAbortController = null; }}
   if (!spkActive) {{
@@ -576,7 +595,7 @@ async function toggleSpeaker() {{
     if (!spkCtx) spkCtx = new (window.AudioContext || window.webkitAudioContext)({{sampleRate: 24000}});
   }}
   document.getElementById("btnSpk").classList.toggle("active", spkActive);
-  void pairNow();
+  if (fromUser) void pairNow();
   while (spkActive && generation === speakerGeneration) {{
     const controller = new AbortController();
     speakerAbortController = controller;
@@ -2896,7 +2915,7 @@ class SonuMobileBridge:
 
             if sw > max_width:
                 nh = max(1, int(round(sh * (max_width / float(sw)))))
-                resample_op = getattr(getattr(Image, "Resampling", Image), "BILINEAR")
+                resample_op = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
                 img = img.resize((max_width, nh), resample_op)
             if img.mode != "RGB":
                 img = img.convert("RGB")
@@ -2928,10 +2947,23 @@ class SonuMobileBridge:
                 pyautogui.moveRel(dx, dy, _pause=False)
                 return {"ok": True, "action": cmd}
             if cmd in ("move_norm", "tap_norm") and pyautogui is not None:
+                coords = []
+                for key in ("nx", "ny"):
+                    raw_coord = body.get(key)
+                    if isinstance(raw_coord, bool) or raw_coord is None:
+                        return {"ok": False, "error": "Normalized pointer coordinates must include finite nx and ny values."}
+                    try:
+                        coord = float(raw_coord)
+                    except (TypeError, ValueError, OverflowError):
+                        return {"ok": False, "error": "Normalized pointer coordinates must include finite nx and ny values."}
+                    if not math.isfinite(coord):
+                        return {"ok": False, "error": "Normalized pointer coordinates must include finite nx and ny values."}
+                    coords.append(max(0.0, min(1.0, coord)))
                 sw, sh = pyautogui.size()
-                nx = max(0.0, min(1.0, float(body.get("nx") or 0.5)))
-                ny = max(0.0, min(1.0, float(body.get("ny") or 0.5)))
-                tx, ty = int(nx * (sw - 1)), int(ny * (sh - 1))
+                if int(sw) <= 0 or int(sh) <= 0:
+                    return {"ok": False, "error": "The PC display has no valid coordinate space."}
+                nx, ny = coords
+                tx, ty = int(round(nx * (int(sw) - 1))), int(round(ny * (int(sh) - 1)))
                 pyautogui.moveTo(tx, ty, _pause=False)
                 if cmd == "tap_norm":
                     btn = str(body.get("button") or "left").lower()

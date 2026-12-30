@@ -1,4 +1,4 @@
-"""Live visual-feed policy (privacy-safe defaults).
+"""Live visual-feed policy (explicitly selected sources only).
 
 Capture permission and cloud-transmission consent are separate settings. This
 module owns no capture worker or storage; it is the shared fail-closed check
@@ -11,7 +11,7 @@ FRAME_TIMEOUT_S = 6.0
 
 
 def screen_visible_from_profile(profile: dict | None) -> bool:
-    """Return the explicit screen-capture choice; missing/invalid means OFF."""
+    """Return screen permission; a fresh profile uses its ON default, malformed choices fail closed."""
     from core.privacy import is_enabled
 
     source = profile if isinstance(profile, dict) else {}

@@ -50,15 +50,12 @@ def _visual_consent(
     *,
     request_driven: bool = False,
 ) -> tuple[bool, tuple[str, ...]]:
-    """Check persistent capability consent or the cloud gate for an explicit one-shot request."""
+    """Check source permission and provider permission for this capture mode."""
     try:
-        from core.privacy import is_capability_enabled, is_enabled, missing_consents
-        if request_driven:
-            if is_enabled("cloud_vision"):
-                return True, ()
-            return False, ("Allow visual data to be sent to the configured AI provider",)
+        from core.privacy import missing_consents
         capability = "camera_vision" if str(angle or "").lower() == "camera" else "screen_process"
-        return is_capability_enabled(capability), missing_consents(capability)
+        missing = missing_consents(capability)
+        return not missing, missing
     except Exception:
         return False, ("privacy settings",)
 
@@ -299,7 +296,7 @@ def _capture_mobile_frame(
     if request_driven:
         allowed, missing = _visual_consent(kind, request_driven=True)
         if not allowed:
-            raise PermissionError("Cloud-vision consent is required: " + ", ".join(missing))
+            raise PermissionError("Required visual permissions are OFF: " + ", ".join(missing))
         bound_device = str(bridge.get_bound_device_id() or "").strip()
         if not bound_device or (expected_device and expected_device != bound_device):
             raise RuntimeError("The requested phone is not the authenticated bound device. No alternate device was used.")
@@ -348,7 +345,7 @@ def _capture_mobile_frame(
                     still_allowed, revoked = _visual_consent(kind, request_driven=True)
                     if not still_allowed:
                         raise PermissionError(
-                            "Cloud-vision consent changed during mobile capture: " + ", ".join(revoked)
+                            "Required visual permissions changed during mobile capture: " + ", ".join(revoked)
                         )
                 frame, meta = bridge.get_latest_frame(
                     max_age_sec=max_age_sec,
@@ -430,7 +427,7 @@ def _capture_screenshot(
 ):
     ok, missing = _visual_consent("screen", request_driven=request_driven)
     if not ok:
-        raise PermissionError("Cloud-vision consent required: " + ", ".join(missing))
+        raise PermissionError("Required visual permissions are OFF: " + ", ".join(missing))
     if source is None:
         source, selected_device, _ = _selected_visual_source(
             "screen", user_text, request_driven=request_driven
@@ -491,7 +488,7 @@ def _capture_camera(
 ):
     ok, missing = _visual_consent("camera", request_driven=request_driven)
     if not ok:
-        raise PermissionError("Cloud-vision consent required: " + ", ".join(missing))
+        raise PermissionError("Required visual permissions are OFF: " + ", ".join(missing))
     if source is None:
         source, selected_device, selected_index = _selected_visual_source(
             "camera", user_text, request_driven=request_driven
@@ -640,7 +637,7 @@ def _analyze_image_text(
     """
     ok, missing = _visual_consent(angle, request_driven=request_driven)
     if not ok:
-        return "Visual analysis was not sent because Cloud vision is OFF: " + ", ".join(missing)
+        return "Visual analysis was not sent because required Privacy permissions are OFF: " + ", ".join(missing)
     source = str(image_source or ("webcam" if angle == "camera" else "desktop"))
     if not _visual_pin_is_current(
         angle,
@@ -699,7 +696,7 @@ def _analyze_image_text(
     contents.append(prompt)
     ok, missing = _visual_consent(angle, request_driven=request_driven)
     if not ok:
-        return "Visual analysis was not sent because Cloud vision consent was revoked: " + ", ".join(missing)
+        return "Visual analysis was not sent because required Privacy permissions changed: " + ", ".join(missing)
     try:
         resp = vision_generate(
             model,
@@ -891,8 +888,8 @@ def screen_process(
     allowed, missing = _visual_consent(angle, request_driven=True)
     if not allowed:
         return (
-            "Visual data stays local because Cloud vision is OFF in Settings → Privacy. "
-            "No screen or camera was captured."
+            "Visual data stays local because required permissions are OFF in Settings → Privacy: "
+            + ", ".join(missing) + ". No screen or camera was captured."
         )
     print(f"[ScreenProcess] angle={angle!r}  text={user_text!r}")
     image_source, pinned_device, pinned_camera_index = _selected_visual_source(
@@ -930,7 +927,7 @@ def screen_process(
 
     allowed, missing = _visual_consent(angle, request_driven=True)
     if not allowed:
-        return "Visual analysis was blocked because Cloud vision consent changed during capture: " + ", ".join(missing)
+        return "Visual analysis was blocked because required Privacy permissions changed during capture: " + ", ".join(missing)
     image_source = str((capture_meta or {}).get("source") or image_source)
     image_device_id = str((capture_meta or {}).get("device_id") or pinned_device or "")
     capture_timestamp = (capture_meta or {}).get("timestamp")

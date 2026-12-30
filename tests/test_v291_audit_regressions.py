@@ -142,7 +142,7 @@ def test_project_manager_preserves_title_intro_and_task_in_build_payload(tmp_pat
 
     def _capture(project, **_kwargs):
         captured.append(dict(project))
-        return {"ok": True, "files_written": 0}
+        return {"ok": True, "started": True, "files_written": 0}
 
     monkeypatch.setattr(projects, "start_project_build", _capture)
     result = projects.project_manager_tool(

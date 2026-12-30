@@ -2211,35 +2211,33 @@ class SonuAILive:
         except Exception:
             prefs = {
                 "microphone": False, "screen": False, "camera": False,
-                "cloud_vision": False, "cloud_memory": False, "memory": False,
+                "cloud_vision": True, "cloud_project_documents": False,
+                "cloud_memory": False, "memory": False,
                 "pc_inventory": False, "notifications": False, "proactive": False,
             }
 
-        # Migrate legacy always-on visual opt-ins to request-driven one-shots.
-        # This prevents old hidden capture toggles from leaving a screen or
-        # camera stream enabled after those Privacy controls were removed.
+        # Migrate only the previous release's forced-OFF screen/camera
+        # permissions. Keep the separate live-source selection unchanged; this
+        # migration itself never opens a device or starts a capture worker.
         try:
             profile = up.get_profile()
-            if not profile.get("privacy_request_driven_vision_migrated"):
-                up.save_profile({
-                    "privacy_screen_visible": False,
-                    "privacy_camera_enabled": False,
-                    "privacy_request_driven_vision_migrated": True,
-                })
+            migration_key = "privacy_request_driven_capture_controls_v2"
+            if not profile.get(migration_key):
+                updates = {migration_key: True}
+                if profile.get("privacy_request_driven_vision_migrated") is True:
+                    if profile.get("privacy_screen_visible") is False:
+                        updates["privacy_screen_visible"] = True
+                    if profile.get("privacy_camera_enabled") is False:
+                        updates["privacy_camera_enabled"] = True
+                up.save_profile(updates)
                 persisted = up.get_profile()
-                if (
-                    persisted.get("privacy_request_driven_vision_migrated") is not True
-                    or persisted.get("privacy_screen_visible") is not False
-                    or persisted.get("privacy_camera_enabled") is not False
-                ):
-                    raise RuntimeError("visual capture revocation could not be persisted")
+                if persisted.get(migration_key) is not True:
+                    raise RuntimeError("request-only visual permission migration could not be persisted")
                 from core.privacy import clear_privacy_cache, privacy_snapshot
                 clear_privacy_cache()
                 prefs = privacy_snapshot()
         except Exception:
-            # A failed disk migration must not leave old hidden ON choices active
-            # for background workers. Request-driven one-shots still use the
-            # separate cloud-vision gate and Android permission prompt.
+            # A failed migration must not restore an old always-on visual feed.
             try:
                 from core.privacy import clear_privacy_cache, set_runtime_disabled
                 clear_privacy_cache()
@@ -3213,6 +3211,7 @@ class SonuAILive:
             return
         title = str(ev.get("title") or "Project").strip()
         ok = bool(ev.get("ok"))
+        charter_prepared = bool(ev.get("charter_prepared"))
         paused = bool(ev.get("paused"))
         canceled = bool(ev.get("canceled"))
         pending_step = str(ev.get("pending_step") or "").strip()
@@ -3222,6 +3221,28 @@ class SonuAILive:
         team = str(ev.get("team_name") or "Project Studio").strip()
         dur = float(ev.get("duration_s") or 0.0)
         err = str(ev.get("error") or "").strip()
+        if ok:
+            try:
+                import projects as _project_checks
+                post_check = _project_checks.verify_project_build_artifacts(
+                    {
+                        "ok": True,
+                        "files_written": files_n,
+                        "workspace": ws,
+                        "acceptance": ev.get("acceptance") or {},
+                    },
+                    workspace=ws,
+                )
+                ok = bool(post_check.get("ok"))
+                if ok:
+                    files_n = len(post_check.get("verified_files") or [])
+                else:
+                    pending_step = "artifact_verification"
+                    err = ", ".join(post_check.get("errors") or ["artifact_verification_failed"])
+            except Exception:
+                ok = False
+                pending_step = "artifact_verification"
+                err = "artifact_verification_unavailable"
 
         lang = "en"
         try:
@@ -3229,7 +3250,18 @@ class SonuAILive:
         except Exception:
             pass
 
-        if ok:
+        if charter_prepared:
+            revision = int(ev.get("charter_revision") or 0)
+            ui_msg = (
+                f"SYS: 📄 Project Charter draft v{revision} for '{title}' is ready for review. "
+                "No product build has started; approve the draft to continue."
+            )
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT CHARTER READY, NOT A BUILD]: Charter draft v{revision} for '{title}' "
+                "is ready for review. Tell the user clearly that no product agents ran and no finished deliverable exists yet; "
+                "they must approve the exact Charter revision before the build starts."
+            )
+        elif ok:
             if lang == "bn":
                 ui_msg = f"SYS: ✅ প্রজেক্ট সম্পন্ন হয়েছে: '{title}' ({files_n}টি ফাইল প্রস্তুত{f' · {entry}' if entry else ''}, সময়: {dur:.1f}s)"
             elif lang == "hi":
@@ -3268,10 +3300,11 @@ class SonuAILive:
                 "Tell the user it was canceled and is not being reported as completed."
             )
         else:
-            ui_msg = f"SYS: ⚠️ Project '{title}' stopped ({err[:90] or 'check Studio log'})."
+            issue = err[:120] or pending_step or "verification did not pass"
+            ui_msg = f"SYS: ⚠️ Project '{title}' is NOT verified as complete ({issue})."
             voice_prompt = (
-                f"[SYSTEM EVENT — PROJECT STATUS]: '{title}' encountered an issue ({err[:120] or 'incomplete'}). "
-                "Briefly let the user know in 1 short sentence and offer to retry or adjust."
+                f"[SYSTEM EVENT — PROJECT NOT VERIFIED]: '{title}' did not pass completion verification ({issue}). "
+                "Do not say the project is complete. Briefly tell the user what remains and offer to retry or inspect the workspace."
             )
 
         try:

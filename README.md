@@ -1,8 +1,8 @@
-# SonuAI v2.7.6
+# SonuAI v2.7.7
 
 SonuAI is a Windows desktop voice assistant with a Python source tree, optional Android companion, local automation tools, persistent memory, and computer-vision components. Live language-model features require a user-supplied provider key and may send the request content needed for that feature to the selected provider. Feature behavior depends on installed dependencies, operating-system permissions, and device support.
 
-**This repository is source code, not a validated V2.7.6 release.** The current implementation and its known acceptance gaps are documented in [`docs/SONUAI_V2.7.6_STATUS.md`](docs/SONUAI_V2.7.6_STATUS.md). Do not treat architecture diagrams or source comments as proof that a feature has passed runtime testing.
+**This repository is source code, not a validated v2.7.7 production release.** The v2.7.6 audit and status documents are historical baselines, not proof that this version passed runtime or device acceptance. Do not treat architecture diagrams or source comments as proof that a feature has passed testing.
 
 ## Quick start (Windows)
 
@@ -34,7 +34,7 @@ For the broader suite, install the project’s development/test dependencies and
 
 ## Privacy and data handling
 
-Windows secret fields use user-scoped DPAPI through the keyring. On POSIX development systems, application data directories are restricted to the current user; secret values are not encrypted there by DPAPI. Legacy data migration copies and verifies files without deleting the source. Camera, screen, microphone, wake-word, notification, cloud-caption, and cloud-memory defaults are opt-in. Memory capture and provider processing are separate controls: memory facts/search stay local unless the dedicated cloud-memory setting is enabled. Explicit forget/clear invalidates pre-delete rolling snapshots before changing SQLite so an older recovery copy cannot restore the deleted fact; creation of a new post-delete snapshot is best-effort. The lifelong-memory vault location, scheduled retention, at-rest encryption, physical secure erasure, and uninstall deletion policy still need explicit decisions. No new always-on capture behavior is claimed as complete.
+Windows secret fields use user-scoped DPAPI through the keyring. On POSIX development systems, application data directories are restricted to the current user; secret values are not encrypted there by DPAPI. Legacy data migration copies and verifies files without deleting the source. On a fresh profile, microphone, screen, camera, and cloud-vision permissions are ON, but screen/camera capture still requires an explicit inspection request or Live Screen action; Android also enforces its own prompts. Project-document cloud processing, cloud memory, automatic memory, PC inventory, notifications, and proactive behavior remain OFF by default. Explicit saved OFF choices are preserved. Memory capture and provider processing are separate controls: memory facts/search stay local unless the dedicated cloud-memory setting is enabled. Explicit forget/clear invalidates pre-delete rolling snapshots before changing SQLite so an older recovery copy cannot restore the deleted fact; creation of a new post-delete snapshot is best-effort. The lifelong-memory vault location, scheduled retention, at-rest encryption, physical secure erasure, and uninstall deletion policy still need explicit decisions. No new always-on capture behavior is claimed as complete.
 
 ## License
 

@@ -1,5 +1,5 @@
 ; ============================================================
-;  LEGACY ALTERNATIVE — the V2.7.6 release packaging workflow is NSIS/MUI2
+;  LEGACY ALTERNATIVE — the V2.7.7 release packaging workflow is NSIS/MUI2
 ;  (sonu_installer.nsi + build_installer.cmd). This Inno Setup script is kept
 ;  for historical compatibility and is not the primary installer.
 ;  SonuAI.iss — Inno Setup script for the Sonu AI installer
@@ -16,7 +16,7 @@
 ; ============================================================
 
 #define MyAppName "Sonu AI"
-#define MyAppVersion "2.7.6"
+#define MyAppVersion "2.7.7"
 #define MyAppPublisher "Sonu AI Project"
 #define MyAppURL "https://github.com/TitonBala/SonuAI"
 #define MyAppExeName "SonuAI.exe"

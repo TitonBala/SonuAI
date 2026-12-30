@@ -164,11 +164,11 @@ def grab_shared_vision_frame(
 
 
 def _capture_permission_ok(*, request_driven: bool = False) -> bool:
-    """Persistent webcam work needs camera opt-in; one-shots still need cloud opt-in."""
+    """Persistent webcam work needs camera permission; one-shots need it plus cloud vision."""
     try:
         from core.privacy import is_enabled
         if request_driven:
-            return bool(is_enabled("cloud_vision"))
+            return bool(is_enabled("camera") and is_enabled("cloud_vision"))
         return bool(is_enabled("camera"))
     except Exception:
         return False
@@ -263,13 +263,13 @@ def capture_verified_frame(
 ) -> Any:
     """Capture one fresh BGR frame from the pinned webcam.
 
-    Persistent captures require the camera opt-in. A direct one-shot request
-    requires cloud-vision consent instead. Optional return flags preserve old
+    Persistent captures require the camera permission. A direct one-shot
+    request requires camera and cloud-vision permissions. Optional return flags preserve old
     call shapes while allowing the request path to pin the actual webcam index.
     """
     if not _capture_permission_ok(request_driven=request_driven):
         if request_driven:
-            raise PermissionError("Cloud vision consent is required for a requested webcam capture.")
+            raise PermissionError("Camera and cloud-vision permissions are required for a requested webcam capture.")
         raise PermissionError("Camera capture is disabled in Privacy settings.")
     if preferred_index is None:
         preferred_index = load_saved_camera_index()

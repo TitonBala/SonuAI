@@ -5907,6 +5907,26 @@ def start_project_build(
                     on_stage=_on_stage,
                 )
                 res = runner.run()
+                if res.get("ok") is True:
+                    artifact_check = verify_project_build_artifacts(res)
+                    if artifact_check.get("ok"):
+                        res["verified_artifacts"] = list(artifact_check.get("verified_files") or [])
+                    else:
+                        failed_checks = list(artifact_check.get("errors") or ["artifact_verification_failed"])
+                        res["ok"] = False
+                        res["pending_step"] = "artifact_verification"
+                        res["error"] = "Post-build deliverables could not be reverified on disk: " + ", ".join(failed_checks[:5])
+                        acceptance = res.get("acceptance")
+                        if isinstance(acceptance, dict):
+                            acceptance["ok"] = False
+                            acceptance_errors = acceptance.get("errors")
+                            if not isinstance(acceptance_errors, list):
+                                acceptance_errors = []
+                                acceptance["errors"] = acceptance_errors
+                            acceptance_errors.extend(
+                                error for error in failed_checks if error not in acceptance_errors
+                            )
+                        res["verified_artifacts"] = []
                 fin_str = time.strftime("%Y-%m-%d %H:%M:%S")
                 dur_s = round(time.perf_counter() - t_pass, 2)
                 if ui is not None and hasattr(ui, "record_job_duration"):
@@ -5937,7 +5957,8 @@ def start_project_build(
                             f"Paused at {fail_step} ({dur_s:.1f}s)" if res.get("paused")
                             else f"Canceled at {fail_step} ({dur_s:.1f}s)" if res.get("canceled")
                             else f"Built by {built_by_lbl} ({res.get('files_written', 0)} files · "
-                            f"{res.get('app_type') or 'app'} · {dur_s:.1f}s)"
+                            f"{res.get('app_type') or 'app'} · {dur_s:.1f}s)" if res.get("ok")
+                            else f"Build not verified at {fail_step or 'acceptance'} ({dur_s:.1f}s)"
                         ),
                         "entry_point": str(res.get("entry_point") or ""),
                         "app_type": str(res.get("app_type") or ""),
@@ -6001,6 +6022,21 @@ def start_project_build(
                     path=path,
                 )
         finally:
+            if res.get("charter_preparation_only"):
+                draft_ready = bool(res.get("charter_prepared"))
+                update_project_fields(
+                    pid,
+                    {
+                        "last_status": "stopped",
+                        "last_mode": (
+                            f"Charter draft v{res.get('charter_revision') or 0} ready; product build awaits approval"
+                            if draft_ready else "Charter preparation did not finish"
+                        ),
+                        "pending_step": "charter_approval" if draft_ready else str(res.get("pending_step") or "charter_preparation"),
+                        "checkpoint_updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
+                    path=path,
+                )
             if res.get("paused") or res.get("canceled"):
                 state_label = "paused" if res.get("paused") else "canceled"
                 update_project_fields(
@@ -6030,28 +6066,68 @@ def start_project_build(
             # Notify Main Sonu whenever a background project/image/video/code build finishes!
             if not wait:
                 total_dur = round(time.perf_counter() - t_build_start, 2)
-                _fire_project_completion_event({
-                    "project_id": pid,
-                    "title": str(active_proj.get("title") or p_norm["title"]),
-                    "ok": bool(res.get("ok")),
-                    "files_written": int(res.get("files_written") or 0),
-                    "entry_point": str(res.get("entry_point") or ""),
-                    "app_type": str(res.get("app_type") or ""),
-                    "workspace": str(active_proj.get("workspace") or p_norm.get("workspace") or ""),
-                    "team_name": built_by_lbl,
-                    "duration_s": total_dur,
-                    "paused": bool(res.get("paused")),
-                    "canceled": bool(res.get("canceled")),
-                    "pending_step": str(res.get("pending_step") or ""),
-                    "error": str(res.get("error") or ""),
-                })
+                event_workspace = str(
+                    res.get("workspace")
+                    or active_proj.get("workspace")
+                    or p_norm.get("workspace")
+                    or ""
+                )
+                if res.get("charter_preparation_only"):
+                    _fire_project_completion_event({
+                        "project_id": pid,
+                        "title": str(active_proj.get("title") or p_norm["title"]),
+                        "ok": False,
+                        "charter_prepared": bool(res.get("charter_prepared")),
+                        "charter_revision": int(res.get("charter_revision") or 0),
+                        "files_written": 0,
+                        "workspace": event_workspace,
+                        "team_name": built_by_lbl,
+                        "duration_s": total_dur,
+                        "pending_step": "charter_approval" if res.get("charter_prepared") else str(res.get("pending_step") or "charter_preparation"),
+                        "error": str(res.get("error") or ""),
+                    })
+                else:
+                    artifact_check = verify_project_build_artifacts(res, workspace=event_workspace)
+                    if res.get("ok") and not artifact_check.get("ok"):
+                        update_project_fields(
+                            pid,
+                            {
+                                "last_status": "stopped",
+                                "last_mode": "Post-build artifact verification failed",
+                                "pending_step": "artifact_verification",
+                                "checkpoint_updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            },
+                            path=path,
+                        )
+                    _fire_project_completion_event({
+                        "project_id": pid,
+                        "title": str(active_proj.get("title") or p_norm["title"]),
+                        "ok": bool(res.get("ok") and artifact_check.get("ok")),
+                        "files_written": len(artifact_check.get("verified_files") or []),
+                        "verified_artifacts": list(artifact_check.get("verified_files") or []),
+                        "acceptance": dict(res.get("acceptance") or {}),
+                        "entry_point": str(res.get("entry_point") or ""),
+                        "app_type": str(res.get("app_type") or ""),
+                        "workspace": event_workspace,
+                        "team_name": built_by_lbl,
+                        "duration_s": total_dur,
+                        "paused": bool(res.get("paused")),
+                        "canceled": bool(res.get("canceled")),
+                        "pending_step": str(res.get("pending_step") or ("" if artifact_check.get("ok") else "artifact_verification")),
+                        "error": str(res.get("error") or ", ".join(artifact_check.get("errors") or [])),
+                    })
 
     t = threading.Thread(target=_worker, daemon=True, name=f"Sonu6Agent-{pid[:16]}")
     t.start()
     if wait:
         t.join()
         return {"ok": bool(holder.get("result", {}).get("ok")), "project": p_norm, "result": holder.get("result", {})}
-    return {"ok": True, "started": True, "project": p_norm}
+    return {
+        "ok": True,
+        "started": True,
+        "charter_preparation_only": bool(charter_prepare_only),
+        "project": p_norm,
+    }
 
 
 def launch_project_app(proj_or_id: dict | str, ui=None, path: Path = None) -> tuple[bool, str]:
@@ -6584,18 +6660,152 @@ def create_companion_app_for_project(
 
     if auto_build:
         b_res = start_project_build(created, ui=ui, path=path, wait=wait)
+        if b_res.get("clarification_required"):
+            return created, str(b_res.get("clarification") or "Project clarification is required before work can start.")
+        if b_res.get("charter_approval_required"):
+            return created, (
+                f"Companion {kind_badge} '{base_title}' is saved, but product work is blocked until "
+                f"Project Charter revision {b_res.get('charter_revision')} is reviewed and approved."
+            )
         if wait:
             r_in = b_res.get("result") or {}
-            return created, (
-                f"Built companion {kind_badge} '{base_title}' via 6-Agent Team — "
-                f"{r_in.get('files_written', 0)} file(s) ready in {ws}."
+            if r_in.get("charter_preparation_only"):
+                if r_in.get("charter_prepared"):
+                    return created, (
+                        f"Charter draft v{r_in.get('charter_revision')} for '{base_title}' is ready in {ws}. "
+                        "No companion app build has run; approve the draft to start product work."
+                    )
+                return created, (
+                    f"Charter preparation for '{base_title}' did not finish: "
+                    f"{str(r_in.get('error') or 'check the project log')[:220]}"
+                )
+            return created, format_project_build_result(
+                r_in, title=base_title, workspace=ws, team="6-Agent Team"
             )
+        if b_res.get("charter_preparation_only"):
+            return created, (
+                f"Started Charter preparation for companion {kind_badge} '{base_title}' in {ws}. "
+                "No product agents or app build have started; review and approve the exact draft when ready."
+            )
+        if b_res.get("already_running"):
+            return created, f"A project build is already running for '{base_title}'; no duplicate build was started."
+        if not b_res.get("started"):
+            return created, f"Created '{base_title}', but the companion app build did not start. Check the project status before retrying."
         return created, (
             f"Created {kind_badge} '{base_title}'"
             + (f" matched to '{source_proj['title']}'" if source_proj else "")
-            + f" and started the 6-Agent Team (1/6 Planner → 6/6 Reporter) in {ws}!"
+            + f" and started the 6-Agent Team in {ws}. Completion will be reported only after artifact verification."
         )
     return created, f"Created {kind_badge} '{base_title}' in {ws}."
+
+
+def verify_project_build_artifacts(result: dict, *, workspace: str | Path | None = None) -> dict:
+    """Recheck the exact accepted deliverables on disk before claiming completion.
+
+    This is a presentation-boundary check in addition to ProjectRunner's build
+    gate: the result, acceptance record, reported count, safe workspace paths,
+    and current files on disk must all agree.
+    """
+    data = result if isinstance(result, dict) else {}
+    acceptance = data.get("acceptance") if isinstance(data.get("acceptance"), dict) else {}
+    root_arg = workspace or data.get("workspace") or ""
+    errors: list[str] = []
+    existing: list[str] = []
+    if data.get("ok") is not True:
+        errors.append("build_result_not_successful")
+    if acceptance.get("ok") is not True:
+        errors.extend(str(item) for item in (acceptance.get("errors") or []) if str(item).strip())
+        if not acceptance.get("errors"):
+            errors.append("contract_acceptance_missing_or_failed")
+
+    raw_files = acceptance.get("verified_files")
+    if not isinstance(raw_files, list) or not raw_files:
+        errors.append("no_verified_artifacts_recorded")
+        raw_files = []
+    try:
+        root = Path(str(root_arg)).expanduser().resolve(strict=True)
+        if not root.is_dir():
+            raise NotADirectoryError("workspace is not a directory")
+    except Exception:
+        root = None
+        errors.append("workspace_unavailable")
+
+    if root is not None:
+        for raw in raw_files[:200]:
+            rel = str(raw or "").replace("\\", "/").strip()
+            rel_posix = PurePosixPath(rel)
+            rel_windows = PureWindowsPath(rel)
+            if (
+                not rel or rel_posix.is_absolute() or rel_windows.is_absolute()
+                or rel_windows.drive or ".." in rel_posix.parts
+            ):
+                errors.append("unsafe_artifact_path")
+                continue
+            target = root
+            safe = True
+            for part in rel_posix.parts:
+                target = target / part
+                try:
+                    if target.is_symlink():
+                        safe = False
+                        break
+                except OSError:
+                    safe = False
+                    break
+            if not safe:
+                errors.append("artifact_path_is_symlink")
+                continue
+            try:
+                resolved = target.resolve(strict=True)
+                resolved.relative_to(root)
+                if not resolved.is_file() or resolved.stat().st_size < 16:
+                    errors.append("artifact_missing_or_empty")
+                    continue
+            except Exception:
+                errors.append("artifact_missing_or_outside_workspace")
+                continue
+            rel_clean = resolved.relative_to(root).as_posix()
+            if rel_clean not in existing:
+                existing.append(rel_clean)
+
+    try:
+        reported_count = int(data.get("files_written") or 0)
+    except (TypeError, ValueError, OverflowError):
+        reported_count = -1
+    if reported_count != len(raw_files):
+        errors.append("reported_artifact_count_mismatch")
+    if len(existing) != len(raw_files):
+        errors.append("on_disk_artifact_count_mismatch")
+
+    # Keep this report stable and concise even when an upstream result repeats
+    # the same failed check many times.
+    errors = list(dict.fromkeys(errors))
+    return {
+        "ok": not errors and bool(existing),
+        "verified_files": existing if not errors else [],
+        "existing_files": existing,
+        "errors": errors,
+    }
+
+
+def format_project_build_result(result: dict, *, title: str, workspace: str, team: str) -> str:
+    """Describe only a post-build result whose accepted files still exist."""
+    data = result if isinstance(result, dict) else {}
+    checked = verify_project_build_artifacts(data, workspace=workspace)
+    if checked["ok"]:
+        files = checked["verified_files"]
+        return (
+            f"{team} completed '{title}' — {len(files)} deliverable(s) passed acceptance "
+            f"and were rechecked on disk in {workspace}."
+        )
+    fail_items = checked.get("errors") or ["verification_result_unavailable"]
+    detail = ", ".join(str(item)[:100] for item in fail_items[:5])
+    found = len(checked.get("existing_files") or [])
+    return (
+        f"{team} ran for '{title}', but the work is NOT verified as complete "
+        f"({found} listed file(s) currently exist; checks: {detail}). "
+        f"No completion is claimed. Workspace: {workspace}."
+    )
 
 
 def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = None) -> str:
@@ -7000,21 +7210,31 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
                 )
             if wait_flag:
                 r_inner = b_res.get("result") or {}
-                if r_inner.get("charter_preparation_only") and r_inner.get("charter_prepared"):
+                if r_inner.get("charter_preparation_only"):
+                    if r_inner.get("charter_prepared"):
+                        return (
+                            f"Project Charter draft v{r_inner.get('charter_revision')} is ready for review in {ws}. "
+                            "No product agents or build were started; approve that exact revision before continuing."
+                        )
                     return (
-                        f"Project Charter draft v{r_inner.get('charter_revision')} is ready for review in {ws}. "
-                        "No product agents or build were started; approve that exact revision before continuing."
+                        f"Project Charter preparation did not finish for '{title}': "
+                        f"{str(r_inner.get('error') or 'check the project log')[:220]}"
                     )
                 if r_inner.get("clarification_required"):
                     return str(r_inner.get("error") or "Please clarify the primary project deliverable type.")
-                return (
-                    f"{_agent_label} completed project '{title}' — "
-                    f"{r_inner.get('files_written', 0)} file(s) built & verified in {ws} "
-                    f"(deliverable: {r_inner.get('entry_point') or 'ready'}, auto-published: NEVER)."
+                return format_project_build_result(
+                    r_inner, title=title, workspace=ws, team=_agent_label
                 )
+            if b_res.get("charter_preparation_only"):
+                return (
+                    f"Started Project Charter preparation for '{title}' in {ws}. "
+                    "No product agents or project build have started; review and approve the exact draft when ready."
+                )
+            if not b_res.get("started"):
+                return f"Project '{title}' was saved, but {_agent_label} did not start. Check the project status before retrying."
             return (
                 f"Dispatched {_agent_label} exclusively on '{title}' in {ws} "
-                f"(Strict Domain Isolation · Zero Auto-Publish). Live Green Pulse active!"
+                "(Strict Domain Isolation · Zero Auto-Publish). Completion will be reported only after artifact verification."
             )
 
         return f"Project '{title}' created in left sidebar (workspace: {ws})."
@@ -7187,20 +7407,31 @@ def project_manager_tool(parameters: dict, ui=None, ui_ref=None, path: Path = No
             )
         if wait_flag:
             r_inner = b_res.get("result") or {}
-            if r_inner.get("charter_preparation_only") and r_inner.get("charter_prepared"):
+            if r_inner.get("charter_preparation_only"):
+                if r_inner.get("charter_prepared"):
+                    return (
+                        f"Project Charter draft v{r_inner.get('charter_revision')} is ready for review in {proj['workspace']}. "
+                        "No product agents or build were started; approve that exact revision before continuing."
+                    )
                 return (
-                    f"Project Charter draft v{r_inner.get('charter_revision')} is ready for review in {proj['workspace']}. "
-                    "No product agents or build were started; approve that exact revision before continuing."
+                    f"Project Charter preparation did not finish for '{proj['title']}': "
+                    f"{str(r_inner.get('error') or 'check the project log')[:220]}"
                 )
             if r_inner.get("clarification_required"):
                 return str(r_inner.get("error") or "Please clarify the primary project deliverable type.")
-            return (
-                f"{team_lbl_b} finished '{proj['title']}' — "
-                f"{r_inner.get('files_written', 0)} file(s) built & verified in {proj['workspace']}."
+            return format_project_build_result(
+                r_inner, title=proj['title'], workspace=proj['workspace'], team=team_lbl_b
             )
+        if b_res.get("charter_preparation_only"):
+            return (
+                f"Started Project Charter preparation for '{proj['title']}' in {proj['workspace']}. "
+                "No product agents or build have started; review and approve the exact draft when ready."
+            )
+        if not b_res.get("started"):
+            return f"Project '{proj['title']}' was saved, but {team_lbl_b} did not start. Check project status before retrying."
         return (
             f"Dispatched {team_lbl_b} exclusively for '{proj['title']}' "
-            f"in {proj['workspace']} (Strict Domain Isolation · Green Pulse active)."
+            f"in {proj['workspace']} (Strict Domain Isolation). Completion will be reported only after artifact verification."
         )
 
     if action in ("run_app", "launch", "launch_app", "open_app"):

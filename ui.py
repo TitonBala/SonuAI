@@ -4976,14 +4976,14 @@ class SonuAIUI:
             side="right")
 
     def _build_settings_privacy_tab(self, body):
-        """Separate, opt-in capture/collection controls and a concise live status view."""
+        """Visible, revocable permissions with explicit-request capture and live status."""
         col = self.col
         body.columnconfigure(0, weight=1, uniform="privacy-col")
         body.columnconfigure(1, weight=1, uniform="privacy-col")
         body.rowconfigure(1, weight=1)
         tk.Label(
             body,
-            text="Privacy controls · capture and collection are OFF unless you opt in",
+            text="Privacy controls · essential permissions ready, always visible and revocable",
             bg=col["bg"], fg=col["acc2"], font=("Consolas", 10, "bold"),
             anchor="w",
         ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(6, 5))
@@ -5021,12 +5021,16 @@ class SonuAIUI:
                 font=("Segoe UI", 9), wraplength=355, justify="left", anchor="w",
             ).pack(fill="x", padx=(22, 0), pady=(0, 1))
 
-        capture = _section(left, "Device capture")
+        capture = _section(left, "Device permissions")
         _toggle(capture, "microphone",
-                "Used for live voice input, the optional local wake-word listener, and local voice identity when requested.")
+                "Enables live voice input while Agent is ON. Turn it off to stop listening; Android and Windows system permissions still apply.")
+        _toggle(capture, "screen",
+                "Allows screen capture only after you explicitly request an inspection or turn on Live Screen.")
+        _toggle(capture, "camera",
+                "Allows camera capture only after you explicitly request an inspection. No background camera feed is started by this permission.")
         tk.Label(
             capture,
-            text="Screen and camera are accessed only when you explicitly ask Sonu to inspect them. Paired-phone capture still requires the Android screen-share or camera permission flow. Cloud vision remains separately controlled below.",
+            text="A permission does not start screen/camera capture by itself. Paired-phone capture also needs Android's own Screen Share or camera prompt. Cloud vision is a separate permission for sending an image to the AI provider.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=360, justify="left",
         ).pack(anchor="w", padx=12, pady=(2, 6))
@@ -5041,16 +5045,16 @@ class SonuAIUI:
 
         transmission = _section(right, "Cloud processing and proactive behavior")
         _toggle(transmission, "cloud_vision",
-                "Allows screen/camera images to be sent to the configured AI provider for visual analysis.")
+                "Allows an image from a user-requested inspection or Live Screen to be sent for AI analysis.")
         _toggle(transmission, "cloud_project_documents",
-                "Separate, default-OFF approval for attached project PDF/DOCX/reference contents to enter Project Studio provider prompts. Local PDF extraction remains on-device; disabling this blocks project builds that need those attachments.")
+                "OFF by default. Allows attached project documents to enter provider prompts while enabled; turn it off when finished. No background document scanning.")
         _toggle(transmission, "cloud_memory",
                 "Allows saved facts, mobile observations, and selected conversation text to enter provider prompts or be sent for automatic extraction/semantic embeddings. OFF keeps persistent memory local and blocks cloud-assisted recall; separate from image consent.")
         _toggle(transmission, "proactive",
                 "Allows Sonu to surface collected notifications during an active, recent conversation. Requires notification collection.")
         tk.Label(
             transmission,
-            text="Voice chat sends audio only after microphone opt-in. Cloud vision gates captured or uploaded source images. Prompt-only image generation remains available on explicit request; only its text prompt is sent to the configured image provider.",
+            text="Project attachment text is sent only if Project documents consent is ON and you run the project. It stays OFF by default. Image analysis and saved-memory processing have separate controls.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=375, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 7))
@@ -5095,26 +5099,27 @@ class SonuAIUI:
                     mobile = "connected"
             except Exception:
                 pass
+            if mobile == "not connected":
+                try:
+                    snap = get_mobile_bridge().get_status_snapshot()
+                    if int(snap.get("paired_count") or 0) > 0:
+                        mobile = "paired · waiting for activity"
+                    else:
+                        mobile = "not paired"
+                except Exception:
+                    pass
             onoff = lambda key: "ON" if prefs.get(key, False) else "OFF"
-            vision_line = "Visual source status unavailable; no devices were probed."
+            vision_line = "Vision readiness unavailable; this status check did not capture."
             try:
-                from core.vision.diagnostics import vision_status_snapshot
-                visual = vision_status_snapshot()
-                screen_v = visual.get("screen", {})
-                camera_v = visual.get("camera", {})
-                screen_name = str(screen_v.get("source_name") or "unknown")
-                camera_name = str(camera_v.get("source_name") or "unknown")
-                vision_line = (
-                    f"Vision: {screen_name} ({screen_v.get('state', 'unknown')}) · "
-                    f"{camera_name} ({camera_v.get('state', 'unknown')}) · "
-                    f"live feed {visual.get('live_source', 'off')} · no capture started."
-                )
+                from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+                vision_line = format_vision_status(vision_status_snapshot())
             except Exception:
                 pass
             text = (
                 f"Agent {agent} · session {session} · mobile bridge {mobile}\n"
-                f"Mic {onoff('microphone')} · screen/camera on explicit request · cloud vision {onoff('cloud_vision')} · project docs {onoff('cloud_project_documents')} · cloud memory {onoff('cloud_memory')}\n"
-                f"Auto-memory {onoff('memory')} · PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}\n"
+                f"Mic {onoff('microphone')} · screen {onoff('screen')} (request only) · camera {onoff('camera')} (request only)\n"
+                f"Cloud vision {onoff('cloud_vision')} · project docs {onoff('cloud_project_documents')} · cloud memory {onoff('cloud_memory')} · auto-memory {onoff('memory')}\n"
+                f"PC inventory {onoff('pc_inventory')} · notifications {onoff('notifications')} · proactive {onoff('proactive')}\n"
                 f"{vision_line}"
             )
             label.configure(text=text)

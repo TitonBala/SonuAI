@@ -1,4 +1,4 @@
-"""Regression coverage for opt-in privacy boundaries introduced in V2.7.6."""
+"""Regression coverage for privacy boundaries and visual input policy."""
 from __future__ import annotations
 
 import base64
@@ -18,10 +18,10 @@ def test_privacy_choices_and_frame_sources_fail_closed():
     )
 
     assert privacy_snapshot({}) == {
-        "microphone": False,
-        "screen": False,
-        "camera": False,
-        "cloud_vision": False,
+        "microphone": True,
+        "screen": True,
+        "camera": True,
+        "cloud_vision": True,
         "cloud_project_documents": False,
         "cloud_memory": False,
         "memory": False,
@@ -31,8 +31,8 @@ def test_privacy_choices_and_frame_sources_fail_closed():
     }
     assert not is_enabled("screen", {"privacy_screen_visible": "maybe"})
     assert is_enabled("screen", {"privacy_screen_visible": True})
-    assert missing_consents("screen_process", {})
-    assert not is_capability_enabled("screen_process", {})
+    assert missing_consents("screen_process", {"privacy_cloud_vision_enabled": False})
+    assert is_capability_enabled("screen_process", {})
     camera_profile = {
         "privacy_camera_enabled": True,
         "privacy_cloud_vision_enabled": False,
@@ -46,14 +46,22 @@ def test_privacy_choices_and_frame_sources_fail_closed():
     assert not is_capability_enabled("cloud_memory_embeddings", {})
     assert missing_consents("pc_inventory", {})
     assert not is_capability_enabled("pc_inventory", {})
-    assert missing_consents("voice_identity", {})
-    assert missing_consents("app_qr_capture", {})
+    assert not is_capability_enabled("project_document_processing", {})
+    assert is_capability_enabled(
+        "project_document_processing",
+        {"privacy_cloud_project_documents_enabled": True},
+    )
+    assert not is_capability_enabled("unregistered_capability", {})
+    assert not is_capability_enabled("screen", {"privacy_screen_visible": False})
+    assert is_capability_enabled("screen", {})
+    assert is_capability_enabled("voice_identity", {})
+    assert is_capability_enabled("app_qr_capture", {})
     assert frame_source_control("mobile_screen") == "screen"
     assert frame_source_control("mobile_camera") == "camera"
     assert frame_source_control("unknown-feed") is None
 
 
-def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
+def test_fresh_profile_privacy_defaults_and_saved_choices_survive(
     tmp_path, monkeypatch
 ):
     import user_profile
@@ -62,12 +70,18 @@ def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
     monkeypatch.setattr(user_profile, "PROFILE_PATH", profile_path)
     fresh = user_profile.get_profile()
     assert all(
-        fresh[key] is False
+        fresh[key] is True
         for key in (
             "privacy_microphone_enabled",
             "privacy_screen_visible",
             "privacy_camera_enabled",
             "privacy_cloud_vision_enabled",
+        )
+    )
+    assert all(
+        fresh[key] is False
+        for key in (
+            "privacy_cloud_project_documents_enabled",
             "privacy_cloud_memory_enabled",
             "privacy_memory_capture_enabled",
             "privacy_pc_inventory_enabled",
@@ -88,8 +102,9 @@ def test_fresh_profile_capture_defaults_are_off_and_saved_choices_survive(
     assert saved["privacy_microphone_enabled"] is True
     assert saved["privacy_screen_visible"] is False
     assert saved["privacy_memory_capture_enabled"] is True
-    assert saved["privacy_camera_enabled"] is False
+    assert saved["privacy_camera_enabled"] is True
     assert saved["privacy_cloud_memory_enabled"] is False
+    assert saved["privacy_cloud_project_documents_enabled"] is False
 
 
 def test_live_visual_feed_requires_source_and_cloud_opt_in():
@@ -147,7 +162,11 @@ def test_mobile_screen_read_requires_cloud_vision_before_returning_provider_cont
     from actions import mobile_control as action
     from core import privacy
 
-    monkeypatch.setattr(privacy, "is_enabled", lambda control: control == "screen")
+    monkeypatch.setattr(
+        privacy,
+        "missing_consents",
+        lambda capability: ("cloud vision is disabled",) if capability == "screen_process" else (),
+    )
     monkeypatch.setattr(
         action,
         "get_mobile_bridge",

@@ -191,9 +191,98 @@ def test_vision_diagnostics_are_metadata_only_and_explain_phone_setup():
     assert snapshot["capture_started"] is False
     assert snapshot["provider_contacted"] is False
     assert "Screen Share" in report
-    assert "Sonu Mobile Connect" in report
-    assert "Optional background/live feed: off" in report
+    assert "Paired phone: connected (1 active device(s))" in report
+    assert "Background AI feed setting: off" in report
+    assert "no fresh frame; Android OS access has not been confirmed" in report
     assert "phone-1" not in report
+
+
+def test_vision_status_distinguishes_active_android_capture_from_permission_only():
+    from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+
+    class ActivePhoneBridge:
+        def get_status_snapshot(self):
+            return {
+                "connected": True,
+                "active_count": 1,
+                "primary_device": {"screen_sharing": True, "camera_facing": "off"},
+            }
+
+        def get_latest_frame_status(self, *, source, **_kwargs):
+            if source == "mobile_screen":
+                return {"state": "fresh", "age_seconds": 0.3}
+            return {"state": "unavailable", "age_seconds": None}
+
+    profile = {
+        "privacy_screen_visible": True,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+        "vision_live_source": "off",
+    }
+    snapshot = vision_status_snapshot(profile=profile, bridge=ActivePhoneBridge())
+    report = format_vision_status(snapshot)
+    assert snapshot["status_query_started_capture"] is False
+    assert snapshot["mobile"]["screen_capture_active"] is True
+    assert "Android OS capture is active; a fresh frame is available (0.3s old)" in report
+
+
+def test_vision_status_reports_android_capture_without_reading_frames_when_sonu_permission_is_off():
+    from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+
+    class ActiveScreenBridge:
+        def get_status_snapshot(self):
+            return {
+                "connected": True,
+                "active_count": 1,
+                "primary_device": {"screen_sharing": True, "camera_facing": "off"},
+            }
+
+        def get_latest_frame_status(self, *, source, **_kwargs):
+            if source == "mobile_screen":
+                raise AssertionError("frame metadata must not be read after consent is revoked")
+            return {"state": "unavailable", "age_seconds": None}
+
+    profile = {
+        "privacy_screen_visible": False,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+        "vision_live_source": "off",
+    }
+    snapshot = vision_status_snapshot(profile=profile, bridge=ActiveScreenBridge())
+    report = format_vision_status(snapshot)
+    assert snapshot["mobile"]["inputs"]["mobile_screen"]["os_capture_active"] is True
+    assert snapshot["mobile"]["inputs"]["mobile_screen"]["state"] == "capture_permission_off"
+    assert "Android OS capture is active, but SonuAI permission is OFF; no frame was read" in report
+
+
+def test_vision_status_reports_the_active_rear_camera_not_the_front_camera():
+    from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+
+    class RearCameraBridge:
+        def get_status_snapshot(self):
+            return {
+                "connected": True,
+                "active_count": 1,
+                "primary_device": {"screen_sharing": False, "camera_facing": "back"},
+            }
+
+        def get_latest_frame_status(self, *, source, **_kwargs):
+            if source == "mobile_camera_back":
+                return {"state": "fresh", "age_seconds": 0.4}
+            return {"state": "unavailable", "age_seconds": None}
+
+    profile = {
+        "privacy_screen_visible": True,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+        "vision_live_source": "off",
+    }
+    snapshot = vision_status_snapshot(profile=profile, bridge=RearCameraBridge())
+    report = format_vision_status(snapshot)
+    assert snapshot["mobile"]["camera_facing"] == "back"
+    assert snapshot["mobile"]["inputs"]["mobile_camera_front"]["os_capture_active"] is False
+    assert snapshot["mobile"]["inputs"]["mobile_camera_back"]["os_capture_active"] is True
+    assert "phone camera: Android OS capture is active; a fresh frame is available (0.4s old)" in report
 
 
 def test_phone_stream_tools_and_source_hints_are_registered():

@@ -6,21 +6,45 @@ import time
 from types import SimpleNamespace
 
 
-def test_request_driven_capture_requires_cloud_consent_but_not_hidden_sensor_toggles(monkeypatch):
+def test_one_shot_capture_requires_source_and_cloud_permissions(monkeypatch):
     from core import privacy
     from actions import screen_processor
 
-    monkeypatch.setattr(privacy, "is_enabled", lambda control: control == "cloud_vision")
-    monkeypatch.setattr(privacy, "is_capability_enabled", lambda _capability: False)
-
+    allowed = {"screen", "camera", "cloud_vision"}
+    monkeypatch.setattr(
+        privacy,
+        "missing_consents",
+        lambda capability: tuple(
+            name for name in privacy.CAPABILITY_REQUIREMENTS[capability]
+            if name not in allowed
+        ),
+    )
     assert screen_processor._visual_consent("screen", request_driven=True) == (True, ())
     assert screen_processor._visual_consent("camera", request_driven=True) == (True, ())
-    assert not screen_processor._visual_consent("screen")[0]
-    assert not screen_processor._visual_consent("camera")[0]
 
-    monkeypatch.setattr(privacy, "is_enabled", lambda _control: False)
+    allowed.remove("screen")
     assert not screen_processor._visual_consent("screen", request_driven=True)[0]
+    assert screen_processor._visual_consent("camera", request_driven=True)[0]
+    allowed.remove("camera")
     assert not screen_processor._visual_consent("camera", request_driven=True)[0]
+    allowed.remove("cloud_vision")
+    assert not screen_processor._visual_consent("screen", request_driven=True)[0]
+
+
+def test_pc_webcam_one_shot_gate_requires_camera_and_cloud_vision(monkeypatch):
+    from core import privacy
+    from core.vision.camera_broker import _capture_permission_ok
+
+    allowed = {"camera", "cloud_vision"}
+    monkeypatch.setattr(privacy, "is_enabled", lambda control: control in allowed)
+    assert _capture_permission_ok(request_driven=True) is True
+    allowed.remove("camera")
+    assert _capture_permission_ok(request_driven=True) is False
+    assert _capture_permission_ok(request_driven=False) is False
+    allowed.add("camera")
+    allowed.remove("cloud_vision")
+    assert _capture_permission_ok(request_driven=True) is False
+    assert _capture_permission_ok(request_driven=False) is True
 
 
 def test_runtime_visual_revocation_overrides_stale_profile_opt_ins(monkeypatch):

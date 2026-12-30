@@ -238,12 +238,14 @@ def _default_profile() -> dict:
         "vision_screen_device_id": "",
         "vision_camera_device_id": "",
         "vision_camera_index": None,
-        # Data collection/capture is opt-in on a fresh profile. Existing files
-        # with explicit values are merged below and keep their prior choices.
-        "privacy_microphone_enabled": False,
-        "privacy_screen_visible": False,
-        "privacy_camera_enabled": False,
-        "privacy_cloud_vision_enabled": False,
+        # Essential voice/visual permissions are enabled on first run. This
+        # authorizes only user-requested screen/camera capture; it never starts
+        # a background feed. Optional memory/telemetry/cloud collection and
+        # project-document processing remain OFF until explicitly enabled.
+        "privacy_microphone_enabled": True,
+        "privacy_screen_visible": True,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
         "privacy_cloud_project_documents_enabled": False,
         "privacy_cloud_memory_enabled": False,
         "privacy_memory_capture_enabled": False,
