@@ -44,6 +44,35 @@ jobs:
           python -m pip install pyinstaller
           python -m playwright install chromium
 
+      - name: Download offline voice assets (bundled inside the exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets\voice | Out-Null
+          # Hindi mouth: piper hi int8 voice (sherpa-onnx release)
+          Invoke-WebRequest -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2" -OutFile "$env:RUNNER_TEMP\hi.tar.bz2"
+          tar -xf "$env:RUNNER_TEMP\hi.tar.bz2" -C "$env:RUNNER_TEMP"
+          Copy-Item "$env:RUNNER_TEMP\vits-piper-hi_IN-priyamvada-medium-int8\*.onnx" assets\voice\
+          Copy-Item "$env:RUNNER_TEMP\vits-piper-hi_IN-priyamvada-medium-int8\*.onnx.json" assets\voice\
+          # Bengali mouth: tiny-swara INT8 ONNX (Apache-2.0, BF/BM voices)
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" -OutFile "assets\voice\tiny-swara-int8.onnx"
+          # Bengali ear: tinyasr bn model (Apache-2.0) - gunzip .tzf.gz to .tzf
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/bn.tzf.gz" -OutFile "$env:RUNNER_TEMP\bn.tzf.gz"
+          python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\bn.tzf.gz','rb'), open(r'assets\voice\bn.tzf','wb'))"
+          # Silero VAD required by the tinyasr loader
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/snakers4/silero-vad/main/src/silero_vad/data/silero_vad.onnx" -OutFile "assets\voice\silero_vad.onnx"
+          Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
+
+      - name: Build tinyasr DLL (offline ear, best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          rustup default stable
+          git clone --depth 1 https://github.com/dkaraush/tinyasr.git "$env:RUNNER_TEMP\tinyasr"
+          Push-Location "$env:RUNNER_TEMP\tinyasr"
+          cargo build --release --features c-api
+          Copy-Item "target\release\tinyasr.dll" "$env:GITHUB_WORKSPACE\assets\voice\tinyasr.dll"
+          Pop-Location
+
       - name: Build the onedir desktop application
         shell: pwsh
         run: |
@@ -138,6 +167,24 @@ jobs:
             $stream.Dispose()
           }
           Write-Host "Verified $installer ($($file.Length) bytes). NSIS embeds the SonuAI setup and uninstaller icons from assets\sonuai.ico."
+
+      - name: Report installer size and upload exe artifact
+        shell: pwsh
+        run: |
+          $version = (python -c "from core.version import __version__; print(__version__)").Trim()
+          $installer = "installer\SonuAI-Setup-$version.exe"
+          $mb = [math]::Round((Get-Item $installer).Length/1MB,1)
+          Write-Host "Installer size: $mb MB (offline-voice target <= 320 MB)"
+          if ($mb -gt 360) { throw "Installer exceeds 360 MB hard cap: $mb MB" }
+          if ($mb -gt 320) { Write-Warning "Installer over 320 MB target: $mb MB" }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonuAI-Setup-${{ steps.source_version.outputs.version }}
+          path: installer\SonuAI-Setup-${{ steps.source_version.outputs.version }}.exe
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Resolve source version
         id: source_version

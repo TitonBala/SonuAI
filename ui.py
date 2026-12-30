@@ -3574,6 +3574,132 @@ class SonuAIUI:
                 pass
         self._show_calibration_window(offer_consent=True)
 
+    def offer_first_run_memory_consent(self):
+        """First-run memory-consent offer (called on any thread).
+
+        Mirrors the calibration consent pattern: shown once until the
+        user decides; "yes" enables local capture + cloud memory,
+        "no"/close records the prompt as seen and changes nothing.
+        """
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.offer_first_run_memory_consent)
+            return
+        if getattr(self, "_mem_consent_win", None) is not None:
+            try:
+                if self._mem_consent_win.winfo_exists():
+                    return
+            except Exception:
+                pass
+        try:
+            import user_profile as _up
+
+            _lang = str(_up.get_profile().get("language") or "en").strip().lower()
+        except Exception:
+            _lang = "en"
+        _S = {
+            "bn": (
+                "Sonu-কে মনে রাখতে দেবেন?",
+                "আপনি যা বলবেন — নাম, পছন্দ, গুরুত্বপূর্ণ তথ্য — Sonu মনে রাখতে পারবে এবং পরের কথাবার্তায় ব্যবহার করতে পারবে। এর জন্য নির্বাচিত memory text Gemini provider-এর কাছে পাঠানো হবে। এটি Settings → Privacy থেকে যেকোনো সময় বন্ধ করা যাবে।",
+                "হ্যাঁ, মনে রাখো",
+                "এখন না",
+            ),
+            "hi": (
+                "क्या Sonu को याद रखने दें?",
+                "आप जो कहेंगे — नाम, पसंद, ज़रूरी बातें — Sonu याद रख सकता है और आगे की बातचीत में इस्तेमाल कर सकता है। इसके लिए चुना गया memory text Gemini provider को भेजा जाएगा। यह Settings → Privacy से कभी भी बंद किया जा सकता है।",
+                "हाँ, याद रखो",
+                "अभी नहीं",
+            ),
+        }
+        _title, _body, _yes, _no = _S.get(
+            _lang,
+            (
+                "Let Sonu remember?",
+                "Sonu can remember things you tell it — your name, preferences, important facts — and use them in future conversations. To do that, selected memory text is sent to the Gemini provider. You can turn this off anytime in Settings → Privacy.",
+                "Yes, remember",
+                "Not now",
+            ),
+        )
+        col = self.col
+        win = tk.Toplevel(self.root)
+        win.title(_title)
+        try:
+            _apply_window_identity(win, win.title())
+        except Exception:
+            pass
+        win.configure(bg=col["panel"])
+        win.geometry("540x300")
+        win.resizable(False, False)
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+        self._mem_consent_win = win
+
+        def _done(enable: bool):
+            try:
+                import user_profile as _up2
+
+                patch = {"memory_consent_prompt_seen": True}
+                if enable:
+                    patch["privacy_memory_capture_enabled"] = True
+                    patch["privacy_cloud_memory_enabled"] = True
+                _up2.save_profile(patch)
+            except Exception:
+                pass
+            try:
+                from core.privacy.consent import clear_privacy_cache
+
+                clear_privacy_cache()
+            except Exception:
+                pass
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._mem_consent_win = None
+
+        body = tk.Frame(win, bg=col["panel"])
+        body.pack(fill="both", expand=True, padx=20, pady=(16, 14))
+        tk.Label(
+            body, text=_title, bg=col["panel"], fg=col["pri"], font=("Segoe UI", 15, "bold")
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=_body,
+            bg=col["panel"],
+            fg=col["dim"],
+            justify="left",
+            wraplength=500,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(10, 18))
+        row = tk.Frame(body, bg=col["panel"])
+        row.pack(fill="x")
+        tk.Button(
+            row,
+            text=_yes,
+            command=lambda: _done(True),
+            bg=col["pri"],
+            fg="white",
+            activebackground=col["pri"],
+            relief="flat",
+            padx=16,
+            pady=6,
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side="left")
+        tk.Button(
+            row,
+            text=_no,
+            command=lambda: _done(False),
+            bg=col.get("input", col["panel"]),
+            fg=col["dim"],
+            activebackground=col.get("input", col["panel"]),
+            relief="flat",
+            padx=16,
+            pady=6,
+            font=("Segoe UI", 10),
+        ).pack(side="left", padx=(10, 0))
+        win.protocol("WM_DELETE_WINDOW", lambda: _done(False))
+
     def animate_pc_calibration(self, work_fn):
         """Run work_fn(progress_cb) on a worker thread with full animation."""
         if threading.current_thread() is not self._main_thread:

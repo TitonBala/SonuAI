@@ -3246,6 +3246,9 @@ class SonuAILive:
             try:
                 from core.device.pc_calibrator import ensure_first_run_pc_calibration
                 ensure_first_run_pc_calibration(base_dir=BASE_DIR, ui=self.ui)
+                from core.privacy.consent import ensure_first_run_memory_consent
+
+                ensure_first_run_memory_consent(self.ui)
             except Exception:
                 pass
             self._schedule_session_reload()
@@ -3370,6 +3373,14 @@ class SonuAILive:
             or getattr(self, "_reconnecting", False)
             or not getattr(self, "_ready", False)
         ):
+            # Fully offline (not a transient reconnect): speak locally
+            # with the bundled offline voice instead of only queueing.
+            if (
+                not getattr(self, "_reconnecting", False)
+                and not getattr(self, "_planned_session_rotation", False)
+                and self._offline_speak(text)
+            ):
+                return
             if text not in q_ann:
                 q_ann.append(text)
             return
@@ -3399,6 +3410,60 @@ class SonuAILive:
                 if text not in q_ann:
                     q_ann.append(text)
         asyncio.run_coroutine_threadsafe(_send(), self._loop)
+
+    def _offline_speak(self, text: str) -> bool:
+        """Speak via the bundled offline voice when Live is fully down.
+
+        Returns True when speech was handed to the offline engine (the
+        announcement must not also be queued for later Live replay).
+        Never raises.
+        """
+        try:
+            if self.session is not None or getattr(self, "_agent_off", False):
+                return False
+            import user_profile as _up
+
+            prof = _up.get_profile()
+            if not prof.get("offline_voice_enabled", True):
+                return False
+            try:
+                _mode, _mood, _voice = _character_runtime_style(prof, {})
+            except Exception:
+                _mode, _mood = "normal", "calm"
+            try:
+                lang = self._current_live_language()
+            except Exception:
+                lang = ""
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            mgr = get_offline_voice_manager()
+            avail = mgr.available_speak_languages()
+            code = str(lang or "").strip().lower()
+            if code.startswith("bn"):
+                code = "bn"
+            elif code.startswith("hi"):
+                code = "hi"
+            elif code.startswith("en"):
+                code = "en"
+            else:
+                code = code[:2]
+            if not avail.get(code):
+                return False
+            cid = str(prof.get("active_character") or "")
+            threading.Thread(
+                target=mgr.speak,
+                kwargs={
+                    "text": text,
+                    "lang": code,
+                    "character_id": cid,
+                    "mood": _mood,
+                    "mode": _mode,
+                },
+                daemon=True,
+            ).start()
+            return True
+        except Exception:
+            return False
 
     def _on_project_completion_event(self, ev: dict):
         """Mandatory Proactive Task/Project Completion Reply (`v2.1.0`):
@@ -7903,6 +7968,12 @@ def main():
         try:
             from core.device.pc_calibrator import ensure_first_run_pc_calibration
             ensure_first_run_pc_calibration(base_dir=BASE_DIR, ui=ui)
+            try:
+                from core.privacy.consent import ensure_first_run_memory_consent
+
+                ensure_first_run_memory_consent(ui)
+            except Exception:
+                pass
         except Exception as _cal_e:
             log(f"PC Calibration init warning: {_cal_e}", level="WARN")
         sonuai = SonuAILive(ui, initial_active=_initial_active)

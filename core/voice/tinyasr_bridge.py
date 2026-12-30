@@ -1,0 +1,203 @@
+"""ctypes bridge to the tinyasr (Rust) C API — offline ear (ASR).
+
+Uses the batch *file* API: ``tinyasr_load_file`` + ``tinyasr_file_*``
+(16 kHz mono float32 in, JSON text pieces out). Any missing library,
+model or failure degrades to ``None`` — the online Gemini Live audio
+path is never affected. Bundled assets (Windows exe):
+``assets/voice/tinyasr.dll``, ``assets/voice/bn.tzf``,
+``assets/voice/silero_vad.onnx``.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import threading
+
+import numpy as np
+
+from .offline_tts import find_voice_asset
+
+_LOCK = threading.Lock()
+_LIB = None
+_LIB_TRIED = False
+_MODELS = None
+_MODELS_KEY: tuple[str, str] | None = None
+
+_LANG_MODELS = {
+    "bn": ("bn.tzf",),
+    "hi": ("hi-mr-ur.tzf", "hi.tzf"),
+    "en": ("en-es-it-pt.tzf", "en.tzf"),
+}
+
+
+def _load_lib():
+    global _LIB, _LIB_TRIED
+    if _LIB_TRIED:
+        return _LIB
+    with _LOCK:
+        if _LIB_TRIED:
+            return _LIB
+        _LIB_TRIED = True
+        try:
+            path = find_voice_asset("tinyasr.dll", "libtinyasr.so", "libtinyasr.dylib")
+            if path is None:
+                return None
+            lib = ctypes.CDLL(str(path))
+            lib.tinyasr_load_file.restype = ctypes.c_void_p
+            lib.tinyasr_load_file.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+                ctypes.c_size_t,
+            ]
+            lib.tinyasr_free.restype = None
+            lib.tinyasr_free.argtypes = [ctypes.c_void_p]
+            lib.tinyasr_file_new.restype = ctypes.c_void_p
+            lib.tinyasr_file_new.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_char_p,
+                ctypes.c_size_t,
+            ]
+            lib.tinyasr_file_push.restype = None
+            lib.tinyasr_file_push.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_float),
+                ctypes.c_size_t,
+            ]
+            lib.tinyasr_file_finish.restype = None
+            lib.tinyasr_file_finish.argtypes = [ctypes.c_void_p]
+            lib.tinyasr_file_next.restype = ctypes.c_char_p
+            lib.tinyasr_file_next.argtypes = [ctypes.c_void_p]
+            lib.tinyasr_file_free.restype = None
+            lib.tinyasr_file_free.argtypes = [ctypes.c_void_p]
+            lib.tinyasr_lang_count.restype = ctypes.c_uint32
+            lib.tinyasr_lang_count.argtypes = [ctypes.c_void_p]
+            lib.tinyasr_lang.restype = ctypes.c_char_p
+            lib.tinyasr_lang.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            _LIB = lib
+        except Exception:
+            _LIB = None
+        return _LIB
+
+
+def _model_path(lang: str):
+    pats = _LANG_MODELS.get(str(lang or "").strip().lower(), ())
+    if not pats:
+        return None
+    return find_voice_asset(*pats)
+
+
+def available(lang: str = "bn") -> bool:
+    """True when the native lib + this language's model + VAD are bundled."""
+    try:
+        if _load_lib() is None:
+            return False
+        if _model_path(lang) is None:
+            return False
+        return find_voice_asset("silero_vad.onnx") is not None
+    except Exception:
+        return False
+
+
+def _models_for(asr_path, vad_path):
+    global _MODELS, _MODELS_KEY
+    key = (str(asr_path), str(vad_path))
+    if _MODELS is not None and _MODELS_KEY == key:
+        return _MODELS
+    lib = _LIB
+    err = ctypes.create_string_buffer(512)
+    m = lib.tinyasr_load_file(
+        str(asr_path).encode("utf-8"), str(vad_path).encode("utf-8"), err, 512
+    )
+    if not m:
+        raise RuntimeError(err.value.decode("utf-8", "ignore") or "tinyasr_load_file failed")
+    if _MODELS is not None:
+        try:
+            lib.tinyasr_free(_MODELS)
+        except Exception:
+            pass
+    _MODELS = m
+    _MODELS_KEY = key
+    return m
+
+
+def _model_languages(lib, models) -> list[str]:
+    out: list[str] = []
+    try:
+        for i in range(int(lib.tinyasr_lang_count(models))):
+            raw = lib.tinyasr_lang(models, i)
+            if raw:
+                out.append(raw.decode("utf-8", "ignore"))
+    except Exception:
+        pass
+    return out
+
+
+def transcribe(samples, lang: str = "bn", beam: int = 4) -> str | None:
+    """Transcribe mono 16 kHz samples (float32 or int16) offline.
+
+    Returns joined plain text, or None when unavailable/empty.
+    """
+    try:
+        lib = _load_lib()
+        if lib is None:
+            return None
+        asr_path = _model_path(lang)
+        vad_path = find_voice_asset("silero_vad.onnx")
+        if asr_path is None or vad_path is None:
+            return None
+        arr = np.asarray(samples).ravel()
+        if arr.size == 0:
+            return None
+        if arr.dtype == np.int16:
+            arr = arr.astype(np.float32) / 32768.0
+        else:
+            arr = arr.astype(np.float32, copy=False)
+        with _LOCK:
+            models = _models_for(asr_path, vad_path)
+            langs = _model_languages(lib, models)
+            use_lang = str(lang)
+            if langs and use_lang.lower() not in [x.lower() for x in langs]:
+                match = [x for x in langs if x.lower().startswith(use_lang.lower())]
+                if not match:
+                    return None
+                use_lang = match[0]
+            err = ctypes.create_string_buffer(512)
+            f = lib.tinyasr_file_new(models, use_lang.encode("utf-8"), int(beam), err, 512)
+            if not f:
+                return None
+            try:
+                step = 16000
+                for start in range(0, arr.size, step):
+                    chunk = np.ascontiguousarray(arr[start:start + step], dtype=np.float32)
+                    lib.tinyasr_file_push(
+                        f, chunk.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), len(chunk)
+                    )
+                lib.tinyasr_file_finish(f)
+                pieces: list[str] = []
+                while True:
+                    raw = lib.tinyasr_file_next(f)
+                    if not raw:
+                        break
+                    try:
+                        data = json.loads(raw.decode("utf-8", "ignore"))
+                    except Exception:
+                        continue
+                    if isinstance(data, list):
+                        for item in data:
+                            if isinstance(item, dict) and item.get("text"):
+                                pieces.append(str(item["text"]).strip())
+                    elif isinstance(data, dict) and data.get("text"):
+                        pieces.append(str(data["text"]).strip())
+                text = " ".join(p for p in pieces if p).strip()
+                return text or None
+            finally:
+                try:
+                    lib.tinyasr_file_free(f)
+                except Exception:
+                    pass
+    except Exception:
+        return None

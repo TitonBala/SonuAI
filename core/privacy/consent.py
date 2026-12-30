@@ -201,6 +201,46 @@ def is_enabled(control: str, profile: dict | None = None) -> bool:
     return _coerce_choice(source.get(entry[0], _DEFAULT_CHOICES.get(name, False)))
 
 
+def has_explicit_choice(control: str, profile: dict | None = None) -> bool:
+    """True when the user has ever explicitly decided this control.
+
+    Distinguishes "never asked" (key absent → default applies) from an
+    explicit False the user chose. Used by first-run offers so settings
+    the user already decided are never re-asked.
+    """
+    entry = PRIVACY_CONTROLS.get(str(control or "").strip().lower())
+    if entry is None:
+        return False
+    source = profile if isinstance(profile, dict) else _load_profile()
+    return entry[0] in source
+
+
+def needs_memory_consent_prompt(profile: dict | None = None) -> bool:
+    """True when memory was never offered/decided on this install."""
+    source = profile if isinstance(profile, dict) else _load_profile()
+    if source.get("memory_consent_prompt_seen"):
+        return False
+    return not (
+        has_explicit_choice("memory", source)
+        or has_explicit_choice("cloud_memory", source)
+    )
+
+
+def ensure_first_run_memory_consent(ui, profile: dict | None = None) -> bool:
+    """Offer the memory-consent dialog once (mirrors PC calibration).
+
+    ``ui`` is duck-typed: it must expose ``offer_first_run_memory_consent``.
+    Returns True when the offer was shown. Never raises.
+    """
+    try:
+        if ui is None or not needs_memory_consent_prompt(profile):
+            return False
+        ui.offer_first_run_memory_consent()
+        return True
+    except Exception:
+        return False
+
+
 def missing_consents(
     requirements: str | Iterable[str], profile: dict | None = None
 ) -> tuple[str, ...]:

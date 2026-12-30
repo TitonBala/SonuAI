@@ -84,7 +84,7 @@ for _pkg in (
     "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
     "edge_tts", "aiohttp", "imageio_ffmpeg",
     "playwright", "openwakeword", "mediapipe",
-    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss",
+    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss", "piper_tts",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
     "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf", "reportlab",
@@ -103,6 +103,10 @@ datas = [
 for _mp in sorted((ROOT / "models").glob("*")):
     if _mp.suffix.lower() in (".onnx", ".task", ".tflite"):
         datas.append((str(_mp), "models"))
+# Offline voice assets (ear+mouth) — staged by CI into assets/voice/;
+# lands next to SonuAI.exe as assets/voice/<files> (flat onedir layout).
+if (ROOT / "assets" / "voice").exists():
+    datas.append((str(ROOT / "assets" / "voice"), "assets/voice"))
 # Character persona overlays + language lock (wizard / character system)
 if (ROOT / "core" / "persona").exists():
     datas.append((str(ROOT / "core" / "persona"), "core/persona"))
@@ -124,6 +128,7 @@ for _example in sorted((ROOT / "config").glob("*.example.json")):
 
 datas += _data("playwright")     # browser-automation driver
 datas += _data("openwakeword")   # wake-word resources
+datas += _data("piper_tts")       # bundled espeak-ng phonemizer data (offline TTS)
 datas += _data("mediapipe")      # MediaPipe graphs / task resources
 datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE

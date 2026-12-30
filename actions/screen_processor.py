@@ -105,14 +105,16 @@ def _camera_backends() -> list:
 
 
 def _get_camera_index() -> int:
+    # Single source of truth: camera_broker (profile pin first, legacy
+    # api_keys.json mirror second). The old cfg-only read here caused
+    # profile/cfg disagreements that could block the webcam.
     try:
-        from core.security import keyring as _kr
-        cfg = _kr.load_json(API_CONFIG_PATH)
-        if isinstance(cfg, dict) and "camera_index" in cfg:
-            return int(cfg["camera_index"])
+        from core.vision.camera_broker import load_saved_camera_index
+
+        saved = load_saved_camera_index()
+        if saved is not None:
+            return int(saved)
     except Exception:
-        # A protected config that cannot be decrypted must not be reread as
-        # plaintext or treated as a source of settings.
         pass
 
     print("[Camera] 🔍 No camera index in config. Auto-detecting...")
@@ -140,11 +142,10 @@ def _get_camera_index() -> int:
         print(f"[Camera] ⚠️  Index {idx}: no valid frame.")
 
     try:
-        from core.security import keyring as _kr
-        cfg = _kr.load_json(API_CONFIG_PATH)
-        cfg["camera_index"] = best_index
-        _kr.save_json(API_CONFIG_PATH, cfg)
-        print(f"[Camera] 💾 Camera index {best_index} saved to config.")
+        from core.vision.camera_broker import save_camera_index
+
+        save_camera_index(best_index)
+        print(f"[Camera] 💾 Camera index {best_index} saved (profile pin + legacy mirror).")
     except Exception as e:
         print(f"[Camera] ⚠️  Could not save camera index: {e}")
 

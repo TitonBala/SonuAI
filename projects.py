@@ -1109,10 +1109,51 @@ def update_project_fields(pid: str, updates: dict, path: Path = None) -> Optiona
         return updated
 
 
+def _remove_project_workspace(record: dict) -> list:
+    """Delete a project's workspace folder after registry removal.
+
+    Safety: resolve through the same workspace resolver used at creation,
+    refuse shared roots, and only delete the project's own workspace
+    (inside the default ``Sonu Projects`` root, or an explicit absolute
+    workspace recorded on the project).
+    """
+    warnings: list = []
+    try:
+        if not isinstance(record, dict):
+            return warnings
+        raw_ws = str(record.get("workspace") or "").strip()
+        ws = resolve_workspace_path(raw_ws, str(record.get("title") or ""))
+        root = (Path.home() / "Desktop" / "Sonu Projects").resolve()
+        target = ws.resolve()
+        shared = {
+            root,
+            root.parent,
+            Path.home().resolve(),
+            (Path.home() / "Desktop").resolve(),
+        }
+        if target in shared:
+            return [f"Refused to delete shared folder: {target}"]
+        inside_root = target == root or root in target.parents
+        if not inside_root and not raw_ws:
+            return warnings
+        if target.exists() and target.is_dir():
+            import shutil
+
+            shutil.rmtree(target)
+    except Exception as e:  # never fail the registry delete over cleanup
+        warnings.append(f"Workspace cleanup failed: {e}")
+    return warnings
+
+
 def delete_project(pid: str, path: Path = None) -> list:
     with _PROJECTS_IO_LOCK:
-        items = [it for it in load_projects(path) if it["id"] != pid]
-        return save_projects(items, path)
+        all_items = load_projects(path)
+        record = next((it for it in all_items if it.get("id") == pid), None)
+        items = [it for it in all_items if it["id"] != pid]
+        errs = save_projects(items, path)
+        if record is not None and not errs:
+            errs = list(errs or []) + _remove_project_workspace(record)
+        return errs
 
 
 def resolve_workspace_path(ws_raw: str, title: str = "") -> Path:
