@@ -603,12 +603,26 @@ def classify(name: str, args: dict | None) -> Risk:
     action = str(args.get("action", "")).lower().strip()
 
     # SEC-1a: Executable/script or Startup/system writes via file_controller -> HIGH
-    if name == "file_controller" and action in ("write", "create_file", "copy"):
+    if name == "file_controller" and action in ("write", "create_file", "copy", "rename"):
         try:
             from core.security.prompt_guard import is_high_risk_file_write
-            cand = " ".join(str(args.get(k) or "") for k in ("path", "name", "destination"))
+            keys = ("path", "name", "destination", "new_name") if action == "rename" else ("path", "name", "destination")
+            cand = " ".join(str(args.get(k) or "") for k in keys)
             if is_high_risk_file_write(cand):
                 return Risk.HIGH
+        except Exception:
+            pass
+
+    # SEC-1a-open: Opening an executable/script/shortcut is code execution,
+    # even though opening an ordinary document/folder is only MEDIUM.
+    if name == "file_controller" and action in ("open", "open_file", "open_folder", "explore", "show"):
+        try:
+            from core.security.prompt_guard import DANGEROUS_WRITE_EXTENSIONS
+            import re as _re
+            for key in ("path", "name"):
+                leaf = _re.split(r"[\\/]+", str(args.get(key) or ""))[-1].lower()
+                if "." in leaf[1:] and leaf[leaf.rfind("."):] in DANGEROUS_WRITE_EXTENSIONS:
+                    return Risk.HIGH
         except Exception:
             pass
 

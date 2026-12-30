@@ -16,7 +16,7 @@ _SOURCE_NAMES = {
     "webcam": "PC webcam",
     "mobile_camera_front": "paired phone front camera",
     "mobile_camera_back": "paired phone rear camera",
-    "request_driven": "source inferred from the explicit request (PC by default; paired phone when named)",
+    "request_driven": "source requested for this one-shot inspection",
 }
 
 
@@ -46,11 +46,17 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
     except Exception:
         privacy = {"screen": False, "camera": False, "cloud_vision": False}
 
-    # One-shot inspection no longer depends on a persisted source selector.
-    # The user's explicit request names the paired phone when desired; otherwise
-    # the local PC screen/webcam is the default source.
-    screen_source = camera_source = "request_driven"
-    screen_device = camera_device = ""
+    # Report the sources generic one-shot requests will actually use. Explicit
+    # PC/phone wording may override a pin for that single request without saving it.
+    try:
+        from core.vision.source_selection import selected_device_id, selected_source
+        screen_source = selected_source(current_profile, "screen")
+        camera_source = selected_source(current_profile, "camera")
+        screen_device = selected_device_id(current_profile, "screen") if screen_source == "mobile_screen" else ""
+        camera_device = selected_device_id(current_profile, "camera") if camera_source.startswith("mobile_camera_") else ""
+    except Exception:
+        screen_source, camera_source = "desktop", "webcam"
+        screen_device = camera_device = ""
 
     if bridge is None:
         try:
@@ -109,10 +115,10 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
                 "os_capture_active": stream_active,
             }
 
-    # This status describes the PC default; phone availability is reported
-    # separately and never causes an absent local dependency to look available.
-    screen_dep = _dependency_available("mss")
-    camera_dep = _dependency_available("cv2")
+    # A mobile source does not need the desktop capture dependency. Report the
+    # dependency for the selected source rather than the unused local fallback.
+    screen_dep = screen_source != "desktop" or _dependency_available("mss")
+    camera_dep = camera_source != "webcam" or _dependency_available("cv2")
 
     screen_frame = None
     if screen_source == "mobile_screen":
@@ -128,6 +134,13 @@ def vision_status_snapshot(*, profile: dict[str, Any] | None = None, bridge=None
             return "waiting_cloud_vision_consent"
         if not dependency_ok:
             return "missing_local_dependency"
+        if source.startswith("mobile_"):
+            if bridge is None:
+                return "mobile_bridge_unavailable"
+            if not mobile_connected:
+                return "mobile_phone_not_connected"
+            if cached_frame and cached_frame.get("state") == "fresh":
+                return "fresh_mobile_frame_available"
         # A status query never opens hardware. Readiness here means the
         # permission/provider/dependency gates are set; the user's next
         # explicit request is the first real hardware verification.
@@ -205,6 +218,9 @@ def format_vision_status(snapshot: dict[str, Any]) -> str:
             "waiting_cloud_vision_consent": "cloud vision permission is off",
             "missing_local_dependency": "local capture dependency missing",
             "ready_for_explicit_request_unverified": "ready to try; hardware not probed",
+            "fresh_mobile_frame_available": "fresh phone frame available",
+            "mobile_phone_not_connected": "selected paired phone is not connected",
+            "mobile_bridge_unavailable": "mobile bridge unavailable",
         }.get(state, state.replace("_", " "))
         lines.append(
             f"- {label}: {source_name}; permission {permission}; cloud vision {cloud}; {state_label}."

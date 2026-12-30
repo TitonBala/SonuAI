@@ -975,6 +975,7 @@ def normalize_project(p: dict) -> dict:
         "charter_path": str(p.get("charter_path") or "").strip()[:500],
         "charter_error": str(p.get("charter_error") or "").strip()[:1000],
         "performance_baseline": str(p.get("performance_baseline") or "").strip()[:2000],
+        "performance_remeasurement": str(p.get("performance_remeasurement") or "").strip()[:2000],
         "project_attachments": [
             {str(k)[:80]: v for k, v in item.items() if isinstance(k, str)}
             for item in project_attachments if isinstance(item, dict)
@@ -4274,6 +4275,7 @@ class ProjectRunner:
                     results["optimization_status"] = status
                     results["optimization_report"] = "sonuai_optimization.md"
                     results["optimization_baseline_evidence"] = baseline_record["evidence_ref"]
+                    results["optimization_baseline_record"] = dict(baseline_record)
                 except Exception as exc:
                     reason = f"Optimizer report was rejected safely: {type(exc).__name__}: {str(exc)[:300]}"
                     _complete_agent_stage("optimizer", reason, status="blocked", next_stage="")
@@ -4544,13 +4546,70 @@ class ProjectRunner:
         final_artifacts.extend(str(item) for item in studio_artifacts if str(item or "").strip())
         acceptance = validate_task_deliverables(ws, final_artifacts, task_contract)
         if optimization_report:
+            # Post-change re-verification (v2.7.7 Phase 4 completion): the
+            # read-only Optimizer proposal only becomes a verified outcome when
+            # a separate in-workspace measurement record proves the approved
+            # metric improved after the downstream code edits. The declared
+            # measurement Method is never executed by SonuAI itself.
+            from core.studio.optimizer_gate import (
+                validate_performance_baseline,
+                validate_performance_remeasurement,
+            )
+            _baseline_record = results.get("optimization_baseline_record")
+            if not isinstance(_baseline_record, dict) or not _baseline_record.get("evidence_sha256"):
+                _baseline_record, _baseline_err = validate_performance_baseline(
+                    str(task_contract.charter_performance_baseline or p.get("performance_baseline") or ""), ws
+                )
+            _remeasure_record = None
+            _remeasure_error = ""
+            if _baseline_record:
+                _remeasure_record, _remeasure_error = validate_performance_remeasurement(
+                    str(p.get("performance_remeasurement") or ""),
+                    ws,
+                    baseline_record=_baseline_record,
+                )
+            else:
+                _remeasure_error = _baseline_err or "Validated baseline record is unavailable."
+            _metric_verified = bool(_remeasure_record and _remeasure_record.get("improved") is True)
             acceptance["optimization_review"] = {
-                "status": results.get("optimization_status") or "unknown",
+                "status": "verified" if _metric_verified else (results.get("optimization_status") or "unknown"),
                 "report": "sonuai_optimization.md",
-                "post_change_metric_verified": False,
+                "post_change_metric_verified": _metric_verified,
+                "remeasurement": _remeasure_record,
             }
-            acceptance.setdefault("errors", []).append("optimization_reverification_required")
-            results["optimization_metric_verified"] = False
+            results["optimization_metric_verified"] = _metric_verified
+            if _remeasure_record:
+                results["optimization_remeasurement"] = _remeasure_record
+            if _metric_verified:
+                results["optimization_status"] = "verified"
+                try:
+                    _verified_report = optimization_report.replace(
+                        '"post_change_metric_verified": false',
+                        '"post_change_metric_verified": true',
+                    )
+                    _verified_report += (
+                        "\n\n## Post-change re-verification\n\n"
+                        "A separate in-workspace measurement record was validated against the "
+                        "approved baseline after downstream edits:\n\n```json\n"
+                        + json.dumps(_remeasure_record, ensure_ascii=False, indent=2)
+                        + "\n```\n"
+                    )
+                    from core.studio.ownership_guard import write_agent_text as _write_opt_text
+                    _write_opt_text(
+                        ws, str(p.get("id") or "legacy-project"), "code_optimizer",
+                        "sonuai_optimization.md", _verified_report,
+                        require_registered=bool(p.get("charter_required")),
+                    )
+                except Exception as _opt_exc:
+                    self.log(f"⚠️ Could not append optimizer re-verification to report: {_opt_exc}")
+            elif _remeasure_record:
+                acceptance.setdefault("errors", []).append("optimization_measurement_not_improved")
+                results["optimization_reverification_error"] = (
+                    "Post-change measurement did not prove improvement for the approved metric."
+                )
+            else:
+                acceptance.setdefault("errors", []).append("optimization_reverification_required")
+                results["optimization_reverification_error"] = _remeasure_error
         if _ledger_error or results.get("agent_ledger_error"):
             acceptance.setdefault("errors", []).append("project_agent_ledger_failed")
         if not syntax_ok:

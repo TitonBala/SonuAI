@@ -185,3 +185,109 @@ def test_mobile_frame_grant_is_exact_source_device_fresh_and_memory_only(tmp_pat
         assert not bridge._rolling_frame_path.exists()
     finally:
         bridge.stop()
+
+
+def test_generic_one_shot_uses_persisted_screen_camera_and_webcam_pins(monkeypatch):
+    import user_profile
+    from actions import screen_processor
+
+    profile = {
+        "vision_screen_source": "mobile_screen",
+        "vision_screen_device_id": "phone-1",
+        "vision_camera_source": "mobile_camera_back",
+        "vision_camera_device_id": "phone-1",
+        "vision_camera_index": None,
+    }
+    monkeypatch.setattr(user_profile, "get_profile", lambda: dict(profile))
+    monkeypatch.setattr(
+        __import__("core.mobile.mobile_bridge", fromlist=["get_mobile_bridge"]),
+        "get_mobile_bridge",
+        lambda: SimpleNamespace(get_bound_device_id=lambda: "phone-1"),
+    )
+
+    screen = screen_processor._selected_visual_source(
+        "screen", "What is visible on the screen?", request_driven=True
+    )
+    camera = screen_processor._selected_visual_source(
+        "camera", "Describe what the camera sees", request_driven=True
+    )
+    assert screen == ("mobile_screen", "phone-1", None)
+    assert camera == ("mobile_camera_back", "phone-1", None)
+    assert screen_processor._request_uses_persisted_pin("screen", "Read my screen", True)
+
+    profile.update({
+        "vision_camera_source": "webcam",
+        "vision_camera_device_id": "",
+        "vision_camera_index": 3,
+    })
+    assert screen_processor._selected_visual_source(
+        "camera", "Describe what the camera sees", request_driven=True
+    ) == ("webcam", "", 3)
+
+
+def test_explicit_visual_target_overrides_pin_for_one_request_only(monkeypatch):
+    import user_profile
+    from core.mobile import mobile_bridge
+    from actions import screen_processor
+
+    profile = {
+        "vision_screen_source": "desktop",
+        "vision_screen_device_id": "",
+        "vision_camera_source": "mobile_camera_front",
+        "vision_camera_device_id": "phone-1",
+        "vision_camera_index": None,
+    }
+    monkeypatch.setattr(user_profile, "get_profile", lambda: dict(profile))
+    monkeypatch.setattr(
+        mobile_bridge,
+        "get_mobile_bridge",
+        lambda: SimpleNamespace(get_bound_device_id=lambda: "phone-1", get_status_snapshot=lambda: {"primary_device": {"camera_facing": "front"}}),
+    )
+
+    assert screen_processor._selected_visual_source(
+        "screen", "Read my paired phone screen", request_driven=True
+    ) == ("mobile_screen", "phone-1", None)
+    assert screen_processor._selected_visual_source(
+        "camera", "Look through my phone rear camera", request_driven=True
+    ) == ("mobile_camera_back", "phone-1", None)
+    assert screen_processor._selected_visual_source(
+        "camera", "Inspect my PC webcam", request_driven=True
+    ) == ("webcam", "", None)
+    assert profile["vision_screen_source"] == "desktop"
+    assert profile["vision_camera_source"] == "mobile_camera_front"
+    assert not screen_processor._request_uses_persisted_pin("screen", "Read my phone screen", True)
+
+
+def test_persisted_pin_change_is_rechecked_for_request_driven_capture(monkeypatch):
+    import user_profile
+    from core.mobile import mobile_bridge
+    from actions import screen_processor
+
+    profile = {
+        "vision_screen_source": "mobile_screen",
+        "vision_screen_device_id": "phone-1",
+        "vision_camera_source": "webcam",
+        "vision_camera_device_id": "",
+        "vision_camera_index": None,
+    }
+    monkeypatch.setattr(user_profile, "get_profile", lambda: dict(profile))
+    monkeypatch.setattr(
+        mobile_bridge,
+        "get_mobile_bridge",
+        lambda: SimpleNamespace(get_bound_device_id=lambda: "phone-1"),
+    )
+    assert screen_processor._visual_pin_is_current(
+        "screen", "mobile_screen", "phone-1",
+        request_driven=True, enforce_source_pin=True,
+    )
+    profile["vision_screen_source"] = "desktop"
+    assert not screen_processor._visual_pin_is_current(
+        "screen", "mobile_screen", "phone-1",
+        request_driven=True, enforce_source_pin=True,
+    )
+    # An explicit one-shot phone request remains permitted by its own route
+    # selection even when the saved default points at the desktop.
+    assert screen_processor._visual_pin_is_current(
+        "screen", "mobile_screen", "phone-1",
+        request_driven=True, enforce_source_pin=False,
+    )

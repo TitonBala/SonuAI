@@ -348,6 +348,7 @@ def _require_selected_visual_pin(
     device_id: str | None,
     camera_index: int | None,
     request_driven: bool = False,
+    enforce_source_pin: bool = False,
 ) -> None:
     """Verify an ephemeral request source or the persisted background source pin.
 
@@ -392,6 +393,21 @@ def _require_selected_visual_pin(
                     raise
                 except (TypeError, ValueError, OverflowError) as exc:
                     raise PermissionError("The requested webcam index is invalid; no image was sent.") from exc
+            if enforce_source_pin:
+                from core.vision.source_selection import selected_device_id, selected_source
+                import user_profile as _up
+                profile = _up.get_profile()
+                if selected_source(profile, kind) != expected:
+                    raise PermissionError("The selected visual source changed; no image was sent.")
+                if expected.startswith("mobile_"):
+                    pinned_device = selected_device_id(profile, kind)
+                    if pinned_device and pinned_device != str(device_id or "").strip():
+                        raise PermissionError("The selected paired device changed; no image was sent.")
+                if kind == "camera" and expected == "webcam":
+                    pinned_index = profile.get("vision_camera_index")
+                    if pinned_index not in (None, ""):
+                        if camera_index is None or int(pinned_index) != int(camera_index):
+                            raise PermissionError("The selected webcam index changed; no image was sent.")
             return
 
         from core.vision.source_selection import selected_device_id, selected_source
@@ -428,6 +444,7 @@ def _sanitize_visual_contents(
     device_id: str | None,
     camera_index: int | None,
     request_driven: bool = False,
+    enforce_source_pin: bool = False,
 ):
     """Replace every inline image with a fresh local face-blurred JPEG.
 
@@ -473,6 +490,7 @@ def _sanitize_visual_contents(
             device_id=device_id,
             camera_index=camera_index,
             request_driven=request_driven,
+            enforce_source_pin=enforce_source_pin,
         )
         privacy_source = str(source or "")
         timestamp = captured_at
@@ -519,6 +537,7 @@ def _sanitize_visual_contents(
             device_id=device_id,
             camera_index=camera_index,
             request_driven=request_driven,
+            enforce_source_pin=enforce_source_pin,
         )
     return sanitized, True
 
@@ -534,6 +553,7 @@ def vision_generate(
     device_id: str | None = None,
     camera_index: int | None = None,
     request_driven: bool = False,
+    enforce_source_pin: bool = False,
 ):
     """Send visual content only after consent, pin, freshness, and local privacy checks."""
     _require_visual_source_consent(source, request_driven=request_driven)
@@ -545,6 +565,7 @@ def vision_generate(
         device_id=device_id,
         camera_index=camera_index,
         request_driven=request_driven,
+        enforce_source_pin=enforce_source_pin,
     )
 
     def _check_egress_policy():
@@ -562,6 +583,7 @@ def vision_generate(
                 device_id=device_id,
                 camera_index=camera_index,
                 request_driven=request_driven,
+                enforce_source_pin=enforce_source_pin,
             )
 
     # fast 7.5s timeout + key rotation + automatic 404/429/503/timeout model
