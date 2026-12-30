@@ -23,9 +23,9 @@ import main
 
 
 def test_v194_version_and_standing_constraints():
-    assert main.APP_VERSION == "2.7.6"
+    assert main.APP_VERSION == "2.7.7"
     iss_text = (Path(main.__file__).parent / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.7.6"' in iss_text
+    assert '#define MyAppVersion "2.7.7"' in iss_text
 
 
 def test_bug01_and_smart01_02_worker_ipc_utf8_ascii_and_safe_retry(tmp_path):

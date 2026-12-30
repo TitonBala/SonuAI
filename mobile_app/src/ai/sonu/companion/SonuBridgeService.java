@@ -147,6 +147,7 @@ public class SonuBridgeService extends Service {
 
     public volatile boolean micStreaming = false;
     public volatile boolean speakerStreaming = false;
+    public volatile boolean prefPhoneReplyAudio = true;
     private volatile long audioStateSeq = 0L;
     public volatile boolean screenSharing = false;
     public volatile boolean videoRecording = false;
@@ -458,6 +459,7 @@ public class SonuBridgeService extends Service {
     public synchronized void reloadCustomizationPrefs() {
         SharedPreferences sp = getSharedPreferences("sonu_prefs", MODE_PRIVATE);
         prefAudioTarget = sp.getString("pref_audio_target", "auto_headset");
+        prefPhoneReplyAudio = sp.getBoolean("pref_phone_reply_audio", true);
         prefJitterMode = sp.getString("pref_jitter_mode", "auto");
         prefMicBoost = sp.getString("pref_mic_boost", "clear");
         prefVisQuality = sp.getString("pref_vis_quality", "balanced");
@@ -848,7 +850,11 @@ public class SonuBridgeService extends Service {
         if (enable) {
             micSendQueue.clear();
             micQueuedChunks.set(0);
-            // Microphone input must never implicitly enable phone speaker output.
+            // A user-started phone voice session includes an audible Sonu reply
+            // by default. The speaker button remains an explicit, persistent OFF override.
+            if (prefPhoneReplyAudio && !speakerStreaming) {
+                setSpeakerStreaming(true);
+            }
             refreshAudioRoute(prefAudioTarget);
             updateVoiceWakeAndFocusLocks();
             ensureWebSocketConnected();
@@ -1111,6 +1117,15 @@ public class SonuBridgeService extends Service {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** Persist the user's explicit speaker control so mic restarts respect a deliberate OFF. */
+    public synchronized void setSpeakerStreamingByUser(boolean enable) {
+        prefPhoneReplyAudio = enable;
+        getSharedPreferences("sonu_prefs", MODE_PRIVATE).edit()
+                .putBoolean("pref_phone_reply_audio", enable)
+                .apply();
+        setSpeakerStreaming(enable);
     }
 
     public synchronized void setSpeakerStreaming(boolean enable) {
@@ -1444,6 +1459,12 @@ public class SonuBridgeService extends Service {
     public synchronized void switchCamera(String facing) {
         stopCameraInternal();
         if (!agentMasterEnabled || facing == null || "off".equalsIgnoreCase(facing)) {
+            cameraFacing = "off";
+            updateLocalizedNotification();
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
             cameraFacing = "off";
             updateLocalizedNotification();
             return;
@@ -2985,8 +3006,19 @@ public class SonuBridgeService extends Service {
                 detail = ok ? "Captured mobile screen state" : adbGuide;
             } else if ("switch_camera".equals(action)) {
                 String f = params.optString("facing", "back");
-                switchCamera(f);
-                detail = "Phone camera set to: " + f;
+                boolean requestDriven = params.optBoolean("sonu_request_driven_capture", false);
+                if (requestDriven && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    Intent uiIn = new Intent(this, MainActivity.class);
+                    uiIn.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    uiIn.putExtra("request_camera", true);
+                    uiIn.putExtra("request_camera_facing", f);
+                    startActivity(uiIn);
+                    detail = "Prompted Android camera permission for the requested one-shot inspection";
+                } else {
+                    switchCamera(f);
+                    detail = "Phone camera set to: " + f;
+                }
             } else if ("start_screen_share".equals(action)) {
                 Intent uiIn = new Intent(this, MainActivity.class);
                 uiIn.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -3618,10 +3650,10 @@ public class SonuBridgeService extends Service {
         boolean voiceBusy = micStreaming || speakerStreaming;
         boolean fastWifi = "wifi".equals(networkType) && !weakNetworkDetected && !voiceBusy;
         boolean constrained = weakNetworkDetected || voiceBusy;
-        // 1280px/quality 78 is crisp enough for HD text and pinch-zoom on Wi-Fi.
-        // Cellular, congestion, or active voice uses a smaller, compressed frame.
-        int screenWidth = fastWifi ? 1280 : (constrained ? 960 : 1120);
-        int screenQuality = fastWifi ? 78 : (constrained ? 66 : 72);
+        // Use full-resolution text-friendly frames on Wi-Fi; voice or weak links
+        // keep a moderate profile so the live screen cannot starve microphone audio.
+        int screenWidth = fastWifi ? 1600 : (constrained ? 1120 : 1280);
+        int screenQuality = fastWifi ? 84 : (constrained ? 74 : 80);
         // 1. Primary: isolated low-priority binary JPEG over screenOkClient (NEVER blocks audioOkClient!)
         if (baseUrl != null && !baseUrl.isEmpty()) {
             byte[] bin = httpGetBytes("/api/mobile/pc_screen_frame?ts=" + now

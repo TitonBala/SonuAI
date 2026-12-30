@@ -13,7 +13,8 @@ from pathlib import Path
 import numpy as np
 try:
     import sounddevice as sd
-except (ModuleNotFoundError, OSError):
+except Exception:
+    # A PortAudio package may exist even when the active host API is unavailable.
     sd = None
 
 _OWW = None  # None=not checked yet, False=unavailable, Model class=available

@@ -222,3 +222,8 @@ def make_agent_result(
         worker_pid=worker_pid,
         task_contract_id=str(task_contract_id or ""),
     ).to_dict()
+
+
+# Typed project-agent handoffs share the protocol module's public surface while
+# keeping the project-scoped ledger implementation independent.
+from core.studio.typed_handoff import create_typed_handoff, validate_typed_handoff

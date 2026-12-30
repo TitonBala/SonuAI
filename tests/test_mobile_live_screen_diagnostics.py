@@ -79,3 +79,49 @@ def test_android_live_screen_ui_explains_consent_and_connection_failures():
     assert "Allow screen capture in PC Sonu AI privacy settings" in activity
     assert "Can't reach the PC" in activity
     assert "No PC screen frame received" in activity
+    assert "int screenWidth = fastWifi ? 1600 : (constrained ? 1120 : 1280);" in service
+    assert "int screenQuality = fastWifi ? 84 : (constrained ? 74 : 80);" in service
+    assert "mapPcScreenTouchToNorm" in activity
+    assert "FIT_CENTER" in activity
+    assert "imageX / sourceWidth" in activity and "imageY / sourceHeight" in activity
+    assert "float[] normalized = mapPcScreenTouchToNorm(ev.getX(), ev.getY());" in activity
+    assert "unzoomedX" not in activity and "unzoomedY" not in activity
+
+
+def test_normalized_pc_remote_taps_preserve_edges_and_reject_nonfinite_coordinates(
+    tmp_path, monkeypatch
+):
+    import sys
+    import types
+    from core.mobile.mobile_bridge import SonuMobileBridge
+
+    calls = []
+    fake_pyautogui = types.ModuleType("pyautogui")
+    fake_pyautogui.FAILSAFE = True
+    fake_pyautogui.size = lambda: (1920, 1080)
+    fake_pyautogui.moveTo = lambda x, y, **_kwargs: calls.append(("move", x, y))
+    fake_pyautogui.click = lambda **_kwargs: calls.append(("click",))
+    fake_pyautogui.rightClick = lambda **_kwargs: calls.append(("right",))
+    monkeypatch.setitem(sys.modules, "pyautogui", fake_pyautogui)
+    bridge = SonuMobileBridge(config_path=tmp_path / "remote-touch.json")
+    try:
+        top_left = bridge.execute_pc_remote_input({
+            "action": "tap_norm", "nx": 0.0, "ny": 0.0,
+        })
+        assert top_left == {"ok": True, "action": "tap_norm", "x": 0, "y": 0}
+        assert calls[:2] == [("move", 0, 0), ("click",)]
+
+        bottom_right = bridge.execute_pc_remote_input({
+            "action": "tap_norm", "nx": 1.0, "ny": 1.0,
+        })
+        assert bottom_right == {"ok": True, "action": "tap_norm", "x": 1919, "y": 1079}
+        assert calls[2:4] == [("move", 1919, 1079), ("click",)]
+
+        before = list(calls)
+        invalid = bridge.execute_pc_remote_input({
+            "action": "tap_norm", "nx": float("nan"), "ny": 0.5,
+        })
+        assert invalid["ok"] is False
+        assert calls == before
+    finally:
+        bridge.stop()

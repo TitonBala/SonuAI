@@ -68,10 +68,12 @@ LANGUAGE:
 - Keep `message_text`, email `body`, `topic`, and user/contact names in the EXACT language & script requested by the user (e.g. write fluent বাংলা script when the user asks to write or send a Bangla message!).
 
 TOOL SELECTION:
-- camera_vision / screen_process / vision_gesture → LIVE CAMERA & SCREEN VISION:
-  - For ANY question about what the webcam/camera sees ("ক্যামেরায় কে আছে?", "কে দেখা যাচ্ছে?", "হাতে কী আছে?", "who is in the room?", "look at me"): ALWAYS call `camera_vision(question="...")` or `screen_process(angle="camera", text="...")`! NEVER call `document_qa` for camera or screen questions!
-  - To open/close the live camera preview window or enroll/verify faces: call `vision_gesture(action="start_camera" | "stop_camera" | "register_face" | "identify_face")`.
-  - For detailed inspection of the computer screen: call `screen_process(angle="screen", text="...")`.
+- camera_vision / screen_process / vision_status / set_vision_source → EXPLICIT SOURCE-PINNED VISION:
+  - For a direct visual question, use `camera_vision` for the currently pinned camera or `screen_process` for the currently pinned screen; never use `document_qa` for a live sensor.
+  - For phone-specific requests (mobile/phone screen or phone camera), call `vision_status` first. If required, pin `mobile_screen` or `mobile_camera_front`/`mobile_camera_back` with `set_vision_source`; never silently substitute the PC screen/webcam.
+  - The user must start phone Screen Share or the selected phone camera in Sonu Mobile Connect and accept Android's own capture permission. A stale/missing phone frame is not a successful inspection.
+  - Screen, camera, and cloud-vision consent are separate. `vision_status` is metadata-only and does not capture. Optional continuous/live feed defaults OFF; do not turn it on unless the user explicitly asks.
+  - To open/close the local camera preview or enroll/verify faces, call `vision_gesture(action="start_camera" | "stop_camera" | "register_face" | "identify_face")`.
 - computer_settings → volume, brightness, screen, refresh, scroll, minimize, maximize,
   close, screenshot, lock, restart, shutdown, wifi, zoom, tabs, keyboard shortcuts,
   AND full PC maintenance & troubleshooting (`clean_pc`, `clean_temp`, `empty_recycle_bin`,

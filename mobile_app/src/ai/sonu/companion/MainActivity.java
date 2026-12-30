@@ -97,6 +97,8 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_PICK_FILE = 204;
     private static final int REQ_GATE_CAMERA = 205;
     private static final int REQ_QR_UNBIND_VERIFY = 206;
+    private static final int REQ_REQUEST_CAMERA = 207;
+    private String pendingRequestedCameraFacing = "";
 
     // Onboarding Gate CameraX state
     private PreviewView gatePreviewView;
@@ -733,7 +735,27 @@ public class MainActivity extends AppCompatActivity {
             applyPairingUrl(data.toString());
         }
         if (intent.getBooleanExtra("request_screen_share", false) && AppStrings.isQrPairingCompleted(this)) {
-            requestScreenCapture();
+            intent.removeExtra("request_screen_share");
+            if (ensureAgentMasterActive()) requestScreenCapture();
+        }
+        if (intent.getBooleanExtra("request_camera", false) && AppStrings.isQrPairingCompleted(this)) {
+            intent.removeExtra("request_camera");
+            if (!ensureAgentMasterActive()) return;
+            String facing = intent.getStringExtra("request_camera_facing");
+            pendingRequestedCameraFacing = "front".equalsIgnoreCase(facing) ? "front" : "back";
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED) {
+                SonuBridgeService service = SonuBridgeService.INSTANCE;
+                if (service != null) {
+                    service.switchCamera(pendingRequestedCameraFacing);
+                    pendingRequestedCameraFacing = "";
+                    refreshUiState();
+                }
+            } else {
+                Toast.makeText(this, AppStrings.t(this, "qr_cam_perm_needed"), Toast.LENGTH_SHORT).show();
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.CAMERA}, REQ_REQUEST_CAMERA);
+            }
         }
     }
 
@@ -1732,7 +1754,7 @@ public class MainActivity extends AppCompatActivity {
             vibrateGentle();
             SonuBridgeService s = SonuBridgeService.INSTANCE;
             if (s != null) {
-                s.setSpeakerStreaming(!s.speakerStreaming);
+                s.setSpeakerStreamingByUser(!s.speakerStreaming);
                 refreshUiState();
             }
         });
@@ -2077,6 +2099,38 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** Map a touch through the live ImageView's FIT_CENTER letterbox and zoom transform. */
+    private float[] mapPcScreenTouchToNorm(float frameX, float frameY) {
+        ImageView imageView = pcLiveScreenView;
+        if (imageView == null || imageView.getDrawable() == null) return null;
+        int sourceWidth = imageView.getDrawable().getIntrinsicWidth();
+        int sourceHeight = imageView.getDrawable().getIntrinsicHeight();
+        int viewWidth = imageView.getWidth();
+        int viewHeight = imageView.getHeight();
+        if (sourceWidth <= 0 || sourceHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return null;
+
+        float scaleX = imageView.getScaleX();
+        float scaleY = imageView.getScaleY();
+        if (scaleX <= 0f || scaleY <= 0f) return null;
+        float localX = (frameX - imageView.getLeft() - imageView.getTranslationX() - imageView.getPivotX()) / scaleX
+                + imageView.getPivotX();
+        float localY = (frameY - imageView.getTop() - imageView.getTranslationY() - imageView.getPivotY()) / scaleY
+                + imageView.getPivotY();
+
+        float contentWidth = Math.max(0f, viewWidth - imageView.getPaddingLeft() - imageView.getPaddingRight());
+        float contentHeight = Math.max(0f, viewHeight - imageView.getPaddingTop() - imageView.getPaddingBottom());
+        if (contentWidth <= 0f || contentHeight <= 0f) return null;
+        float fitScale = Math.min(contentWidth / sourceWidth, contentHeight / sourceHeight);
+        if (!(fitScale > 0f) || Float.isNaN(fitScale) || Float.isInfinite(fitScale)) return null;
+        float imageLeft = imageView.getPaddingLeft() + (contentWidth - sourceWidth * fitScale) / 2f;
+        float imageTop = imageView.getPaddingTop() + (contentHeight - sourceHeight * fitScale) / 2f;
+        float imageX = (localX - imageLeft) / fitScale;
+        float imageY = (localY - imageTop) / fitScale;
+        // Ignore letterbox taps instead of clamping them onto an unrelated edge control.
+        if (imageX < 0f || imageY < 0f || imageX >= sourceWidth || imageY >= sourceHeight) return null;
+        return new float[]{imageX / sourceWidth, imageY / sourceHeight};
+    }
+
     private void applyPcScreenZoomAndPan() {
         if (pcLiveScreenView == null) return;
         pcScreenZoom = Math.max(1.0f, Math.min(4.0f, pcScreenZoom));
@@ -2084,9 +2138,11 @@ public class MainActivity extends AppCompatActivity {
             pcScreenZoom = 1.0f;
             pcScreenPanX = 0f;
             pcScreenPanY = 0f;
-        } else if (pcMonitorFrame != null) {
-            float maxPanX = Math.max(0f, (pcMonitorFrame.getWidth() * (pcScreenZoom - 1.0f)) / 2.0f);
-            float maxPanY = Math.max(0f, (pcMonitorFrame.getHeight() * (pcScreenZoom - 1.0f)) / 2.0f);
+        } else {
+            float contentWidth = pcLiveScreenView.getWidth();
+            float contentHeight = pcLiveScreenView.getHeight();
+            float maxPanX = Math.max(0f, (contentWidth * (pcScreenZoom - 1.0f)) / 2.0f);
+            float maxPanY = Math.max(0f, (contentHeight * (pcScreenZoom - 1.0f)) / 2.0f);
             pcScreenPanX = Math.max(-maxPanX, Math.min(maxPanX, pcScreenPanX));
             pcScreenPanY = Math.max(-maxPanY, Math.min(maxPanY, pcScreenPanY));
         }
@@ -2276,15 +2332,10 @@ public class MainActivity extends AppCompatActivity {
                     if (!movedDuringTouch && (System.currentTimeMillis() - touchDownMs) < 280L) {
                         vibrateGentle();
                         if (pcLiveScreenEnabled) {
-                            int vw = Math.max(1, v.getWidth());
-                            int vh = Math.max(1, v.getHeight());
-                            float cx = vw / 2.0f;
-                            float cy = vh / 2.0f;
-                            float unzoomedX = ((ev.getX() - cx - pcScreenPanX) / pcScreenZoom) + cx;
-                            float unzoomedY = ((ev.getY() - cy - pcScreenPanY) / pcScreenZoom) + cy;
-                            float nx = Math.max(0f, Math.min(1f, unzoomedX / (float) vw));
-                            float ny = Math.max(0f, Math.min(1f, unzoomedY / (float) vh));
-                            sendPcRemoteNormTap(nx, ny);
+                            float[] normalized = mapPcScreenTouchToNorm(ev.getX(), ev.getY());
+                            if (normalized != null) {
+                                sendPcRemoteNormTap(normalized[0], normalized[1]);
+                            }
                         } else {
                             sendPcRemoteStr("click", "button", "left");
                         }
@@ -2294,7 +2345,7 @@ public class MainActivity extends AppCompatActivity {
             return false;
         });
         padCard.addView(monitorFrame, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(224)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(260)));
 
         // 1b. Live PC Screen Zoom Out / Reset / Zoom In Control Row
         LinearLayout zoomRow = new LinearLayout(this);
@@ -2884,32 +2935,30 @@ public class MainActivity extends AppCompatActivity {
                     String tr = ipItem.trim();
                     if (tr.isEmpty()) continue;
                     String fullLan = tr.startsWith("http") ? tr : ("http://" + tr + ":" + portNum);
+                    // Ignore unsafe optional LAN hints instead of rejecting a valid HTTPS QR.
+                    if (!BridgeUrlPolicy.isAllowed(fullLan)) continue;
                     if (sbLans.length() > 0) sbLans.append(",");
                     sbLans.append(fullLan);
                 }
                 extraLanUrlsCsv = sbLans.toString();
             }
 
-            boolean onWifi = isCurrentlyOnWifi();
-            if (!onWifi && wanParam != null && !wanParam.isEmpty()) {
+            // A Wi-Fi connection does not prove that the phone is on the PC's LAN.
+            // Prefer the authenticated HTTPS route from the single QR whenever it
+            // exists; retain only private-LAN endpoints as race/fallback candidates.
+            if (lanParam != null && !lanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(lanParam)) {
+                lanParam = "";
+            }
+            if (wanParam != null && !wanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(wanParam)) {
+                wanParam = "";
+            }
+            if (wanParam != null && !wanParam.isEmpty()) {
                 base = wanParam;
-            } else if (onWifi && lanParam != null && !lanParam.isEmpty()) {
+            } else if (lanParam != null && !lanParam.isEmpty()) {
                 base = lanParam;
-            } else if (base.isEmpty()) {
-                base = (wanParam != null && !wanParam.isEmpty()) ? wanParam : (lanParam != null ? lanParam : "");
             }
 
-            boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base)
-                    || (lanParam != null && !lanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(lanParam))
-                    || (wanParam != null && !wanParam.isEmpty() && !BridgeUrlPolicy.isAllowed(wanParam));
-            if (!unsafeCleartextEndpoint && !extraLanUrlsCsv.isEmpty()) {
-                for (String candidate : extraLanUrlsCsv.split(",")) {
-                    if (!BridgeUrlPolicy.isAllowed(candidate)) {
-                        unsafeCleartextEndpoint = true;
-                        break;
-                    }
-                }
-            }
+            boolean unsafeCleartextEndpoint = !BridgeUrlPolicy.isAllowed(base);
             if (unsafeCleartextEndpoint) {
                 Toast.makeText(this,
                         "For safety, HTTP pairing is limited to private LAN IPs; public endpoints must use HTTPS.",
@@ -3008,6 +3057,21 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 if (gatePermBtn != null) gatePermBtn.setVisibility(View.VISIBLE);
                 Toast.makeText(this, AppStrings.t(this, "qr_cam_perm_needed"), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_REQUEST_CAMERA) {
+            String facing = pendingRequestedCameraFacing;
+            pendingRequestedCameraFacing = "";
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    && ensureAgentMasterActive()) {
+                SonuBridgeService service = SonuBridgeService.INSTANCE;
+                if (service != null) {
+                    service.switchCamera("front".equalsIgnoreCase(facing) ? "front" : "back");
+                    refreshUiState();
+                } else {
+                    Toast.makeText(this, "Paired camera service is unavailable. Retry the request.", Toast.LENGTH_LONG).show();
+                }
+            } else {
+                Toast.makeText(this, "Camera permission was not granted; no phone camera was started.", Toast.LENGTH_LONG).show();
             }
         }
     }

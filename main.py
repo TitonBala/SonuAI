@@ -44,7 +44,9 @@ for _stream in (sys.stdout, sys.stderr):
 
 try:
     import sounddevice as sd
-except (ModuleNotFoundError, OSError):
+except Exception:
+    # PortAudio can be installed while its default host (for example PulseAudio
+    # in a headless runner) is unavailable. Keep the UI usable without audio I/O.
     sd = None
 
 try:
@@ -708,11 +710,12 @@ TOOL_DECLARATIONS = [
     {
         "name": "screen_process",
         "description": (
-            "Captures and analyzes the computer/mobile screen or webcam image and RETURNS the analysis "
-            "as text — ONLY use THIS tool when the user EXPLICITLY asks to look at, read, or describe "
-            "what is currently visible on their screen (angle='screen') or camera (angle='camera'). "
-            "NEVER call this tool for greetings ('hi', 'how are you'), normal chat, or non-visual questions! "
-            "After it returns, speak the result naturally."
+            "Captures and analyzes the currently pinned PC/phone screen or camera source and RETURNS the analysis "
+            "as text — ONLY use THIS tool when the user EXPLICITLY asks to inspect current visual input. "
+            "For phone-specific requests, first verify the pin with `vision_status`; if needed, call `set_vision_source` "
+            "for mobile_screen or mobile_camera_front/back. Do not silently substitute the PC display/webcam for a phone. "
+            "Phone screen sharing and phone camera streaming must be started by the user in Sonu Mobile Connect, "
+            "with Android's own permission prompt where applicable. NEVER call this for greetings or normal chat."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -726,11 +729,10 @@ TOOL_DECLARATIONS = [
     {
         "name": "camera_vision",
         "description": (
-            "Captures a verified live HD frame from the user's webcam/camera and answers any "
-            "visual question about who is in front of the camera, what object/paper/product they "
-            "are holding, their expression, surroundings, or lighting. ALWAYS use `camera_vision` "
-            "(or `screen_process(angle='camera')`) for ANY camera/webcam visual question — NEVER "
-            "use `document_qa` for camera questions!"
+            "Analyzes a fresh frame from the explicitly pinned PC webcam or paired-phone camera and answers "
+            "visual questions. Use only after `camera` and `cloud_vision` consent; phone frames must already be "
+            "streaming from the user's selected phone camera. For a phone-specific ask, do not substitute the PC webcam; "
+            "check `vision_status` and pin mobile_camera_front/back if needed. NEVER use `document_qa` for camera input."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -742,13 +744,24 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "vision_status",
+        "description": (
+            "Reports the selected PC/phone screen and camera sources, independent capture/cloud consent, "
+            "local dependencies, and freshness of already-received phone frames. This is metadata-only: "
+            "it does not start capture, open a device, or contact a provider. Use it to diagnose why an "
+            "explicit screen/camera inspection is unavailable."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}, "required": []}
+    },
+    {
         "name": "set_vision_source",
         "description": (
-            "Pins the visual source used by screen/camera inspection and the optional live feed. "
-            "This only selects a source; it does NOT grant screen, camera, or cloud-vision consent. "
-            "For kind=screen choose desktop or mobile_screen; for kind=camera choose webcam, "
+            "Pins the visual source used by one-shot screen/camera inspection and the optional live feed. "
+            "This only selects a source; it does NOT grant screen, camera, or cloud-vision consent and does not "
+            "start a phone stream. For kind=screen choose desktop or mobile_screen; for kind=camera choose webcam, "
             "mobile_camera_front, or mobile_camera_back; for kind=live choose off, screen, or camera. "
-            "A missing or stale pinned source is reported without silently substituting another source."
+            "For phone input, the user must also start Screen Share or a camera in Sonu Mobile Connect. "
+            "A missing/stale pin is reported without silently substituting another source."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -2198,9 +2211,42 @@ class SonuAILive:
         except Exception:
             prefs = {
                 "microphone": False, "screen": False, "camera": False,
-                "cloud_vision": False, "cloud_memory": False, "memory": False,
+                "cloud_vision": True, "cloud_project_documents": False,
+                "cloud_memory": False, "memory": False,
                 "pc_inventory": False, "notifications": False, "proactive": False,
             }
+
+        # Migrate only the previous release's forced-OFF screen/camera
+        # permissions. Keep the separate live-source selection unchanged; this
+        # migration itself never opens a device or starts a capture worker.
+        try:
+            profile = up.get_profile()
+            migration_key = "privacy_request_driven_capture_controls_v2"
+            if not profile.get(migration_key):
+                updates = {migration_key: True}
+                if profile.get("privacy_request_driven_vision_migrated") is True:
+                    if profile.get("privacy_screen_visible") is False:
+                        updates["privacy_screen_visible"] = True
+                    if profile.get("privacy_camera_enabled") is False:
+                        updates["privacy_camera_enabled"] = True
+                up.save_profile(updates)
+                persisted = up.get_profile()
+                if persisted.get(migration_key) is not True:
+                    raise RuntimeError("request-only visual permission migration could not be persisted")
+                from core.privacy import clear_privacy_cache, privacy_snapshot
+                clear_privacy_cache()
+                prefs = privacy_snapshot()
+        except Exception:
+            # A failed migration must not restore an old always-on visual feed.
+            try:
+                from core.privacy import clear_privacy_cache, set_runtime_disabled
+                clear_privacy_cache()
+                set_runtime_disabled("screen", True)
+                set_runtime_disabled("camera", True)
+            except Exception:
+                pass
+            prefs["screen"] = False
+            prefs["camera"] = False
 
         if not prefs.get("microphone", False):
             try:
@@ -3062,8 +3108,22 @@ class SonuAILive:
             pass
 
     def _rolling_digest(self, limit: int = 2800) -> str:
-        """Flatten the recent-context buffer into the prompt-able string."""
-        joined = "".join(self._rolling_parts)[-MAX_ROLLING_CHARS:]
+        """Flatten recent context, restoring the saved short-term tail after restart."""
+        joined = "".join(getattr(self, "_rolling_parts", []))[-MAX_ROLLING_CHARS:]
+        if not joined:
+            # A prior-session summary is local memory. Do not put it back into a
+            # provider prompt unless both local memory and cloud-memory consent
+            # are currently enabled.
+            try:
+                from core.privacy import is_enabled as _privacy_enabled
+                if _privacy_enabled("memory") and _privacy_enabled("cloud_memory"):
+                    memory = load_memory()
+                    entry = (memory.get("notes") or {}).get("latest_session_context", {})
+                    prior = str((entry.get("value") if isinstance(entry, dict) else entry) or "").strip()
+                    if prior:
+                        joined = "[Prior saved session context]\n" + prior + "\n"
+            except Exception:
+                pass
         if len(joined) > limit:
             joined = joined[-limit:]
             cut = joined.find("\n")
@@ -3077,6 +3137,9 @@ class SonuAILive:
         try:
             with self._phase_lock:
                 self._roll_turns = 0
+            from core.privacy import is_enabled as _privacy_enabled
+            if not _privacy_enabled("memory"):
+                return
             recent = self._rolling_digest(limit=2400)
             if not recent:
                 return
@@ -3148,12 +3211,38 @@ class SonuAILive:
             return
         title = str(ev.get("title") or "Project").strip()
         ok = bool(ev.get("ok"))
+        charter_prepared = bool(ev.get("charter_prepared"))
+        paused = bool(ev.get("paused"))
+        canceled = bool(ev.get("canceled"))
+        pending_step = str(ev.get("pending_step") or "").strip()
         files_n = int(ev.get("files_written") or 0)
         entry = str(ev.get("entry_point") or "").strip()
         ws = str(ev.get("workspace") or "").strip()
         team = str(ev.get("team_name") or "Project Studio").strip()
         dur = float(ev.get("duration_s") or 0.0)
         err = str(ev.get("error") or "").strip()
+        if ok:
+            try:
+                import projects as _project_checks
+                post_check = _project_checks.verify_project_build_artifacts(
+                    {
+                        "ok": True,
+                        "files_written": files_n,
+                        "workspace": ws,
+                        "acceptance": ev.get("acceptance") or {},
+                    },
+                    workspace=ws,
+                )
+                ok = bool(post_check.get("ok"))
+                if ok:
+                    files_n = len(post_check.get("verified_files") or [])
+                else:
+                    pending_step = "artifact_verification"
+                    err = ", ".join(post_check.get("errors") or ["artifact_verification_failed"])
+            except Exception:
+                ok = False
+                pending_step = "artifact_verification"
+                err = "artifact_verification_unavailable"
 
         lang = "en"
         try:
@@ -3161,7 +3250,18 @@ class SonuAILive:
         except Exception:
             pass
 
-        if ok:
+        if charter_prepared:
+            revision = int(ev.get("charter_revision") or 0)
+            ui_msg = (
+                f"SYS: 📄 Project Charter draft v{revision} for '{title}' is ready for review. "
+                "No product build has started; approve the draft to continue."
+            )
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT CHARTER READY, NOT A BUILD]: Charter draft v{revision} for '{title}' "
+                "is ready for review. Tell the user clearly that no product agents ran and no finished deliverable exists yet; "
+                "they must approve the exact Charter revision before the build starts."
+            )
+        elif ok:
             if lang == "bn":
                 ui_msg = f"SYS: ✅ প্রজেক্ট সম্পন্ন হয়েছে: '{title}' ({files_n}টি ফাইল প্রস্তুত{f' · {entry}' if entry else ''}, সময়: {dur:.1f}s)"
             elif lang == "hi":
@@ -3175,11 +3275,36 @@ class SonuAILive:
                 + "). Immediately speak to the user warmly in 1-2 short natural sentences in their active language "
                 "confirming that their project/image/video work has been completed and is ready!"
             )
-        else:
-            ui_msg = f"SYS: ⚠️ Project '{title}' stopped ({err[:90] or 'check Studio log'})."
+        elif paused:
+            checkpoint = pending_step or "a safe checkpoint"
+            if lang == "bn":
+                ui_msg = f"SYS: ⏸ প্রজেক্ট '{title}' {checkpoint} ধাপে বিরতিতে আছে; checkpoint সংরক্ষিত, Resume দিয়ে চালানো যাবে।"
+            elif lang == "hi":
+                ui_msg = f"SYS: ⏸ प्रोजेक्ट '{title}' {checkpoint} चरण पर रुका है; checkpoint सुरक्षित है, Resume से जारी कर सकते हैं।"
+            else:
+                ui_msg = f"SYS: ⏸ Project '{title}' paused at {checkpoint}; its checkpoint is saved and can be resumed."
             voice_prompt = (
-                f"[SYSTEM EVENT — PROJECT STATUS]: '{title}' encountered an issue ({err[:120] or 'incomplete'}). "
-                "Briefly let the user know in 1 short sentence and offer to retry or adjust."
+                f"[SYSTEM EVENT — PROJECT PAUSED]: '{title}' paused safely at {checkpoint}. "
+                "Tell the user it was paused, not completed, and can be resumed from the project panel."
+            )
+        elif canceled:
+            checkpoint = pending_step or "the current safe boundary"
+            if lang == "bn":
+                ui_msg = f"SYS: ⏹ প্রজেক্ট '{title}' {checkpoint} ধাপে বাতিল হয়েছে; অসম্পূর্ণ কাজ সম্পন্ন বলে দেখানো হয়নি।"
+            elif lang == "hi":
+                ui_msg = f"SYS: ⏹ प्रोजेक्ट '{title}' {checkpoint} पर रद्द हुआ; अधूरे काम को पूरा नहीं बताया गया।"
+            else:
+                ui_msg = f"SYS: ⏹ Project '{title}' was canceled at {checkpoint}; partial work is not marked complete."
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT CANCELED]: '{title}' was canceled at {checkpoint}. "
+                "Tell the user it was canceled and is not being reported as completed."
+            )
+        else:
+            issue = err[:120] or pending_step or "verification did not pass"
+            ui_msg = f"SYS: ⚠️ Project '{title}' is NOT verified as complete ({issue})."
+            voice_prompt = (
+                f"[SYSTEM EVENT — PROJECT NOT VERIFIED]: '{title}' did not pass completion verification ({issue}). "
+                "Do not say the project is complete. Briefly tell the user what remains and offer to retry or inspect the workspace."
             )
 
         try:
@@ -3382,7 +3507,7 @@ class SonuAILive:
                 selected_source,
             )
             profile = up.get_profile()
-            kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+            kind = str(profile.get("vision_live_source") or "off").strip().lower()
             if kind not in {"screen", "camera"}:
                 return ""
             source = selected_source(profile, kind)
@@ -3686,6 +3811,13 @@ class SonuAILive:
         def _set_character(args):
             return self._switch_character(args.get("character") or args.get("name"))
 
+        def _vision_status(_args):
+            try:
+                from core.vision.diagnostics import format_vision_status, vision_status_snapshot
+                return format_vision_status(vision_status_snapshot())
+            except Exception as exc:
+                return f"Vision status is unavailable ({type(exc).__name__}); no capture was started."
+
         def _set_vision_source(args):
             import re as _re
             kind = str((args or {}).get("kind") or "").strip().lower()
@@ -3716,6 +3848,9 @@ class SonuAILive:
                 mobile_source = source.startswith("mobile_camera_")
                 if mobile_source:
                     updates["vision_camera_device_id"] = device or (old_device if old_source == source else "")
+                    updates["vision_camera_index"] = None
+                elif old_source != source and (args or {}).get("camera_index") is None:
+                    updates["vision_camera_index"] = None
                 elif device:
                     return "device_id is only valid for a mobile camera source."
                 else:
@@ -3928,6 +4063,7 @@ class SonuAILive:
             "youtube_video":     (_lazy("actions.youtube_video", "youtube_video", response=None, player=ui), 90),
             "screen_process":    (_lazy("actions.screen_processor", "screen_process", player=ui), 120),
             "camera_vision":     (_lazy("actions.screen_processor", "camera_vision", player=ui), 120),
+            "vision_status":     (_vision_status, 10),
             "set_vision_source": (_set_vision_source, 15),
             "voice_status":      (_voice_status, 15),
             "computer_settings": (_lazy("actions.computer_settings", "computer_settings", response=None, player=ui), 120),
@@ -5305,6 +5441,10 @@ class SonuAILive:
     def agent_off(self):
         """Power the live agent COMPLETELY OFF: close session, mic, speaker,
         wake-word, and lock text input ("এক কথায় সম্পূর্ণ বন্ধ")."""
+        try:
+            self._persist_rolling_summary()
+        except Exception:
+            pass
         self._agent_off = True
         self.agent_state = "off"
         self._ready = False
@@ -5527,7 +5667,7 @@ class SonuAILive:
                     continue
 
                 profile = up.get_profile()
-                live_kind = str(profile.get("vision_live_source") or "screen").strip().lower()
+                live_kind = str(profile.get("vision_live_source") or "off").strip().lower()
                 if live_kind == "off":
                     continue
                 if live_kind not in {"screen", "camera"}:
@@ -7000,7 +7140,26 @@ class SonuAILive:
                     for t in tasks:
                         t.add_done_callback(_on_task_done)
 
-                    await first_death.wait()
+                    try:
+                        await first_death.wait()
+                    except asyncio.CancelledError:
+                        # The application/test runner may cancel ``run()`` during
+                        # shutdown. Do not leave session workers behind when
+                        # cancellation interrupts the normal capped teardown.
+                        for worker in tasks:
+                            if not worker.done():
+                                worker.cancel()
+                        if tasks:
+                            await asyncio.wait(tasks, timeout=5)
+                        if session is not None:
+                            closing = asyncio.create_task(session.close())
+                            await asyncio.wait({closing}, timeout=5)
+                        if session_cm is not None:
+                            exiting = asyncio.create_task(
+                                session_cm.__aexit__(None, None, None)
+                            )
+                            await asyncio.wait({exiting}, timeout=5)
+                        raise
 
                     for t in tasks:
                         if t.done():

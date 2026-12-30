@@ -21,7 +21,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("prompt", "output_path", "lut_preset"),
         "output": "PNG image file",
         "data_flow": "Prompt-only text-to-image; source-image upload is not involved.",
-        "evidence": "No direct image_editor success/error test.",
+        "evidence": "Offline image_editor success/fallback path is covered by tests/test_studio_action_manifest.py::test_all_image_editor_actions_use_separate_outputs_and_keep_source_immutable; provider quality is not tested.",
     },
     {
         "name": "create_logo",
@@ -29,7 +29,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("brand_name", "tagline", "primary_color", "accent_color", "output_path"),
         "output": "Transparent PNG, SVG lockup, and showcase PNG",
         "data_flow": "Local logo bundle generation; no screen/camera capture.",
-        "evidence": "Logo engine bundle is tested; image_editor wrapper is not directly tested.",
+        "evidence": "Logo engine output is tested in tests/test_v230_comprehensive_upgrades.py; wrapper dispatch is covered by tests/test_studio_action_manifest.py::test_all_image_editor_actions_use_separate_outputs_and_keep_source_immutable.",
     },
     {
         "name": "beauty_retouch",
@@ -37,7 +37,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "preset", "output_path"),
         "output": "Retouched PNG image file",
         "data_flow": "Local processing of a user-provided image file.",
-        "evidence": "No direct image_editor success/error test.",
+        "evidence": "Wrapper success, separate output and source immutability are covered by tests/test_studio_action_manifest.py::test_all_image_editor_actions_use_separate_outputs_and_keep_source_immutable; face-quality behavior needs visual acceptance.",
     },
     {
         "name": "color_grade",
@@ -45,7 +45,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "lut_preset", "intensity", "output_path"),
         "output": "Color-graded PNG image file",
         "data_flow": "Local processing of a user-provided image file.",
-        "evidence": "Direct success path in tests/test_v230_comprehensive_upgrades.py::test_luxury_logo_engine_and_image_editor_tools.",
+        "evidence": "Direct image-editor success path in tests/test_v230_comprehensive_upgrades.py; all-route/source-immutability smoke is also covered in tests/test_studio_action_manifest.py.",
     },
     {
         "name": "remove_background",
@@ -53,7 +53,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "output_path"),
         "output": "RGBA PNG image file",
         "data_flow": "Local OpenCV processing of a user-provided image file.",
-        "evidence": "No direct image_editor success/error test.",
+        "evidence": "Mocked GrabCut wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; segmentation quality requires visual acceptance.",
     },
     {
         "name": "upscale_sharpen",
@@ -61,7 +61,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "scale", "output_path"),
         "output": "Upscaled PNG image file",
         "data_flow": "Local OpenCV processing of a user-provided image file.",
-        "evidence": "No direct image_editor success/error test.",
+        "evidence": "Local OpenCV wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; visual fidelity is not certified.",
     },
     {
         "name": "crop_resize",
@@ -69,7 +69,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "aspect_ratio", "width", "height", "output_path"),
         "output": "Resized/cropped PNG image file",
         "data_flow": "Local processing of a user-provided image file.",
-        "evidence": "Direct success path in tests/test_v230_comprehensive_upgrades.py::test_luxury_logo_engine_and_image_editor_tools.",
+        "evidence": "Direct crop/resize coverage in tests/test_v230_comprehensive_upgrades.py and tests/test_studio_action_manifest.py; source immutability is checked by the latter.",
     },
     {
         "name": "add_typography",
@@ -77,7 +77,7 @@ _IMAGE_ACTION_SPECS = (
         "inputs": ("image_path", "headline", "subtext", "output_path"),
         "output": "PNG image file with text overlay",
         "data_flow": "Local processing of a user-provided image file.",
-        "evidence": "No direct image_editor success/error test.",
+        "evidence": "Wrapper routing/output and source immutability are covered with a deterministic renderer stub in tests/test_studio_action_manifest.py; rendered text quality needs review.",
     },
 )
 
@@ -88,7 +88,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("title", "prompt", "video_path", "output_path"),
         "output": "Project build request; output is asynchronous and owned by project_manager.",
         "data_flow": "May delegate to configured project/media providers; not a local-only guarantee.",
-        "evidence": "No direct video_editor wrapper success/error test.",
+        "evidence": "Project-manager delegation and source reference preservation are covered with a mock in tests/test_studio_action_manifest.py; provider/render acceptance is separate.",
     },
     {
         "name": "trim",
@@ -104,7 +104,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("clips", "output_path"),
         "output": "Merged MP4 video file",
         "data_flow": "Local FFmpeg processing of user-provided video files.",
-        "evidence": "No direct video_editor wrapper success/error test.",
+        "evidence": "Mocked FFmpeg wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; actual mux/decode acceptance remains open.",
     },
     {
         "name": "reframe_9_16",
@@ -112,7 +112,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("video_path", "output_path"),
         "output": "Reframed 9:16 MP4 video file",
         "data_flow": "Local FFmpeg processing of a user-provided video file.",
-        "evidence": "Timeline-engine tests are separate; no direct video_editor wrapper test.",
+        "evidence": "Mocked FFmpeg wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; aspect/crop quality and decode remain separate acceptance.",
     },
     {
         "name": "speed_ramp",
@@ -120,7 +120,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("video_path", "speed", "output_path"),
         "output": "Speed-adjusted MP4 video file",
         "data_flow": "Local FFmpeg processing of a user-provided video file.",
-        "evidence": "No direct video_editor wrapper success/error test.",
+        "evidence": "Mocked FFmpeg wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; real audio/video sync needs media acceptance.",
     },
     {
         "name": "color_grade_lut",
@@ -128,7 +128,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("video_path", "lut_preset", "output_path"),
         "output": "LUT-graded MP4 video file",
         "data_flow": "Local FFmpeg processing of a user-provided video file.",
-        "evidence": "No direct video_editor wrapper success/error test.",
+        "evidence": "Mocked FFmpeg and temporary-LUT cleanup are covered in tests/test_studio_action_manifest.py; actual color/render quality is unverified.",
     },
     {
         "name": "extract_audio",
@@ -136,7 +136,7 @@ _VIDEO_ACTION_SPECS = (
         "inputs": ("video_path", "output_path"),
         "output": "MP3 audio file",
         "data_flow": "Local FFmpeg processing of a user-provided video file.",
-        "evidence": "No direct video_editor wrapper success/error test.",
+        "evidence": "Mocked FFmpeg wrapper output and source immutability are covered in tests/test_studio_action_manifest.py; actual audio decode/listen check remains open.",
     },
 )
 

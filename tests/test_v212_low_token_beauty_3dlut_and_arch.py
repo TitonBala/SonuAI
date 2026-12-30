@@ -6,7 +6,7 @@
   3. `0`-Token Cinematic 33³ 3D LUT, `.cube` Parser/Exporter, CIE-LAB CLAHE, Film Halation,
      True 3D Depth-Map Perspective Camera (`orbit_3d`, `dolly_3d`, `vertigo_3d`, `rack_focus_3d`),
      Bokeh DoF, 3D Extruded Stage & 6 Pro Cinema Transitions (`core/studio/cinematic_lut_3d.py`)
-  4. 100% Codebase-Faithful Interactive 3D Architecture Diagram (`SonuAI_v2.1.2_Full_3D_Architecture.html`)
+  4. Source-mapped interactive 3D architecture draft (JavaScript syntax and node/edge/link integrity checks; not runtime certification)
 """
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_v212_version_spec_and_signed_apk():
     import main
 
-    assert main.APP_VERSION == "2.7.6"
+    assert main.APP_VERSION == "2.7.7"
     iss_txt = (ROOT / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.7.6"' in iss_txt
+    assert '#define MyAppVersion "2.7.7"' in iss_txt
 
     spec_txt = (ROOT / "sonu_ai.spec").read_text(encoding="utf-8")
     for mod in (
@@ -210,18 +210,19 @@ def test_cinematic_3d_lut_cube_depth_and_6_transitions():
         assert tr_out.shape == sample.shape and tr_out.dtype == np.uint8
 
 
-def test_v212_3d_architecture_html_100pct_codebase_accurate():
-    # Keep the architecture validation tied to the maintained release document;
-    # historical v2.1.2 artifacts were never part of this source checkout.
-    arch_p = ROOT / "SonuAI_v2.7.6_Full_3D_Architecture.html"
+def test_v212_3d_architecture_draft_has_valid_javascript_and_expected_nodes(tmp_path: Path):
+    # Historical v2.1.2 artifacts were never part of this source checkout.
+    arch_p = ROOT / "SonuAI_v2.7.7_Draft_Full_3D_Architecture.html"
     assert arch_p.is_file()
+    legacy_path = ROOT / "SonuAI_v2.7.6_Full_3D_Architecture.html"
+    assert "SonuAI_v2.7.7_Draft_Full_3D_Architecture.html" in legacy_path.read_text(encoding="utf-8")
     html = arch_p.read_text(encoding="utf-8")
     m = re.search(r"<script>(.*)</script>", html, re.S)
     assert m is not None
     js_src = m.group(1)
 
     # Verify JS syntax cleanly with Node.js
-    tmp_js = Path("/tmp/_sonu_arch_v212_test.js")
+    tmp_js = tmp_path / "sonu_architecture_draft.js"
     tmp_js.write_text(js_src, encoding="utf-8")
     try:
         chk = subprocess.run(["node", "--check", str(tmp_js)], capture_output=True, text=True, timeout=15)
@@ -233,6 +234,10 @@ def test_v212_3d_architecture_html_100pct_codebase_accurate():
         'id: "voice_session"',
         'id: "deck_mobile_edge"',
         'id: "project_planner"',
+        'id: "project_charter"',
+        'id: "agent_governance"',
+        'id: "code_optimizer"',
+        'id: "project_lifecycle"',
         'id: "beauty_module"',
         'id: "color_pipeline"',
         'id: "provider_hub"',
@@ -241,3 +246,13 @@ def test_v212_3d_architecture_html_100pct_codebase_accurate():
         "core/studio/token_optimizer.py",
     ):
         assert must_have in html
+
+    node_section = js_src.split("const NODES = [", 1)[1].split("const EDGES = [", 1)[0]
+    edge_section = js_src.split("const EDGES = [", 1)[1].split("const TOUR_STEPS = [", 1)[0]
+    node_ids = re.findall(r'\{\s*id:\s*"([^"]+)"', node_section)
+    edges = re.findall(r'\{\s*from:\s*"([^"]+)"\s*,\s*to:\s*"([^"]+)"', edge_section)
+    assert node_ids and len(node_ids) == len(set(node_ids))
+    assert edges and all(source in node_ids and target in node_ids for source, target in edges)
+    assert set(re.findall(r'data-guide-node="([^"]+)"', html)).issubset(set(node_ids))
+    assert 'textContent = String(NODES.length)' in js_src
+    assert 'textContent = String(EDGES.length)' in js_src

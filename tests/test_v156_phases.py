@@ -277,11 +277,13 @@ class ObservabilityTest(unittest.TestCase):
 # ═══════════════════ INV-3 core — screen feed policy ═══════════════════
 class ScreenFeedPolicyTest(unittest.TestCase):
 
-    def test_missing_choice_fails_closed_and_explicit_choice_is_preserved(self):
-        self.assertFalse(screen_visible_from_profile({}))
-        self.assertFalse(screen_visible_from_profile(None))
+    def test_fresh_default_is_enabled_and_explicit_choice_is_preserved(self):
+        self.assertTrue(screen_visible_from_profile({}))
+        self.assertTrue(screen_visible_from_profile(None))
         self.assertTrue(screen_visible_from_profile(
             {"privacy_screen_visible": True}))
+        self.assertFalse(screen_visible_from_profile(
+            {"privacy_screen_visible": "not-a-valid-choice"}))
 
     def test_privacy_toggle_off(self):
         self.assertFalse(screen_visible_from_profile(
@@ -315,7 +317,7 @@ class V156WiringTest(unittest.TestCase):
     def test_app_version(self):
         import re
         version_src = (ROOT / "core" / "version.py").read_text(encoding="utf-8")
-        self.assertRegex(version_src, r'__version__\s*=\s*["\']2\.7\.6["\']')
+        self.assertRegex(version_src, r'__version__\s*=\s*["\']2\.7\.7["\']')
 
     def test_ui_literals_156(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")

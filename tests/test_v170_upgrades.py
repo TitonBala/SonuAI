@@ -503,6 +503,37 @@ class ConnectedAppsCDPMessagingV170Test(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_whatsapp_contact_search_reaches_contacts_beyond_visible_first_chat(self):
+        import connected_apps as ca
+
+        state = {"query": ""}
+        contacts = ("Milan Mama", "Rahim Uddin", "Nusrat Jahan")
+
+        class FakeCDP:
+            def eval_js(self, expression):
+                if "cell-frame-container" in expression:
+                    query = state["query"].casefold()
+                    match = next((name for name in contacts if query and query in name.casefold()), None)
+                    if match:
+                        return {"title": match, "label": match, "x": 90, "y": 140}
+                    return []
+                if "#main footer" in expression and "Boolean" in expression:
+                    return True
+                return []
+
+        def insert(_cdp, _selector, text, clear_first=False):
+            state["query"] = text
+            return {"ok": True, "actual": text}
+
+        with mock.patch.object(ca, "_cdp_insert_rich_text", side_effect=insert), \
+             mock.patch.object(ca, "_cdp_press_key"), \
+             mock.patch.object(ca, "_cdp_click_xy"), \
+             mock.patch.object(ca.time, "sleep"):
+            for contact in contacts:
+                ok, found = ca._open_whatsapp_contact_in_dom(FakeCDP(), contact)
+                self.assertTrue(ok, contact)
+                self.assertEqual(found, contact)
+
     def test_messenger_send_via_connected_app_tool(self):
         import connected_apps as ca
 

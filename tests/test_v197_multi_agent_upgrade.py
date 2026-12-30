@@ -25,10 +25,10 @@ from core.studio import asset_bridge, domain_agents, media_apk_engine, social_ag
 
 def test_v197_version_alignment():
     root = Path(main.__file__).resolve().parent
-    assert main.APP_VERSION == "2.7.6"
+    assert main.APP_VERSION == "2.7.7"
     iss_txt = (root / "SonuAI.iss").read_text(encoding="utf-8")
     ui_txt = (root / "ui.py").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.7.6"' in iss_txt
+    assert '#define MyAppVersion "2.7.7"' in iss_txt
     assert 'text=f"{APP_VERSION} / TITON"' in ui_txt
     assert "SONU AI" in ui_txt
 
@@ -113,8 +113,12 @@ def test_precoder_brand_logo_and_asset_bridge_runs_before_coder(tmp_path: Path):
             })
         elif "Agent 3 — BUILDER" in sys_txt:
             reply = json.dumps({"commands": [], "notes": "All checks green."})
-        elif "Agent 4 — REVIEWER" in sys_txt:
-            reply = "APPROVED\nAll contract files and brand assets verified."
+        elif "READ-ONLY REVIEWER" in sys_txt:
+            reply = json.dumps({
+                "status": "pass",
+                "findings": [],
+                "evidence_refs": ["sonuai_build_check.md"],
+            })
         else:
             reply = "# Delivery Summary\nReady to launch."
 

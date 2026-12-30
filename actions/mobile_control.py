@@ -22,7 +22,6 @@ from typing import Any
 
 from core.mobile.mobile_bridge import get_mobile_bridge
 from core.mobile.mobile_memory_ingestor import (
-    ingest_mobile_screen_or_vision_memory,
     resolve_calibrated_mobile_app,
     search_mobile_memories,
 )
@@ -326,17 +325,17 @@ def mobile_control(
     if _requests_payment_app(raw_action, params):
         return PAYMENT_APP_BLOCK_MESSAGE
     if raw_action in ("read_screen", "get_screen", "ui_tree", "inspect_screen"):
-        try:
-            from core.privacy import is_enabled
-            if not is_enabled("screen"):
-                return "Mobile screen capture is disabled in Settings → Privacy."
-            if not is_enabled("cloud_vision"):
-                return (
-                    "Mobile screen content stays local. Enable Cloud vision in "
-                    "Settings → Privacy before sending screen text to the assistant provider."
-                )
-        except Exception:
-            return "Screen/cloud-vision permission could not be verified; no mobile screen was read."
+        # This tool action is itself an explicit request for the paired phone.
+        # Reuse the one-shot vision route so Android's own screen-capture prompt
+        # remains authoritative and the stream is stopped after a fresh frame.
+        question = str(params.get("question") or params.get("text") or "Describe the current phone screen.").strip()
+        from actions.screen_processor import screen_process
+        return screen_process(
+            {"angle": "screen", "text": f"Please inspect the screen on my paired phone. {question}"},
+            response=response,
+            player=player,
+            session_memory=session_memory,
+        )
     bridge = get_mobile_bridge()
     bridge.start()
 
@@ -414,35 +413,6 @@ def mobile_control(
     snap_now = bridge.get_status_snapshot()
     dev_now = snap_now.get("primary_device") or {}
     acc_ready = bool(dev_now.get("accessibility_enabled"))
-
-    if raw_action in ("read_screen", "get_screen", "ui_tree", "inspect_screen"):
-        # Prefer instant WebSocket Accessibility UI tree + silent Android 11+ screenshot first!
-        res = bridge.send_command(
-            "get_ui_tree",
-            {"include_screenshot": True},
-            wait_timeout=5.5,
-        )
-        ui_txt = str(res.get("ui_summary") or dev_now.get("ui_summary") or "").strip()
-        fg_app = str(res.get("foreground_app") or dev_now.get("foreground_app") or "").strip()
-        img_p = str(res.get("image_path") or "").strip()
-        if not img_p:
-            fp = bridge.get_latest_frame_path(max_age_sec=30.0)
-            img_p = str(fp) if fp else ""
-        if ui_txt and "not enabled" not in ui_txt.lower():
-            ingest_mobile_screen_or_vision_memory(ui_txt, app_name=fg_app, kind="screen", image_path=img_p)
-            frame_note = f"\n[Visual Screenshot Saved: {img_p}]" if img_p else ""
-            app_hdr = f" ({fg_app})" if fg_app else ""
-            return f"Mobile Screen UI Elements{app_hdr}:\n{ui_txt[:2800]}{frame_note}"
-
-        from core.mobile.adb_controller import get_adb_controller
-        adb_ui = get_adb_controller().read_screen_summary()
-        if adb_ui:
-            ingest_mobile_screen_or_vision_memory(adb_ui, app_name=fg_app or "Phone Screen", kind="screen")
-            return f"Mobile Screen UI Elements:\n{adb_ui[:2800]}"
-        return (
-            "To read inside external apps, enable 'SONU Full Assistant (Accessibility)' once in "
-            "SONU AI Mobile App → ☰ Menu → Phone Control (1-tap setup)."
-        )
 
     from core.mobile.adb_controller import get_adb_controller
     adb = get_adb_controller()

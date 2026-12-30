@@ -34,15 +34,15 @@ def test_v255_mobile_header_large_avatar_and_live_screen_transport():
     assert "new FrameLayout.LayoutParams(dp(86), dp(86), Gravity.CENTER)" in main_java
     # Live PC screen uses multi-transport fetchPcScreenFrameBytes + clear v2.5.5 hint
     assert "s.fetchPcScreenFrameBytes()" in main_java
-    assert "dp(224)" in main_java
+    assert "dp(260)" in main_java
 
     svc_java = (ROOT / "mobile_app" / "src" / "ai" / "sonu" / "companion" / "SonuBridgeService.java").read_text(encoding="utf-8")
     assert "public byte[] fetchPcScreenFrameBytes()" in svc_java
     assert "/api/mobile/pc_screen_frame?fmt=json&ts=" in svc_java
     assert '"pc_screen_frame".equals(tp)' in svc_java
     assert "req_pc_screen" in svc_java
-    assert "int screenWidth = fastWifi ? 1280 : (constrained ? 960 : 1120);" in svc_java
-    assert "int screenQuality = fastWifi ? 78 : (constrained ? 66 : 72);" in svc_java
+    assert "int screenWidth = fastWifi ? 1600 : (constrained ? 1120 : 1280);" in svc_java
+    assert "int screenQuality = fastWifi ? 84 : (constrained ? 74 : 80);" in svc_java
     assert "max_width" in svc_java and "screenQuality" in svc_java
 
     assert 'fastWifiScreen ? 360L : 900L' in main_java

@@ -170,7 +170,10 @@ class SixAgentNonAbortAndCompanionAppV173Test(unittest.TestCase):
             }
             runner = projects.ProjectRunner(proj, include_builder=True)
 
-            # Simulate Coder succeeding in Step 2, then Steps 3, 4, and 6 hitting transient 429 quota!
+            # Coder succeeds; Reviewer recovers from one transient 429, then
+            # returns Builder-cited evidence before acceptance can pass.
+            reviewer_attempts = {"count": 0}
+
             def _fake_ask(system: str, user: str, stage: str = "planner") -> str:
                 if stage == "planner":
                     return (
@@ -198,10 +201,20 @@ class SixAgentNonAbortAndCompanionAppV173Test(unittest.TestCase):
                             },
                         ]
                     })
-                raise RuntimeError("HTTP 429 Resource Exhausted")
+                if stage == "reviewer":
+                    reviewer_attempts["count"] += 1
+                    if reviewer_attempts["count"] == 1:
+                        raise RuntimeError("HTTP 429 Resource Exhausted")
+                    return json.dumps({
+                        "status": "pass",
+                        "findings": [],
+                        "evidence_refs": ["sonuai_build_check.md"],
+                    })
+                raise RuntimeError("Unexpected stage: " + stage)
 
-            with mock.patch.object(runner, "_ask", side_effect=_fake_ask):
+            with mock.patch.object(runner, "_ask", side_effect=_fake_ask), mock.patch("projects.time.sleep", return_value=None):
                 res = runner.run()
+            self.assertEqual(reviewer_attempts["count"], 2)
 
             self.assertTrue(res["ok"])
             completed_stages = [s["stage"] for s in res["steps"] if s.get("ok")]

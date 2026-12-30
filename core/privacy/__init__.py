@@ -10,6 +10,7 @@ from .consent import (
     is_frame_source_enabled,
     missing_consents,
     privacy_snapshot,
+    set_runtime_disabled,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "is_frame_source_enabled",
     "missing_consents",
     "privacy_snapshot",
+    "set_runtime_disabled",
 ]

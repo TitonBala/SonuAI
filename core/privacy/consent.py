@@ -1,12 +1,10 @@
-"""Explicit opt-in policy for collection and sensitive device capture.
+"""Privacy policy for device capture, cloud processing, and local collection.
 
-This module owns policy decisions only; persisted choices remain in the
-existing ``user_profile`` file, and the existing session, vision, mobile,
-PC-inventory, memory, and notification modules remain the runtime owners.
-
-Every control defaults OFF when absent or malformed. In particular, the
-legacy ``privacy_screen_visible`` key is still honored when a profile contains
-an explicit value, while a missing key is treated as no consent.
+Persisted choices remain in the existing ``user_profile`` file. On a fresh
+profile, essential voice/visual permissions default ON; optional collection and
+project-document cloud processing remain OFF. Explicit OFF values remain
+authoritative. Screen and camera access still require an explicit request, and
+the Android OS continues to enforce its own prompts.
 """
 from __future__ import annotations
 
@@ -32,6 +30,10 @@ PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
     "cloud_vision": (
         "privacy_cloud_vision_enabled",
         "Allow visual data to be sent to the configured AI provider",
+    ),
+    "cloud_project_documents": (
+        "privacy_cloud_project_documents_enabled",
+        "Allow attached project documents to be processed by the configured AI provider",
     ),
     "cloud_memory": (
         "privacy_cloud_memory_enabled",
@@ -60,6 +62,7 @@ PRIVACY_CONTROLS: dict[str, tuple[str, str]] = {
 CAPABILITY_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "screen_process": ("screen", "cloud_vision"),
     "camera_vision": ("camera", "cloud_vision"),
+    "project_document_processing": ("cloud_project_documents",),
     "vision_gesture": ("camera",),
     "wake_word": ("microphone",),
     "voice_identity": ("microphone",),
@@ -87,9 +90,26 @@ _FRAME_SOURCE_CONTROLS: dict[str, str] = {
     "photo": "camera",
 }
 
+# Essential permissions are available on a fresh install, without starting
+# a screen/camera feed or enabling optional collection. Every value remains
+# visible and revocable, and explicit stored choices take precedence.
+_DEFAULT_CHOICES: dict[str, bool] = {
+    "microphone": True,
+    "screen": True,
+    "camera": True,
+    "cloud_vision": True,
+    "cloud_project_documents": False,
+    "cloud_memory": False,
+    "memory": False,
+    "pc_inventory": False,
+    "notifications": False,
+    "proactive": False,
+}
 _TRUE_VALUES = {"1", "true", "yes", "on", "enabled"}
 _FALSE_VALUES = {"0", "false", "no", "off", "disabled", ""}
 _CACHE_LOCK = threading.Lock()
+_RUNTIME_POLICY_LOCK = threading.Lock()
+_RUNTIME_DISABLED_CONTROLS: set[str] = set()
 _CACHE_SIGNATURE: tuple[str, int, int] | None = None
 _CACHE_PROFILE: dict | None = None
 
@@ -141,35 +161,74 @@ def clear_privacy_cache() -> None:
         _CACHE_PROFILE = None
 
 
+def set_runtime_disabled(control: str, disabled: bool = True) -> bool:
+    """Apply an in-process fail-closed revocation when a durable migration fails."""
+    name = str(control or "").strip().lower()
+    if name not in PRIVACY_CONTROLS:
+        return False
+    with _RUNTIME_POLICY_LOCK:
+        if disabled:
+            _RUNTIME_DISABLED_CONTROLS.add(name)
+        else:
+            _RUNTIME_DISABLED_CONTROLS.discard(name)
+    return True
+
+
+def _runtime_disabled_snapshot() -> set[str]:
+    with _RUNTIME_POLICY_LOCK:
+        return set(_RUNTIME_DISABLED_CONTROLS)
+
+
 def privacy_snapshot(profile: dict | None = None) -> dict[str, bool]:
-    """Return all capture/collection choices, defaulting every missing key OFF."""
+    """Return visible control choices, using fresh-profile defaults for missing keys."""
     source = profile if isinstance(profile, dict) else _load_profile()
-    return {
-        name: _coerce_choice(source.get(key, False))
+    snapshot = {
+        name: _coerce_choice(source.get(key, _DEFAULT_CHOICES.get(name, False)))
         for name, (key, _label) in PRIVACY_CONTROLS.items()
     }
+    for name in _runtime_disabled_snapshot():
+        snapshot[name] = False
+    return snapshot
 
 
 def is_enabled(control: str, profile: dict | None = None) -> bool:
     """Return whether one opt-in is explicitly enabled."""
-    entry = PRIVACY_CONTROLS.get(str(control or "").strip().lower())
-    if entry is None:
+    name = str(control or "").strip().lower()
+    entry = PRIVACY_CONTROLS.get(name)
+    if entry is None or name in _runtime_disabled_snapshot():
         return False
     source = profile if isinstance(profile, dict) else _load_profile()
-    return _coerce_choice(source.get(entry[0], False))
+    return _coerce_choice(source.get(entry[0], _DEFAULT_CHOICES.get(name, False)))
 
 
 def missing_consents(
     requirements: str | Iterable[str], profile: dict | None = None
 ) -> tuple[str, ...]:
     """Return the human-readable controls missing for a capability."""
-    names = CAPABILITY_REQUIREMENTS.get(requirements, ()) if isinstance(requirements, str) else tuple(requirements)
+    if isinstance(requirements, str):
+        requested = requirements.strip().lower()
+        if requested in CAPABILITY_REQUIREMENTS:
+            names = CAPABILITY_REQUIREMENTS[requested]
+        elif requested in PRIVACY_CONTROLS:
+            names = (requested,)
+        else:
+            # A misspelled or unregistered capability must not become an
+            # implicit grant just because it has no declared requirements.
+            names = (requested or "unknown capability",)
+    else:
+        names = tuple(requirements)
     source = profile if isinstance(profile, dict) else _load_profile()
+    runtime_disabled = _runtime_disabled_snapshot()
     missing = []
-    for name in names:
-        entry = PRIVACY_CONTROLS.get(str(name))
-        if entry is None or not _coerce_choice(source.get(entry[0], False)):
-            missing.append(entry[1] if entry else str(name))
+    for raw_name in names:
+        name = str(raw_name)
+        entry = PRIVACY_CONTROLS.get(name)
+        choice = (
+            _coerce_choice(source.get(entry[0], _DEFAULT_CHOICES.get(name, False)))
+            if entry else False
+        )
+        if entry is None or name in runtime_disabled or not choice:
+            missing.append(entry[1] if entry else name)
     return tuple(missing)
 
 

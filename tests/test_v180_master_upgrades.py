@@ -211,10 +211,13 @@ class MasterUpgradesV180Test(unittest.TestCase):
         ):
             self.assertEqual(ca.resolve_dedicated_app_id(alias), expected)
 
-        # 2. open_app("WhatsApp") routes to Dedicated Connected App Engine, NOT Windows Store
-        with mock.patch.object(ca, "open_app", return_value=(True, "WhatsApp ready")) as m_open:
+        # 2. open_app("WhatsApp") routes to Sonu's isolated app before any
+        # matching personal Chrome tab can be focused.
+        with mock.patch.object(ca, "open_app", return_value=(True, "WhatsApp ready")) as m_open, \
+             mock.patch.object(oa, "_focus_already_open_window_or_tab", return_value="Personal Chrome — WhatsApp") as m_focus:
             out = oa.open_app({"app_name": "WhatsApp"})
             m_open.assert_called_once_with("whatsapp", background=False)
+            m_focus.assert_not_called()
             self.assertIn("Dedicated", out.title())
 
         # 3. close_app("Sonu Players") & close_app("WhatsApp") route cleanly without killing personal Chrome

@@ -234,16 +234,19 @@ def _default_profile() -> dict:
         "active_character": CHARACTER_IDS[0],
         "vision_screen_source": "desktop",
         "vision_camera_source": "webcam",
-        "vision_live_source": "screen",
+        "vision_live_source": "off",
         "vision_screen_device_id": "",
         "vision_camera_device_id": "",
         "vision_camera_index": None,
-        # Data collection/capture is opt-in on a fresh profile. Existing files
-        # with explicit values are merged below and keep their prior choices.
-        "privacy_microphone_enabled": False,
-        "privacy_screen_visible": False,
-        "privacy_camera_enabled": False,
-        "privacy_cloud_vision_enabled": False,
+        # Essential voice/visual permissions are enabled on first run. This
+        # authorizes only user-requested screen/camera capture; it never starts
+        # a background feed. Optional memory/telemetry/cloud collection and
+        # project-document processing remain OFF until explicitly enabled.
+        "privacy_microphone_enabled": True,
+        "privacy_screen_visible": True,
+        "privacy_camera_enabled": True,
+        "privacy_cloud_vision_enabled": True,
+        "privacy_cloud_project_documents_enabled": False,
         "privacy_cloud_memory_enabled": False,
         "privacy_memory_capture_enabled": False,
         "privacy_pc_inventory_enabled": False,
@@ -258,10 +261,13 @@ def _normalize_vision_preferences(profile: dict) -> dict:
     """Validate source pins without changing any independent privacy opt-ins."""
     screen = str(profile.get("vision_screen_source") or "desktop").strip().lower()
     camera = str(profile.get("vision_camera_source") or "webcam").strip().lower()
-    live = str(profile.get("vision_live_source") or "screen").strip().lower()
+    # An absent live-feed pin means OFF. One-shot inspections remain available
+    # on explicit request, but enabling screen/camera consent alone must not
+    # start continuous background capture.
+    live = str(profile.get("vision_live_source") or "off").strip().lower()
     profile["vision_screen_source"] = screen if screen in SCREEN_SOURCE_CHOICES else "desktop"
     profile["vision_camera_source"] = camera if camera in CAMERA_SOURCE_CHOICES else "webcam"
-    profile["vision_live_source"] = live if live in LIVE_SOURCE_CHOICES else "screen"
+    profile["vision_live_source"] = live if live in LIVE_SOURCE_CHOICES else "off"
 
     for key in ("vision_screen_device_id", "vision_camera_device_id"):
         value = str(profile.get(key) or "").strip()
@@ -276,6 +282,10 @@ def _normalize_vision_preferences(profile: dict) -> dict:
         except (TypeError, ValueError, OverflowError):
             index = -1
         profile["vision_camera_index"] = index if 0 <= index <= 16 else None
+    if profile["vision_camera_source"] != "webcam":
+        # A PC webcam index is meaningless for a paired-phone camera and must
+        # not survive a source switch as a stale capture/device pin.
+        profile["vision_camera_index"] = None
     return profile
 
 

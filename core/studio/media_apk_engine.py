@@ -2729,7 +2729,9 @@ jobs:
     jarsigner_exe = shutil.which("jarsigner")
     built_native = False
     signed_apk = False
-    if android_home and gradle_exe:
+    # CI/unit tests must exercise deterministic project packaging rather than
+    # invoking any Android SDK/Gradle installation inherited from the host.
+    if android_home and gradle_exe and not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
             r = subprocess.run([gradle_exe, "assembleDebug"], cwd=str(and_root), capture_output=True, timeout=120)
             if r.returncode == 0:
@@ -3423,6 +3425,9 @@ def write_deliverables_manifest(
             "allowed_extensions": list(task_contract.get("allowed_extensions") or []),
             "visual_assets_allowed": bool(task_contract.get("visual_assets_allowed", False)),
             "visual_asset_paths": list(task_contract.get("visual_asset_paths") or []),
+            "charter_revision": int(task_contract.get("charter_revision") or 0),
+            "charter_acceptance_criteria": list(task_contract.get("charter_acceptance_criteria") or []),
+            "charter_performance_baseline": str(task_contract.get("charter_performance_baseline") or ""),
         } if isinstance(task_contract, dict) else None),
         "acceptance": dict(acceptance) if isinstance(acceptance, dict) else None,
         "gpu_hardware": {

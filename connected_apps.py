@@ -1472,17 +1472,32 @@ def _open_whatsapp_contact_in_dom(cdp: _CDPClient, receiver: str) -> tuple[bool,
         (() => {
           const out = [];
           const seen = new Set();
-          const nodes = Array.from(document.querySelectorAll('#pane-side span[title], #pane-side [role="listitem"] span[dir="auto"], #pane-side [role="row"] span[title]'));
-          for (const s of nodes) {
-            const title = (s.getAttribute('title') || s.innerText || '').trim();
-            if (!title || title.length > 90 || seen.has(title)) continue;
-            if (/^\\d{1,2}:\\d{2}\\s*(am|pm)?$/i.test(title) || /^(yesterday|today)$/i.test(title)) continue;
-            const row = s.closest('[role="listitem"], [role="row"], div[tabindex="-1"]') || s;
-            const r = row.getBoundingClientRect();
-            if (r.width < 40 || r.height < 20) continue;
+          const rowNodes = Array.from(document.querySelectorAll(
+            '#pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side [role="gridcell"], ' +
+            '[data-testid*="search-result"], [role="listbox"] [role="option"], [role="listbox"] [role="row"]'
+          ));
+          const add = (node) => {
+            if (!node) return;
+            const r = node.getBoundingClientRect();
+            if (r.width < 40 || r.height < 20) return;
+            const titleNode = node.querySelector(
+              '[data-testid="cell-frame-title"], span[title], [title], [dir="auto"]'
+            );
+            const lines = (node.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+            const title = (
+              (titleNode && (titleNode.getAttribute('title') || titleNode.getAttribute('aria-label') || titleNode.innerText)) ||
+              (node.getAttribute('aria-label') || '') || lines[0] || ''
+            ).trim();
+            if (!title || title.length > 90 || seen.has(title)) return;
+            if (/^\\d{1,2}:\\d{2}\\s*(am|pm)?$/i.test(title) || /^(yesterday|today)$/i.test(title)) return;
             seen.add(title);
-            out.push({title, x: r.left + r.width * 0.45, y: r.top + r.height * 0.5});
-          }
+            out.push({title, label: title, x: r.left + r.width * 0.45, y: r.top + r.height * 0.5});
+          };
+          for (const node of rowNodes) add(node);
+          // Older WhatsApp layouts expose only a title span rather than a row role.
+          for (const span of document.querySelectorAll(
+            '#pane-side span[title], #pane-side span[dir="auto"], #pane-side [role="row"] span[title]'
+          )) add(span.closest('[data-testid="cell-frame-container"], [role="listitem"], [role="row"], div[tabindex="-1"]') || span);
           return out;
         })()
         """)
@@ -1493,25 +1508,37 @@ def _open_whatsapp_contact_in_dom(cdp: _CDPClient, receiver: str) -> tuple[bool,
     # Step A: Search box first (searches all 500+ contacts & exercises CDP Input.insertText),
     # with phonetic Bangla<->English fallback + visible sidebar fallback!
     hit = None
-    search_sel = '#side div[contenteditable="true"], [aria-label*="Search input" i], div[contenteditable="true"][data-tab="3"]'
+    search_sel = (
+        '#side [contenteditable="true"][role="textbox"], #side div[contenteditable="true"], '
+        '#pane-side [contenteditable="true"], input[aria-label*="Search" i], '
+        '[aria-label*="Search input" i], div[contenteditable="true"][data-tab="3"]'
+    )
     queries_to_try = [receiver.strip()]
     parts = receiver.strip().split()
-    if len(parts) >= 2 and len(parts[0]) >= 3:
-        queries_to_try.append(parts[0])
+    if len(parts) >= 2:
+        for candidate in (parts[0], parts[-1]):
+            if len(candidate) >= 3 and candidate not in queries_to_try:
+                queries_to_try.append(candidate)
     if re.search(r"[\u0980-\u09FF]", receiver):
         ph_q = _phonetic_key(receiver)
         if ph_q and ph_q not in queries_to_try:
-            queries_to_try.append(ph_q.split()[0])
+            queries_to_try.append(ph_q)
 
     for q_try in queries_to_try:
         ins = _cdp_insert_rich_text(cdp, search_sel, q_try, clear_first=True)
         if ins.get("ok"):
-            time.sleep(1.15)
-            hit = _best_contact_match(receiver, _collect_rows(), min_score=0.60)
+            for _ in range(8):
+                time.sleep(0.25)
+                hit = _best_contact_match(receiver, _collect_rows(), min_score=0.60)
+                if hit is not None:
+                    break
             if hit is not None:
                 break
+            # Clear prior text/results before trying another token or phonetic form.
+            _cdp_press_key(cdp, "Escape", 27, modifiers=0)
+            time.sleep(0.12)
 
-    # Step B: If search box returned nothing (e.g. fuzzy ASR name), clear search and match visible sidebar chats
+    # Step B: If search returned no candidate, match only currently visible sidebar chats.
     if hit is None:
         _cdp_press_key(cdp, "Escape", 27, modifiers=0)
         time.sleep(0.25)

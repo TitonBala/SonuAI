@@ -128,14 +128,19 @@ def test_disabled_speaker_long_poll_sleeps_and_wakes_only_after_opt_in(tmp_path)
         bridge.stop()
 
 
-def test_mobile_service_has_no_automatic_audio_reactivation_path():
+def test_mobile_voice_input_routes_replies_to_phone_by_default_and_preserves_user_speaker_off():
     root = Path(__file__).resolve().parents[1]
     service = (root / "mobile_app/src/ai/sonu/companion/SonuBridgeService.java").read_text(encoding="utf-8")
     mic_setter = service.split("public synchronized void setMicStreaming(boolean enable)", 1)[1]
     mic_setter = mic_setter.split("private float currentMicBoostFactor()", 1)[0]
 
     assert "prefAutoVoiceOnConnect" not in service
-    assert "setSpeakerStreaming(true)" not in mic_setter
+    assert "prefPhoneReplyAudio && !speakerStreaming" in mic_setter
+    assert "setSpeakerStreaming(true)" in mic_setter
+    assert 'sp.getBoolean("pref_phone_reply_audio", true)' in service
+    assert 'putBoolean("pref_phone_reply_audio", enable)' in service
+    activity = (root / "mobile_app/src/ai/sonu/companion/MainActivity.java").read_text(encoding="utf-8")
+    assert "setSpeakerStreamingByUser(!s.speakerStreaming)" in activity
     assert "kind == 0x02 && agentMasterEnabled && speakerStreaming" in service
     assert "generation == speakerStreamGeneration.get()" in service
     fetch_loop = service.split("private void runSpeakerFetchLoop(int generation)", 1)[1]
@@ -216,3 +221,7 @@ def test_mobile_portal_audio_toggles_cancel_pending_and_inflight_playback():
     assert "speakerAbortController.abort()" in portal
     assert "for (const source of speakerSources)" in portal
     assert 'window.addEventListener("pagehide"' in portal
+    assert 'replyAudioOptOut = localStorage.getItem("sonu_reply_audio_opt_out") === "true"' in portal
+    assert "if (!replyAudioOptOut && !spkActive)" in portal
+    assert "void toggleSpeaker(false)" in portal
+    assert 'localStorage.setItem("sonu_reply_audio_opt_out", String(replyAudioOptOut))' in portal

@@ -181,7 +181,7 @@ def test_vision_generate_sanitizes_image_and_rechecks_source_pin_at_egress(monke
         "vision_camera_index": None,
     }
     monkeypatch.setattr(up, "get_profile", lambda: dict(profile))
-    monkeypatch.setattr(api_keys, "_require_visual_source_consent", lambda _source=None: None)
+    monkeypatch.setattr(api_keys, "_require_visual_source_consent", lambda _source=None, **_kwargs: None)
     sanitized_inputs = []
 
     def _fake_sanitize(image, **_kwargs):

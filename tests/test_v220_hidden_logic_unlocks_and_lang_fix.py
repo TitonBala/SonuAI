@@ -29,7 +29,7 @@ def test_v220_p0_hindi_language_lock_blocks_unprompted_english_flip(tmp_path: Pa
     import main
     import user_profile as up
 
-    assert main.APP_VERSION == "2.7.6"
+    assert main.APP_VERSION == "2.7.7"
     monkeypatch.setattr(up, "PROFILE_PATH", tmp_path / "profile.json")
     up.save_profile({"wizard_completed": True, "language": "hi", "active_character": "bestfriend"})
 
@@ -205,9 +205,9 @@ def test_v220_talking_portrait_lip_sync_multi_relay_and_3d_arch(tmp_path: Path):
     assert f_open.shape == portrait.shape and f_open.dtype == np.uint8
     assert float(np.mean(np.abs(f_open.astype(np.float32) - f_closed.astype(np.float32)))) > 0.15
 
-    # Validate the current maintained architecture document rather than an
+    # Validate the current v2.7.7 source-map draft rather than an
     # untracked historical v2.2.0 release artifact.
-    arch_p = ROOT / "SonuAI_v2.7.6_Full_3D_Architecture.html"
+    arch_p = ROOT / "SonuAI_v2.7.7_Draft_Full_3D_Architecture.html"
     assert arch_p.is_file()
     html = arch_p.read_text(encoding="utf-8")
     js = re.search(r"<script>(.*)</script>", html, re.S).group(1)

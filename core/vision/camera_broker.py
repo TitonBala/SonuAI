@@ -116,7 +116,7 @@ def save_camera_index(idx: int) -> None:
 def _grab_shared_vision_packet(
     max_age_sec: float = 5.0,
     preferred_index: int | None = None,
-) -> tuple[Any, float] | None:
+) -> tuple[Any, float, int | None] | None:
     """Borrow a fresh frame and its capture timestamp from the camera owner."""
     try:
         from actions.vision_gesture import _service as _vs
@@ -144,7 +144,11 @@ def _grab_shared_vision_packet(
                 if frm is None and isinstance(pkt, tuple) and len(pkt) >= 1:
                     frm = pkt[0]
                 if frm is not None and getattr(frm, "size", 0) > 0:
-                    return (frm.copy() if hasattr(frm, "copy") else frm), captured_at
+                    try:
+                        camera_index = int(camera_index) if camera_index is not None else None
+                    except (TypeError, ValueError, OverflowError):
+                        camera_index = None
+                    return (frm.copy() if hasattr(frm, "copy") else frm), captured_at, camera_index
     except Exception:
         pass
     return None
@@ -159,13 +163,27 @@ def grab_shared_vision_frame(
     return packet[0] if packet is not None else None
 
 
-def open_verified_capture(cv2_mod: Any, preferred_index: int | None = None, width: int = 640, height: int = 480):
-    """Open one pinned webcam; only the first-ever discovery probes alternatives."""
+def _capture_permission_ok(*, request_driven: bool = False) -> bool:
+    """Persistent webcam work needs camera permission; one-shots need it plus cloud vision."""
     try:
         from core.privacy import is_enabled
-        if not is_enabled("camera"):
-            return None, None, -1
+        if request_driven:
+            return bool(is_enabled("camera") and is_enabled("cloud_vision"))
+        return bool(is_enabled("camera"))
     except Exception:
+        return False
+
+
+def open_verified_capture(
+    cv2_mod: Any,
+    preferred_index: int | None = None,
+    width: int = 640,
+    height: int = 480,
+    *,
+    request_driven: bool = False,
+):
+    """Open one pinned webcam; only the first-ever discovery probes alternatives."""
+    if not _capture_permission_ok(request_driven=request_driven):
         return None, None, -1
     global _CACHED_CAMERA
     with _BROKER_LOCK:
@@ -240,38 +258,47 @@ def capture_verified_frame(
     preferred_index: int | None = None,
     max_age_sec: float = 5.0,
     return_timestamp: bool = False,
+    return_index: bool = False,
+    request_driven: bool = False,
 ) -> Any:
-    """Capture one fresh BGR frame from the pinned webcam after explicit opt-in.
+    """Capture one fresh BGR frame from the pinned webcam.
 
-    Set ``return_timestamp`` to receive ``(frame, captured_at)`` for cloud
-    freshness checks. The default preserves the existing frame-only API.
+    Persistent captures require the camera permission. A direct one-shot
+    request requires camera and cloud-vision permissions. Optional return flags preserve old
+    call shapes while allowing the request path to pin the actual webcam index.
     """
-    try:
-        from core.privacy import is_enabled
-        if not is_enabled("camera"):
-            raise PermissionError("Camera capture is disabled in Privacy settings.")
-    except PermissionError:
-        raise
-    except Exception as exc:
-        raise PermissionError("Camera consent could not be verified.") from exc
+    if not _capture_permission_ok(request_driven=request_driven):
+        if request_driven:
+            raise PermissionError("Camera and cloud-vision permissions are required for a requested webcam capture.")
+        raise PermissionError("Camera capture is disabled in Privacy settings.")
     if preferred_index is None:
         preferred_index = load_saved_camera_index()
     shared = _grab_shared_vision_packet(max_age_sec=max_age_sec, preferred_index=preferred_index)
     if shared is not None:
-        frame, captured_at = shared
-        return (frame, captured_at) if return_timestamp else frame
-    if cv2_mod is None:
-        import cv2 as cv2_mod  # type: ignore[no-redef]
-    cap, frm, _idx = open_verified_capture(cv2_mod, preferred_index=preferred_index)
-    captured_at = time.time()
-    if cap is not None:
-        try:
-            cap.release()
-        except Exception:
-            pass
-    if frm is None:
+        frame, captured_at, camera_index = shared
+    else:
+        if cv2_mod is None:
+            import cv2 as cv2_mod  # type: ignore[no-redef]
+        cap, frame, camera_index = open_verified_capture(
+            cv2_mod,
+            preferred_index=preferred_index,
+            request_driven=request_driven,
+        )
+        captured_at = time.time()
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+    if frame is None:
         raise RuntimeError("No working camera found on indices 0–3 (check webcam connection or privacy shutter).")
-    return (frm, captured_at) if return_timestamp else frm
+    if return_timestamp and return_index:
+        return frame, captured_at, camera_index
+    if return_timestamp:
+        return frame, captured_at
+    if return_index:
+        return frame, camera_index
+    return frame
 
 
 def get_active_window_context() -> str:

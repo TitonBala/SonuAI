@@ -1,4 +1,4 @@
-# SonuAI 2.7.6 — Windows build and packaging
+# SonuAI 2.7.7 — Windows build and packaging
 
 `core/version.py` is the shared version source for the desktop app, the agent,
 vision, memory, and mobile bridge packages. Windows executables must be built
@@ -39,11 +39,11 @@ that branded executable as their icon. The package includes a working
 uninstall program and installs per-user without elevation. User data remains
 outside the install directory and is not removed by the uninstaller.
 
-The output is `installer\SonuAI-Setup-2.7.6.exe`. The GitHub Actions workflow
+The output is `installer\SonuAI-Setup-2.7.7.exe`. The GitHub Actions workflow
 `.github/workflows/windows-installer.yml` builds the onedir app and installer on
 a Windows runner for pull requests, verifies the EXE, smoke-tests install and
 uninstall, and uploads it as the
-`SonuAI-V2.7.6-Windows-Installer` artifact (retained for 14 days). You can also
+`SonuAI-v2.7.7-Windows-Installer` artifact (retained for 14 days). You can also
 start it manually from the repository's Actions tab. The Linux development
 container cannot compile or interactively test Windows installation and
 uninstallation.
