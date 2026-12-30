@@ -387,10 +387,12 @@ def normalize_lang(value) -> str:
     v = str(value or "").strip().lower()
     aliases = {
         "hi": "hi", "hin": "hi", "hindi": "hi", "हिन्दी": "hi", "हिंदी": "hi",
-        "हिन्दी": "hi", "devanagari": "hi",
-        "en": "en", "eng": "en", "english": "en",
+        "हिन्दी": "hi", "devanagari": "hi", "হিন্দি": "hi", "হিন্দী": "hi",
+        "en": "en", "eng": "en", "english": "en", "angrezi": "en",
+        "ইংরেজি": "en", "ইংরেজী": "en", "ইংলিশ": "en",
+        "अंग्रेज़ी": "en", "अंग्रेजी": "en",
         "bn": "bn", "ben": "bn", "bengali": "bn", "bangla": "bn",
-        "বাংলা": "bn", "beng": "bn",
+        "বাংলা": "bn", "beng": "bn", "বাংলায়": "bn",
     }
     return aliases.get(v, "")
 
@@ -411,7 +413,10 @@ def language_lock_text(lang: str = DEFAULT_LANG) -> str:
     txt = _read_persona("core/persona/LANGUAGE_LOCK.txt")
     if not txt:                                # hard fallback — never empty
         txt = ("LANGUAGE LOCK: speak ONLY Hindi, English or Bengali. "
-               "Default Hindi. Reply in Hindi if any other language is used.")
+               "Default Hindi. The live conversation shows and hears ONLY "
+               "{{LANGUAGE}}; silently skip any other language. Switch only "
+               "when the user explicitly asks for a specific language, then "
+               "that language becomes the new default.")
     return txt.replace("{{LANGUAGE}}", f"{LANG_NAMES[lang]} ({lang})")
 
 
