@@ -247,7 +247,8 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     if (triedVids.has(vid)) { showBlockedOverlay(vid); return; }
     triedVids.add(vid);
     try {
-      const r = await fetch("/embed_blocked?vid=" + encodeURIComponent(vid), { cache: "no-store" });
+      const r = await fetch("/embed_blocked?vid=" + encodeURIComponent(vid)
+        + "&tried=" + encodeURIComponent([...triedVids].join(",")), { cache: "no-store" });
       const st = await r.json();
       if (st && st.video_id && st.video_id !== vid && !triedVids.has(st.video_id)) {
         loadIframe(st.video_id);
@@ -486,7 +487,8 @@ def _ensure_iframe_server() -> int:
                 if parsed.path == "/embed_blocked":
                     _qs = parse_qs(parsed.query)
                     _vid = (_qs.get("vid") or [""])[0]
-                    _alt = _find_embeddable_alternative(_vid)
+                    _tried = set(filter(None, (_qs.get("tried") or [""])[0].split(",")))
+                    _alt = _find_embeddable_alternative(_vid, exclude=_tried)
                     payload = json.dumps({"video_id": _alt or ""}).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -636,6 +638,70 @@ def _search_candidates(query: str, limit: int = 6) -> list[tuple[str, str]]:
         out.append((vid, title))
         if len(out) >= limit:
             break
+    if not out:
+        try:
+            return _search_candidates_innertube(query, limit=limit)
+        except Exception:
+            return out
+    return out
+
+
+_INNERTUBE_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
+
+
+def _search_candidates_innertube(query: str, limit: int = 6) -> list[tuple[str, str]]:
+    """YouTube search via the InnerTube ANDROID client — no cookies/session,
+    so it survives the consent/bot walls that empty the HTML scrape."""
+    if not _REQUESTS_OK or not (query or "").strip():
+        return []
+    try:
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/search?key=" + _INNERTUBE_KEY,
+            json={
+                "context": {"client": {
+                    "clientName": "ANDROID", "clientVersion": "19.09.37",
+                    "androidSdkVersion": 30, "hl": "en", "gl": "US",
+                }},
+                "query": query,
+            },
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+                "X-YouTube-Client-Name": "3",
+                "X-YouTube-Client-Version": "19.09.37",
+            },
+            timeout=12,
+        )
+        data = r.json()
+    except Exception:
+        return []
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def _walk(o) -> None:
+        if len(out) >= limit:
+            return
+        if isinstance(o, dict):
+            vr = o.get("videoRenderer")
+            if isinstance(vr, dict):
+                vid = str(vr.get("videoId") or "")
+                title = ""
+                runs = ((vr.get("title") or {}).get("runs") or [])
+                if runs:
+                    title = str(runs[0].get("text") or "")
+                if vid and vid not in seen:
+                    seen.add(vid)
+                    out.append((vid, title or query))
+            for _v in o.values():
+                _walk(_v)
+        elif isinstance(o, list):
+            for _v in o:
+                _walk(_v)
+
+    try:
+        _walk(data)
+    except Exception:
+        pass
     return out
 
 
@@ -676,38 +742,41 @@ def _is_embeddable(vid: str):
     return verdict
 
 
-def _find_embeddable_alternative(blocked_vid: str) -> str | None:
-    """Another upload of the same title that allows embedding (the owner
-    of the blocked video disabled /embed). None → the player shows a
-    clean in-shell notice instead of dumping into the watch page.
+def _find_embeddable_alternative(blocked_vid: str, exclude=None) -> str | None:
+    """Next upload of the same title worth trying in the embed.
 
-    v2.9.4: tries several query spellings and VERIFIES embeddability via
-    oEmbed — the old blind first-result pick often named another blocked
-    upload (or the scrape came back empty and gave up instantly)."""
+    v2.9.5 trial chain: the player JS asks again after every embed
+    error with the full tried-list, so candidates are walked in order
+    (oEmbed-verified first, then unverified/False ones). On networks
+    where oEmbed bot-walls every probe (401), the earlier
+    verified-only logic returned None and showed the dead overlay
+    even though perfectly embeddable uploads existed — now the embed
+    attempt itself is the probe, and the chain only ends when the
+    candidate list is truly exhausted."""
     blocked = str(blocked_vid or "").strip()
     title = str(_PLAYER_STATE.get("title") or "").strip()
     if not title:
         return None
+    skip = {blocked} | {str(x).strip() for x in (exclude or set()) if str(x).strip()}
     variants: list[str] = []
     clean = re.split(r"\s*[|\u2013\u2014\-]\s*", title)[0].strip()
     for cand in (clean, title):
         if cand and cand not in variants:
             variants.append(cand)
-    unknown_first: str | None = None
+    ordered: list[str] = []
     seen: set[str] = set()
     for query in variants:
         for vid, _ttl in _search_candidates(query, limit=8):
-            if not vid or vid == blocked or vid in seen:
-                continue
-            seen.add(vid)
-            verdict = _is_embeddable(vid)
-            if verdict is True:
-                return vid
-            if verdict is None and unknown_first is None:
-                unknown_first = vid
-    # Nothing verified embeddable: an unverified candidate (network hiccup
-    # during the probe) still beats the dead overlay.
-    return unknown_first
+            if vid and vid not in seen:
+                seen.add(vid)
+                ordered.append(vid)
+    fresh = [v for v in ordered if v not in skip]
+    if not fresh:
+        return None
+    for vid in fresh:
+        if _is_embeddable(vid) is True:
+            return vid
+    return fresh[0]
 
 
 def _resolve_search(query: str) -> tuple[str | None, str | None]:
@@ -773,7 +842,7 @@ def _resolve_search(query: str) -> tuple[str | None, str | None]:
             candidates.sort(reverse=True)
             # Prefer the best-ranked EMBEDDABLE upload (oEmbed probe) so
             # label-blocked videos are skipped up front instead of dying
-            # on the in-shell blocked overlay (v2.9.4).
+            # on the in-shell blocked overlay (v2.9.5).
             picked = candidates[0]
             for cand in candidates[:4]:
                 if _is_embeddable(cand[2]) is True:

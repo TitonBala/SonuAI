@@ -720,7 +720,7 @@ def _apply_app_icon_safe(
 ) -> None:
     """Focus/stamp Sonu's native app window AND give it the app's own
     taskbar icon + separate taskbar button. Per-window AUMID +
-    WM_SETICON work inside one process (v2.9.4) — every connected app
+    WM_SETICON work inside one process (v2.9.5) — every connected app
     (Facebook, WhatsApp, ...) must look like its own app, not Sonu."""
     if not app_id:
         return

@@ -469,7 +469,7 @@ class OfflineTTS:
                 _sw = self._swara.synthesize(clean, params, cid)
                 if _sw is not None:
                     return _sw
-                # Last resort (v2.9.4): never silent while ANY mouth is
+                # Last resort (v2.9.5): never silent while ANY mouth is
                 # bundled — fall back hi → en so EN/HI/BN offline speech
                 # always produces sound even if one voice fails to load.
                 for _fb in ("hi", "en"):
@@ -498,7 +498,7 @@ class OfflineTTS:
             _res = eng.synthesize(clean, adj, extra_pitch)
             if _res is not None:
                 return _res
-            # Sibling-voice fallback (v2.9.4): hi↔en never goes silent.
+            # Sibling-voice fallback (v2.9.5): hi↔en never goes silent.
             for _fb in ("hi", "en"):
                 if _fb == code:
                     continue

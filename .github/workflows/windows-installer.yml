@@ -272,7 +272,7 @@ jobs:
           $installer = "installer\SonuAI-Setup-$version.exe"
           $bytes = (Get-Item $installer).Length
           $mib = [math]::Round($bytes/1MB,1)
-          # v2.9.4: three natural offline voices (bn/hi/en piper) are a
+          # v2.9.5: three natural offline voices (bn/hi/en piper) are a
           # user-mandated feature. int8-quantized total is ~340 MiB; even
           # the fp32 Bengali fallback (~371 MiB) must ship rather than
           # block the release. Caps: 384 MiB target on main, 416 MiB
@@ -316,7 +316,7 @@ jobs:
             if ($tagCommit -ne $head) { throw "Release tag $tag already points to $tagCommit, not current main $head" }
           }
 
-      # Single canonical artifact (v2.9.4): exactly ONE exe upload per build —
+      # Single canonical artifact (v2.9.5): exactly ONE exe upload per build —
       # the duplicate legacy "SonuAI-Setup-offline-voice" upload was removed.
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

@@ -530,11 +530,47 @@ def _hicons_for(ico_path: Path | None):
         return 0, 0
 
 
+def apply_dark_caption_hwnd(hwnd: int) -> bool:
+    """Dark Rose caption for a raw Win32 HWND (pywebview windows).
+
+    Tk windows get this via window_chrome; pywebview/WinForms windows
+    need the same DWM treatment on their own handle or they keep the
+    WHITE default title bar (v2.9.5 device report). Never raises."""
+    try:
+        if sys.platform != "win32" or not hwnd:
+            return False
+        import ctypes
+
+        dwmapi = ctypes.windll.dwmapi
+        val = ctypes.c_int(1)
+        for attr in (20, 19):  # immersive dark mode
+            try:
+                dwmapi.DwmSetWindowAttribute(
+                    int(hwnd), attr, ctypes.byref(val), ctypes.sizeof(val))
+            except Exception:
+                pass
+        for attr, colref in ((35, 0x00130D12), (36, 0x00EEE6F2), (34, 0x00473246)):
+            try:
+                c = ctypes.c_int(colref)
+                dwmapi.DwmSetWindowAttribute(
+                    int(hwnd), attr, ctypes.byref(c), ctypes.sizeof(c))
+            except Exception:
+                pass
+        try:
+            ctypes.windll.user32.SetWindowPos(
+                int(hwnd), None, 0, 0, 0, 0, 0x0037)  # SWP_FRAMECHANGED
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def apply_icon_to_hwnd(hwnd: int, app_id: str) -> bool:
     """Give ONE window its own taskbar identity: app icon (WM_SETICON) +
     unique PKEY_AppUserModel_ID so Windows shows a SEPARATE taskbar
     button per Sonu window instead of grouping them under one icon
-    (v2.9.4 — pywebview windows previously all shared the process icon).
+    (v2.9.5 — pywebview windows previously all shared the process icon).
 
     Known dedicated apps get their brand .ico; anything else (generic
     web windows) gets Sonu's icon and its own AUMID. Never raises.
@@ -545,6 +581,10 @@ def apply_icon_to_hwnd(hwnd: int, app_id: str) -> bool:
         import ctypes
 
         key = re.sub(r"[^a-z0-9_]+", "_", (app_id or "").strip().lower()).strip("_")
+        # Window names/aliases must land on their brand theme (v2.9.5):
+        # an unmapped alias silently fell back to the Sonu "S" icon.
+        key = {"fb": "facebook", "wa": "whatsapp", "yt": "youtube",
+               "video": "youtube", "player": "youtube"}.get(key, key)
         if key in APP_ICON_THEMES:
             ico_path = ensure_app_ico(key)
             aumid = f"SonuAI.ConnectedApp.{key}"
