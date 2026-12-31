@@ -3592,6 +3592,54 @@ class SonuAIUI:
         ("saving", "Saving calibration to Sonu's memory"),
     )
 
+    # v2.9.8: spoken stage narration for the calibration window (offline
+    # bundled voice; gated by setup_voice_guidance, default ON). {apps} /
+    # {files} / {folders} placeholders fill the completion line.
+    _CALIB_VOICE_LINES = {
+        "bn": {
+            "intro": "আপনার PC calibration শুরু করছি। এটি শুধু একবারই হবে, প্রথম setup-এর সময়।",
+            "system": "আপনার screen আর hardware দেখছি।",
+            "apps": "এবার installed apps গুলো খুঁজছি।",
+            "files": "এবার জরুরি folders আর files গুলো মিলিয়ে নিচ্ছি।",
+            "saving": "সব গোছানো হচ্ছে, Sonu-র memory-তে save করছি।",
+            "done": "হয়ে গেছে! calibration সম্পূর্ণ — {apps}টি অ্যাপ, {files}টি ফাইল আর {folders}টি folder চিনে রাখলাম।",
+            "error": "দুঃখিত, calibration থেমে গেছে। পরে Sonu-কে recalibrate বললে আবার চালানো যাবে।",
+        },
+        "hi": {
+            "intro": "आपका PC calibration शुरू कर रहा हूँ। यह सिर्फ़ एक बार होगा, पहले setup के समय।",
+            "system": "आपकी screen और hardware देख रहा हूँ।",
+            "apps": "अब installed apps खोज रहा हूँ।",
+            "files": "अब ज़रूरी folders और files मिला रहा हूँ।",
+            "saving": "सब सहेजा जा रहा है, Sonu की memory में।",
+            "done": "हो गया! calibration पूरा — {apps} apps, {files} files और {folders} folders पहचान लिए।",
+            "error": "माफ़ कीजिए, calibration रुक गया। बाद में Sonu से recalibrate कहने पर फिर चल जाएगा।",
+        },
+        "en": {
+            "intro": "Starting your one-time PC calibration. This happens only once, during first setup.",
+            "system": "Checking your screen and hardware.",
+            "apps": "Now finding your installed apps.",
+            "files": "Now matching your important folders and files.",
+            "saving": "Saving everything into Sonu's memory.",
+            "done": "Done! Calibration complete — {apps} apps, {files} files and {folders} folders learned.",
+            "error": "Sorry, calibration stopped. Ask Sonu to recalibrate anytime and it will run again.",
+        },
+    }
+
+    @staticmethod
+    def _calib_project(x, y, z, ay, ax, cx, cy, scale=38.0):
+        """Rotate (x,y,z) by yaw ay then pitch ax; perspective-project to
+        canvas (cx, cy). Pure math — unit-tested without a display."""
+        import math as _m
+
+        ca, sa = _m.cos(ay), _m.sin(ay)
+        x1 = x * ca - z * sa
+        z1 = x * sa + z * ca
+        cb, sb = _m.cos(ax), _m.sin(ax)
+        y1 = y * cb - z1 * sb
+        z2 = y * sb + z1 * cb
+        persp = 4.2 / max(1.2, 4.2 - z2)
+        return cx + x1 * scale * persp, cy + y1 * scale * persp
+
     def offer_first_run_calibration(self):
         """First-run consent + animated scan (called on any thread)."""
         if threading.current_thread() is not self._main_thread:
@@ -3772,7 +3820,8 @@ class SonuAIUI:
             pass
         self._calib_win = win
         state = {"angle": 0.0, "frac": 0.0, "target_frac": 0.0,
-                 "stage_idx": 0, "done": False, "frame": 0}
+                 "stage_idx": 0, "done": False, "frame": 0,
+                 "finished": False, "anim_started": False, "spoken_stage": -1}
         self._calib_state = state
 
         body = tk.Frame(win, bg=col["panel"])
@@ -3787,25 +3836,106 @@ class SonuAIUI:
             bg=col["panel"], fg=col["dim"], justify="left", wraplength=520,
             font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 8))
 
-        # 3D wireframe animation (v2.9.5): rotating cube + orbiting
-        # dots over a ground ellipse — replaces the flat radar sweep.
-        radar = tk.Canvas(body, width=524, height=150, bg=col["input"],
+        # ── Spoken narration (v2.9.8): offline bundled voice, gated by
+        # the wizard's setup_voice_guidance (default ON). Every line is
+        # spoken on its OWN daemon thread — it can never block the Tk
+        # loop, and any failure degrades to silent animation.
+        def _calib_lang():
+            try:
+                import user_profile as _up_l
+
+                return (_up_l.get_profile().get("language") or "en")
+            except Exception:
+                return "en"
+
+        def _calib_guidance_on() -> bool:
+            try:
+                import user_profile as _up_g
+
+                return _up_g.get_profile().get("setup_voice_guidance") is not False
+            except Exception:
+                return True
+
+        def _calib_speak(key: str, **kw) -> None:
+            try:
+                if not _calib_guidance_on():
+                    return
+                _lines = self._CALIB_VOICE_LINES.get(
+                    str(_calib_lang() or "en").lower(),
+                    self._CALIB_VOICE_LINES.get("en", {}))
+                _text = _lines.get(key, "")
+                if kw:
+                    _text = _text.format(**kw)
+                if not _text:
+                    return
+                import threading as _th
+
+                def _run():
+                    try:
+                        from core.voice.voice_manager import (
+                            get_offline_voice_manager as _govm)
+
+                        _vm = _govm()
+                        _cid = ""
+                        try:
+                            import user_profile as _up_c
+
+                            _cid = str(_up_c.get_profile().get(
+                                "active_character") or "")
+                        except Exception:
+                            pass
+                        if _vm is not None:
+                            _vm.speak(_text, _calib_lang(),
+                                      character_id=_cid, mood="calm")
+                    except Exception:
+                        pass
+
+                _th.Thread(target=_run, daemon=True,
+                           name="calib-voice").start()
+            except Exception:
+                pass
+
+        # ── 3D visualizer canvas (v2.9.8 senior rebuild) ──────────────
+        # Layered real-time 3D scene on a Tk canvas:
+        #   • a rounded PC-monitor mesh (6 faces, painter-sorted
+        #     back→front, accent gradient fill, perspective projection)
+        #     yawing gently with a pitch bob
+        #   • a glowing screen quad on the front face whose scanline
+        #     sweeps top→bottom, filling with stage progress
+        #   • 3 tilted orbit rings carrying app dots — a dot turns
+        #     green once its stage completes
+        #   • a perspective floor grid + drifting dust particles and a
+        #     breathing outer glow
+        # Stage progress drives ring colors, bar width and the spoken
+        # narration together. The tick redraws the whole "scene" tag
+        # every frame (cheap at this vertex count, zero leaks).
+        radar = tk.Canvas(body, width=524, height=196, bg=col["input"],
                           highlightthickness=1, highlightbackground=col["mid"])
         radar.pack(fill="x", pady=(0, 10))
-        cx, cy = 262, 75
-        radar.create_oval(cx - 110, cy + 34, cx + 110, cy + 58,
-                          outline=col["mid"], width=1)
-        radar.create_oval(cx - 78, cy + 40, cx + 78, cy + 54,
-                          outline=col["mid"], width=1)
+        cx, cy = 262, 92
         import math as _math
-        _cube_verts = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-        _cube_edges = [(0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3),
-                       (2, 6), (3, 7), (4, 5), (4, 6), (5, 7), (6, 7)]
-        cube_lines = [radar.create_line(0, 0, 0, 0, fill=col["pri"], width=2)
-                      for _ in _cube_edges]
-        orbit_dots = [radar.create_oval(0, 0, 0, 0, fill=col["pri"], outline="")
-                      for _ in range(3)]
-        center_id = radar.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill=col["pri"], outline="")
+        _MW, _MH, _MD = 1.9, 1.3, 0.85
+        _cube_verts = [(x, y, z) for x in (-_MW, _MW) for y in (-_MH, _MH)
+                       for z in (-_MD, _MD)]
+        # (face name, corner indices CCW seen from outside, fill, outline)
+        _mesh_faces = (
+            ("back",   (0, 2, 6, 4), col["input"], col["mid"]),
+            ("left",   (0, 1, 3, 2), col["input"], col["mid"]),
+            ("right",  (4, 6, 7, 5), col["mid"],   col["pri"]),
+            ("top",    (2, 3, 7, 6), col["mid"],   col["pri"]),
+            ("bottom", (0, 4, 5, 1), col["panel"], col["mid"]),
+            ("front",  (1, 5, 7, 3), col["pri"],   col["pri"]),
+        )
+        # Orbit rings: (radius in world units, dots, phase offset)
+        _orbit_rings = ((2.7, 8, 0.0), (3.25, 8, 0.7), (3.8, 8, 1.4))
+        orbit_dots = [(ri, k * (6.28318 / cfg[1]) + cfg[2])
+                      for ri, cfg in enumerate(_orbit_rings)
+                      for k in range(cfg[1])]
+        _particles = [(-2.8 + ((_pi * 37) % 100) / 100.0 * 5.6,
+                       -1.9 + ((_pi * 53) % 100) / 100.0 * 3.4,
+                       -1.4 + ((_pi * 29) % 100) / 100.0 * 2.8,
+                       _pi * 0.83)
+                      for _pi in range(26)]
 
         def _project_cube(x, y, z, ay, ax):
             ca, sa = _math.cos(ay), _math.sin(ay)
@@ -3835,6 +3965,7 @@ class SonuAIUI:
         bar = tk.Canvas(body, width=524, height=14, bg=col["input"],
                         highlightthickness=1, highlightbackground=col["mid"])
         bar.pack(fill="x", pady=(2, 6))
+        bar_fill = bar.create_rectangle(1, 1, 2, 13, fill=col["pri"], outline="")
         detail = tk.Label(body, text="", bg=col["panel"], fg=col["pri"],
                           font=("Segoe UI", 9, "bold"))
         detail.pack(anchor="w", pady=(0, 8))
@@ -3884,6 +4015,16 @@ class SonuAIUI:
 
         def _close():
             state["done"] = True
+            # v2.9.8 once-only latch: ANY window close (Done button,
+            # auto-close, X, or "Later") ends the calibration flow
+            # forever — it never auto-appears on later launches.
+            try:
+                from core.device.pc_calibrator import (
+                    mark_pc_calibration_flow_done as _mark_done)
+
+                _mark_done()
+            except Exception:
+                pass
             try:
                 win.destroy()
             except Exception:
@@ -3898,6 +4039,9 @@ class SonuAIUI:
                 return
             if idx + 1 > int(state.get("stage_idx") or 0):
                 _calib_tone([(523, 587, 659, 784)[min(idx, 3)]])
+                if int(state.get("spoken_stage", -1)) < idx:
+                    state["spoken_stage"] = idx
+                    _calib_speak(key)
             state["stage_idx"] = idx + 1
             state["target_frac"] = max(state["target_frac"], float(frac))
             for j, (k2, _l) in enumerate(self._CALIB_STAGES):
@@ -3908,7 +4052,7 @@ class SonuAIUI:
                     g.configure(text="\u2713", fg=col["green"])
                 elif j == idx:
                     g.configure(text="\u25d0", fg=col["pri"])
-            detail.configure(text=f"Done: {dict(self._CALIB_STAGES)[key]}…")
+            detail.configure(text=f"{dict(self._CALIB_STAGES)[key]}…")
 
         def _finish(snap, err):
             state["target_frac"] = 1.0
@@ -3918,7 +4062,8 @@ class SonuAIUI:
                     g.configure(text="\u2713", fg=col["green"])
             if err is not None:
                 _calib_tone([220, 196])
-                detail.configure(text=f"Calibration stopped ({type(err).__name__}). Sonu will retry on the next launch.")
+                _calib_speak("error")
+                detail.configure(text=f"Calibration stopped ({type(err).__name__}). This one-time setup won't repeat — ask Sonu to recalibrate anytime.")
                 try:
                     self.write_log(f"SYS: PC calibration stopped: {type(err).__name__}")
                 except Exception:
@@ -3935,6 +4080,7 @@ class SonuAIUI:
                 apps_n = int((snap or {}).get("apps_count", 0) or 0)
                 files_n = int((snap or {}).get("files_count", 0) or 0)
                 ws_n = int((snap or {}).get("workspaces_count", 0) or 0)
+                _calib_speak("done", apps=apps_n, files=files_n, folders=ws_n)
                 detail.configure(text=f"Complete — {apps_n} apps · {files_n} files · {ws_n} folders indexed.")
                 try:
                     self.write_action(f"✓ PC calibration complete: {apps_n} apps, {files_n} files, {ws_n} folders")
@@ -3946,42 +4092,157 @@ class SonuAIUI:
             win.after(3500, _close)
 
         def _animate_tick():
-            if state.get("done") or not win.winfo_exists():
+            if state.get("done"):
+                return
+            try:
+                if not win.winfo_exists():
+                    return
+            except Exception:
                 return
             state["frame"] += 1
-            state["angle"] = (state["angle"] + 5.0) % 360.0
+            fr = state["frame"]
+            state["angle"] = (state["angle"] + 4.0) % 360.0
             ay = _math.radians(state["angle"])
-            ax = _math.radians(state["angle"] * 0.55)
-            _pts = [_project_cube(vx, vy, vz, ay, ax)
-                    for (vx, vy, vz) in _cube_verts]
-            for _li, (_a, _b) in enumerate(_cube_edges):
-                radar.coords(cube_lines[_li],
-                             _pts[_a][0], _pts[_a][1], _pts[_b][0], _pts[_b][1])
-            for _di, _dot in enumerate(orbit_dots):
-                _oa = ay + _di * 2.094
-                _ox = cx + 104 * _math.cos(_oa)
-                _oy = cy + 40 + 20 * _math.sin(_oa)
-                _r = 3.5 if _math.sin(_oa) >= 0 else 2.0
-                radar.coords(_dot, _ox - _r, _oy - _r, _ox + _r, _oy + _r)
-                radar.itemconfigure(
-                    _dot, fill=col["pri"] if _math.sin(_oa) >= 0 else col["dim"])
+            ax = _math.radians(26.0 + 9.0 * _math.sin(fr * 0.03))
+            _ca, _sa = _math.cos(ay), _math.sin(ay)
+            _cb, _sb = _math.cos(ax), _math.sin(ax)
+
+            def _proj(x, y, z):
+                x1 = x * _ca - z * _sa
+                z1 = x * _sa + z * _ca
+                y1 = y * _cb - z1 * _sb
+                z2 = y * _sb + z1 * _cb
+                persp = 4.2 / max(1.2, 4.2 - z2)
+                return (cx + x1 * 40.0 * persp, cy + y1 * 40.0 * persp, z2)
+
+            radar.delete("scene")
+            # Breathing outer glow ring.
+            _gr = 128 + int(12 * _math.sin(fr * 0.045))
+            radar.create_oval(cx - _gr, cy - int(_gr * 0.60),
+                              cx + _gr, cy + int(_gr * 0.60),
+                              outline=col["mid"], width=1, tags="scene")
+            # Perspective floor grid on the y=+1.55 plane.
+            for _gx in (-2.4, -1.6, -0.8, 0.0, 0.8, 1.6, 2.4):
+                _p1 = _proj(_gx, 1.55, -1.8)
+                _p2 = _proj(_gx, 1.55, 1.8)
+                radar.create_line(_p1[0], _p1[1], _p2[0], _p2[1],
+                                  fill=col["mid"], width=1, tags="scene")
+            for _gz in (-1.8, -0.9, 0.0, 0.9, 1.8):
+                _p1 = _proj(-2.4, 1.55, _gz)
+                _p2 = _proj(2.4, 1.55, _gz)
+                radar.create_line(_p1[0], _p1[1], _p2[0], _p2[1],
+                                  fill=col["mid"], width=1, tags="scene")
+            # Drifting dust particles.
+            for (_px, _py, _pz, _ph) in _particles:
+                _dx = _px + 0.18 * _math.sin(fr * 0.02 + _ph)
+                _dy = _py + 0.12 * _math.cos(fr * 0.017 + _ph * 1.3)
+                _pp = _proj(_dx, _dy, _pz)
+                _rr2 = 2.3 if _math.sin(_ph) > 0 else 1.4
+                radar.create_oval(_pp[0] - _rr2, _pp[1] - _rr2,
+                                  _pp[0] + _rr2, _pp[1] + _rr2,
+                                  fill=col["pri"] if (_ph % 2.0) < 1.0 else col["dim"],
+                                  outline="", tags="scene")
+            # Monitor mesh, painter-sorted far → near.
+            _pts = [_proj(vx, vy, vz) for (vx, vy, vz) in _cube_verts]
+
+            def _face_depth(_idxs):
+                return sum(_pts[i][2] for i in _idxs) / float(len(_idxs))
+
+            for (_fname, _fidx, _ffill, _fout) in sorted(
+                    _mesh_faces, key=lambda f: _face_depth(f[1])):
+                _coords = []
+                for _fi in _fidx:
+                    _coords.append(_pts[_fi][0])
+                    _coords.append(_pts[_fi][1])
+                radar.create_polygon(_coords, fill=_ffill, outline=_fout,
+                                     width=1, tags="scene")
+            # Glowing screen quad (front face inset) + progress fill +
+            # a scanline sweeping bottom → top.
+            _fp = [_pts[1], _pts[5], _pts[7], _pts[3]]
+
+            def _lerp2(p, q, t):
+                return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+            def _bq(u, v):
+                _ab = _lerp2(_fp[0], _fp[1], u)
+                _dc = _lerp2(_fp[3], _fp[2], u)
+                return _lerp2(_ab, _dc, v)
+
+            _sq = [_bq(0.16, 0.14), _bq(0.84, 0.14),
+                   _bq(0.84, 0.86), _bq(0.16, 0.86)]
+            _flat = []
+            for _sp in _sq:
+                _flat.append(_sp[0])
+                _flat.append(_sp[1])
+            radar.create_polygon(_flat, fill=col["input"], outline=col["pri"],
+                                 width=2, tags="scene")
+            _fv = 0.14 + 0.72 * float(state.get("frac") or 0.0)
+            _fill_quad = [_bq(0.18, 0.15), _bq(0.82, 0.15),
+                          _bq(0.82, _fv), _bq(0.18, _fv)]
+            _fflat = []
+            for _sp in _fill_quad:
+                _fflat.append(_sp[0])
+                _fflat.append(_sp[1])
+            radar.create_polygon(_fflat, fill=col["pri"], outline="",
+                                 tags="scene")
+            _sv = 0.14 + 0.72 * ((fr % 42) / 42.0)
+            _sl = _bq(0.17, _sv)
+            _sr = _bq(0.83, _sv)
+            radar.create_line(_sl[0], _sl[1], _sr[0], _sr[1],
+                              fill=col["pri"], width=2, tags="scene")
+            # Orbit rings: a dot turns green once its stage completes.
+            _stage_now = int(state.get("stage_idx") or 0)
+            for (_ri, _base) in orbit_dots:
+                _R = _orbit_rings[_ri][0]
+                _a = _base + ay * 0.85 + _ri * 0.4
+                _rx = _R * _math.cos(_a)
+                _rz = _R * _math.sin(_a) * 0.42
+                _ry = _R * _math.sin(_a) * 0.30
+                _rp = _proj(_rx, _ry, _rz)
+                _dcol = (col["green"] if _ri < _stage_now
+                         else col["pri"] if _ri == _stage_now
+                         else col["dim"])
+                _dr = 3.2 if _math.sin(_a) >= 0 else 2.0
+                radar.create_oval(_rp[0] - _dr, _rp[1] - _dr,
+                                  _rp[0] + _dr, _rp[1] + _dr,
+                                  fill=_dcol, outline="", tags="scene")
             # Running-stage spinner glyph cycles.
-            spin = ("\u25d0", "\u25d3", "\u25d1", "\u25d2")[state["frame"] // 6 % 4]
+            spin = ("\u25d0", "\u25d3", "\u25d1", "\u25d2")[fr // 6 % 4]
             for j, (k2, _l) in enumerate(self._CALIB_STAGES):
                 if j == state["stage_idx"] and not state["done"]:
                     g = stage_labels.get(k2)
                     if g is not None and g.cget("text") not in ("\u2713",):
                         g.configure(text=spin)
-            # Smooth progress.
+            # Smooth progress → persistent bar fill item.
             state["frac"] += (state["target_frac"] - state["frac"]) * 0.12
             if state["target_frac"] > state["frac"] and state["target_frac"] - state["frac"] < 0.002:
                 state["frac"] = state["target_frac"]
-            bar.delete("fill")
-            bar.create_rectangle(1, 1, max(2, int(522 * state["frac"])), 13,
-                                 fill=col["pri"], outline="", tags="fill")
-            win.after(50, _animate_tick)
+            try:
+                bar.coords(bar_fill, 1, 1, max(2, int(522 * state["frac"])), 13)
+            except Exception:
+                pass
+            try:
+                win.after(50, _animate_tick)
+            except Exception:
+                pass
 
-        def _begin(consented: bool):
+        def _begin_animation():
+            # v2.9.8: the 3D scene + narration start the MOMENT the
+            # window opens (offer mode included). Previously the tick
+            # only began after START was pressed, so the offer window
+            # looked completely frozen — the #1 "calibration doesn't
+            # work / no animation" report. Guarded to run exactly once.
+            if state.get("anim_started"):
+                return
+            state["anim_started"] = True
+            _calib_tone([523, 659])
+            _calib_speak("intro")
+            try:
+                win.after(60, _animate_tick)
+            except Exception:
+                pass
+
+        def _launch():
             consent_box.pack_forget()
             try:
                 sound_box.pack_forget()
@@ -3992,7 +4253,7 @@ class SonuAIUI:
             intro.configure(text="Scanning your computer now — this usually takes a few seconds. "
                                  "Sonu will remember your apps and folders from this calibration.")
             detail.configure(text="Starting…")
-            win.after(60, _animate_tick)
+            _begin_animation()
 
             def _cb(stage, frac):
                 self._safe_ui(lambda: _set_stage(stage, frac))
@@ -4025,7 +4286,7 @@ class SonuAIUI:
                     pass
             except Exception:
                 pass
-            _begin(True)
+            _launch()
 
         def _on_later():
             try:
@@ -4044,7 +4305,9 @@ class SonuAIUI:
             start_btn.pack(side="right")
             detail.configure(text="Your permission is asked first — nothing is scanned until you press START.")
         else:
-            _begin(True)
+            _begin_animation()
+            _launch()
+        _begin_animation()
         done_btn.configure(command=_close)
         win.protocol("WM_DELETE_WINDOW", _close)
         win.lift()
