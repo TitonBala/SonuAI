@@ -4246,6 +4246,42 @@ class SonuAIUI:
                 "sugg", foreground=self.col["pri"], background=panel,
                 font=(family, max(8, size - 2)), lmargin1=margin, spacing1=2, spacing3=3,
             )
+            # Text-hugging bubble buckets (user directive): one tk.Text can
+            # only paint a tag's background across its margin band, so a
+            # short message picks a tighter band tag by measured width
+            # (see _bubble_bucket_tag) instead of spanning the full pane.
+            _bw = self.log_text.winfo_width()
+            _bw = (_bw - 28) if _bw > 300 else 900
+            for _pct in (30, 45, 60, 75, 88):
+                _rm = int(_bw * (100 - _pct) / 100)
+                self.log_text.tag_config(
+                    f"ai_b{_pct}", foreground=self.col["text"], background=palette["ai_bg"],
+                    font=body_font, justify="left",
+                    lmargin1=26, lmargin2=26, rmargin=_rm,
+                    spacing1=0, spacing3=metrics["spacing3"],
+                    borderwidth=width, relief=relief,
+                )
+                self.log_text.tag_config(
+                    f"ai_hdr_b{_pct}", foreground=self.col["acc"], background=palette["ai_bg"],
+                    font=header_font, justify="left",
+                    lmargin1=12, lmargin2=12, rmargin=_rm,
+                    spacing1=metrics["spacing1"], spacing3=2,
+                    borderwidth=width, relief=relief,
+                )
+                self.log_text.tag_config(
+                    f"you_b{_pct}", foreground=self.col["text"], background=palette["user_bg"],
+                    font=body_font, justify="right",
+                    lmargin1=_rm, lmargin2=_rm, rmargin=10,
+                    spacing1=0, spacing3=metrics["spacing3"],
+                    borderwidth=width, relief=relief,
+                )
+                self.log_text.tag_config(
+                    f"you_hdr_b{_pct}", foreground=self.col["pri"], background=palette["user_bg"],
+                    font=header_font, justify="right",
+                    lmargin1=_rm, lmargin2=_rm, rmargin=10,
+                    spacing1=metrics["spacing1"], spacing3=2,
+                    borderwidth=width, relief=relief,
+                )
         except Exception:
             pass
 
@@ -9409,18 +9445,78 @@ class SonuAIUI:
         except Exception:
             pass
 
-    def _insert_rich_segments(self, text_str: str, tag: str):
+    _BUBBLE_BUCKETS = (30, 45, 60, 75, 88)
+
+    def _measure_chat_px(self, text: str, font_tuple) -> float:
+        try:
+            cache = getattr(self, "_chat_font_cache", None)
+            if cache is None:
+                cache = self._chat_font_cache = {}
+            fnt = cache.get(font_tuple)
+            if fnt is None:
+                import tkinter.font as _tkf
+                fnt = _tkf.Font(root=self.root, font=font_tuple)
+                cache[font_tuple] = fnt
+            return float(fnt.measure(text or ""))
+        except Exception:
+            return float(len(text or "")) * 8.0
+
+    def _bubble_bucket_tag(self, base: str, text: str) -> str:
+        """Pick a margin-bucket tag so a bubble's coloured band hugs its
+        text width instead of spanning the full conversation pane."""
+        if base not in ("ai", "you", "ai_hdr", "you_hdr"):
+            return base
+        try:
+            cfg = getattr(self, "_chat_style_cfg", None) or {}
+            family = cfg.get("font_family", "Segoe UI")
+            size = int(cfg.get("font_size", 11) or 11)
+            if base.endswith("_hdr"):
+                font_tuple = (family, max(7, size - 2), "bold")
+            else:
+                font_tuple = (family, size)
+            usable = max(300, int(self.log_text.winfo_width()) - 28)
+            # Emoji render as ~font-sized badge images the raw-text measure
+            # misses; the +34px slack keeps the band from clipping them.
+            px = self._measure_chat_px(text, font_tuple) + 34
+            frac = px / usable
+            for pct in self._BUBBLE_BUCKETS:
+                if frac <= pct / 100.0:
+                    return f"{base}_b{pct}"
+        except Exception:
+            pass
+        return base
+
+    def _retag_stream_body(self) -> str:
+        """Swap a finished streamed AI body from the wide base tag to a
+        text-hugging bucket tag. Returns the tag for trailing blanks."""
+        try:
+            if not getattr(self, "_stream_active", False):
+                return "ai"
+            start = self.log_text.index("active_ai_turn_start")
+            body_start = self.log_text.index(f"{start} +1line linestart")
+            body = self.log_text.get(body_start, "end-1c")
+            bucket = self._bubble_bucket_tag("ai", body)
+            if bucket != "ai":
+                self.log_text.tag_remove("ai", body_start, "end-1c")
+                self.log_text.tag_add(bucket, body_start, "end-1c")
+            return bucket
+        except Exception:
+            return "ai"
+
+    def _insert_rich_segments(self, text_str: str, tag: str, bucket: bool = True):
         """Insert text into `self.log_text` while rendering astral emojis as smooth 8x Pillow
         `PhotoImage` badges — completely eliminating Windows Tcl/Tk 8.6 broken 'Y' glyphs!"""
         if not text_str:
             return
+        use_tag = self._bubble_bucket_tag(tag, str(text_str)) if bucket else tag
+        _bg_base = use_tag.rsplit("_b", 1)[0] if "_b" in use_tag else use_tag
         segs = _icons.split_tk_safe_segments(str(text_str))
         palette = self._chat_palette()
         bg_hex = {
             "you": palette["user_bg"], "you_hdr": palette["user_bg"],
             "ai": palette["ai_bg"], "ai_hdr": palette["ai_bg"],
             "sys": palette["system_bg"], "err": palette["error_bg"],
-        }.get(tag, palette["panel"])
+        }.get(_bg_base, palette["panel"])
         emj_sz = max(12, min(22, self._chat_style_cfg["font_size"] + 6))
         for kind, val in segs:
             if kind == "emoji":
@@ -9429,12 +9525,13 @@ class SonuAIUI:
                     self._inline_chat_imgs.append(ph)
                     self.log_text.image_create(tk.END, image=ph, padx=2)
             elif val:
-                self.log_text.insert(tk.END, val, tag)
+                self.log_text.insert(tk.END, val, use_tag)
 
     def _ensure_clean_turn_break(self):
         """Guarantee any active streamed AI paragraph is cleanly newline-terminated before a new turn."""
         if getattr(self, "_stream_active", False):
-            self.log_text.insert(tk.END, "\n\n", "ai")
+            _bt = self._retag_stream_body()
+            self.log_text.insert(tk.END, "\n\n", _bt)
             self._stream_active = False
             try:
                 self.log_text.mark_unset("active_ai_turn_start")
@@ -9451,6 +9548,7 @@ class SonuAIUI:
             pass
 
     def _insert_rich_segments_at(self, index_pos, text: str, tag: str):
+        tag = self._bubble_bucket_tag(tag, str(text or ""))
         for seg_kind, val in self._split_inline_icons(str(text or "")):
             if seg_kind == "icon":
                 ph = self._get_inline_glyph(val, tag)
@@ -9479,9 +9577,9 @@ class SonuAIUI:
                         u_ic = self._chat_icon("user_badge")
                         if u_ic is not None:
                             self.log_text.image_create(anchor, image=u_ic, padx=3)
-                        self.log_text.insert(anchor, f" YOU{ts_suffix}\n", "you_hdr")
+                        self.log_text.insert(anchor, f" YOU{ts_suffix}\n", self._bubble_bucket_tag("you_hdr", f" YOU{ts_suffix}"))
                         self._insert_rich_segments_at(anchor, body, "you")
-                        self.log_text.insert(anchor, "\n\n", "you")
+                        self.log_text.insert(anchor, "\n\n", self._bubble_bucket_tag("you", body))
                         return
                 except Exception:
                     pass
@@ -9489,9 +9587,9 @@ class SonuAIUI:
             u_ic = self._chat_icon("user_badge")
             if u_ic is not None:
                 self.log_text.image_create(tk.END, image=u_ic, padx=3)
-            self.log_text.insert(tk.END, f" YOU{ts_suffix}\n", "you_hdr")
+            self.log_text.insert(tk.END, f" YOU{ts_suffix}\n", self._bubble_bucket_tag("you_hdr", f" YOU{ts_suffix}"))
             self._insert_rich_segments(body, "you")
-            self.log_text.insert(tk.END, "\n\n", "you")
+            self.log_text.insert(tk.END, "\n\n", self._bubble_bucket_tag("you", body))
             return
 
         for ai_pref in ("sonu ai:", "sonuai:", "ai:"):
@@ -9501,9 +9599,9 @@ class SonuAIUI:
                 a_ic = self._chat_icon("ai_badge")
                 if a_ic is not None:
                     self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                self.log_text.insert(tk.END, f" SONU AI{ts_suffix}\n", "ai_hdr")
+                self.log_text.insert(tk.END, f" SONU AI{ts_suffix}\n", self._bubble_bucket_tag("ai_hdr", f" SONU AI{ts_suffix}"))
                 self._insert_rich_segments(body, "ai")
-                self.log_text.insert(tk.END, "\n\n", "ai")
+                self.log_text.insert(tk.END, "\n\n", self._bubble_bucket_tag("ai", body))
                 return
 
         # PC actions go to their own feed above the conversation — never
@@ -9512,13 +9610,21 @@ class SonuAIUI:
             self._emit_action_entry(s)
             return
 
-        self._ensure_clean_turn_break()
-        if tl.startswith("err:") or "error" in tl or "failed" in tl:
-            clean_err = s[4:].strip() if tl.startswith("err:") else s
-            self._insert_rich_segments(f"\u25cf {clean_err}\n\n", "err")
+        # System/tool/error notices likewise live in the actions feed,
+        # NOT the conversation stream: the chat shows only YOU and
+        # SONU AI bubbles (user directive; screenshots showed SYS: and
+        # error dumps cluttering the conversation).
+        if (tl.startswith(("sys:", "[", "err:"))
+                or "error" in tl or "failed" in tl):
+            clean_note = s[4:].strip() if tl.startswith(("sys:", "err:")) else s
+            if tl.startswith("err:") or "error" in tl or "failed" in tl:
+                clean_note = "\u26a0 " + clean_note
+            self._emit_action_entry(clean_note)
             return
 
-        clean_sys = s[4:].strip() if tl.startswith("sys:") else s
+        self._ensure_clean_turn_break()
+
+        clean_sys = s
         s_ic = self._chat_icon("sys_badge")
         if s_ic is not None:
             self.log_text.image_create(tk.END, image=s_ic, padx=2)
@@ -9617,9 +9723,10 @@ class SonuAIUI:
                 a_ic = self._chat_icon("ai_badge")
                 if a_ic is not None:
                     self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                self.log_text.insert(tk.END, f" SONU AI{self._chat_timestamp()}\n", "ai_hdr")
+                _hdr_txt = f" SONU AI{self._chat_timestamp()}"
+                self.log_text.insert(tk.END, _hdr_txt + "\n", self._bubble_bucket_tag("ai_hdr", _hdr_txt))
                 self._stream_active = True
-            self._insert_rich_segments(str(chunk), "ai")
+            self._insert_rich_segments(str(chunk), "ai", bucket=False)
             self.log_text.see(tk.END)
             self.log_text.configure(state="disabled")
         except Exception:
@@ -9632,7 +9739,8 @@ class SonuAIUI:
         try:
             if getattr(self, "_stream_active", False):
                 self.log_text.configure(state="normal")
-                self.log_text.insert(tk.END, "\n\n", "ai")
+                _bt = self._retag_stream_body()
+                self.log_text.insert(tk.END, "\n\n", _bt)
                 try:
                     self.log_text.mark_unset("active_ai_turn_start")
                 except Exception:

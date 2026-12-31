@@ -1,4 +1,4 @@
-"""v2.9.0 — user directives (2026-12-31/2027-01-01):
+"""v2.9.1 — user directives (2026-12-31/2027-01-01):
 
 1. Every apps-section app (WhatsApp, Telegram, Facebook, Messenger,
    Instagram, Gmail, Google Home, LinkedIn, X, Discord) runs in Sonu's OWN
@@ -42,7 +42,7 @@ class NativeWindowNamingTest(unittest.TestCase):
             self.assertEqual(ca._native_window_name_for_url(url), expected, url)
 
     def test_lookalike_hosts_do_not_match_dedicated_apps(self):
-        # Regression (v2.9.0 audit): raw substring host matching routed
+        # Regression (v2.9.1 audit): raw substring host matching routed
         # phoenix.com into the X/Twitter window and notfacebook.com into
         # the Facebook window. Matching must respect domain boundaries.
         import connected_apps as ca

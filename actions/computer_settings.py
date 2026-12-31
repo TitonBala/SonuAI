@@ -732,7 +732,7 @@ def clean_temp_and_junk() -> str:
                     # NEVER recursively delete other apps' temp directories:
                     # shared temp roots (%TEMP%, /tmp) hold active app data,
                     # editor state, and test basetemps. Only prune EMPTY
-                    # stale dirs (v2.9.0 CI fix: rmtree here deleted pytest's
+                    # stale dirs (v2.9.1 CI fix: rmtree here deleted pytest's
                     # basetemp mid-suite → 126 setup errors).
                     try:
                         os.rmdir(ep)  # fails harmlessly when non-empty

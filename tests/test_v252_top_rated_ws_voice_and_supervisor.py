@@ -216,7 +216,7 @@ def test_v252_sonulink_v4_websocket_duplex_compact_qr_and_signed_apk(tmp_path, m
                     if cand.get("type") == "telemetry_ack":
                         ack = cand
                         break
-            assert ack is not None and ack["version"] == "2.9.0"
+            assert ack is not None and ack["version"] == "2.9.1"
 
             # 2) Send Binary 0x01 + 16kHz Mic PCM -> delivered straight to `mic_pcm_cb`!
             mic_sample = b"\x10\x02" * 1600
@@ -267,7 +267,7 @@ def test_v252_zero_chop_voice_dsp_echo_gate_and_soft_knee_gain(monkeypatch):
     # Exercise the opted-in capture path; default microphone state is OFF.
     monkeypatch.setattr("core.privacy.is_enabled", lambda control: control == "microphone")
 
-    assert main_mod.APP_VERSION == "2.9.0"
+    assert main_mod.APP_VERSION == "2.9.1"
 
     # 1. 48kHz -> 16kHz 3-tap anti-aliased decimation + smooth-envelope AGC (<= 2.05x)
     n48 = 4800  # 100ms @ 48kHz -> 1600 samples (3200 B) @ 16kHz

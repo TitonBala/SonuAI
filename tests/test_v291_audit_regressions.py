@@ -255,7 +255,7 @@ def test_chat_header_uses_compact_connection_state_and_separate_readiness(monkey
 
     ui._refresh_chat_status()
     assert ui._chat_status_label.values["text"] == "● Offline"
-    # v2.9.0 appends the active voice engine (Live / Offline BN.. / text only)
+    # v2.9.1 appends the active voice engine (Live / Offline BN.. / text only)
     assert ui._chat_subtitle.values["text"].startswith("Microphone off · Mobile not linked")
     assert "🔊 Voice:" in ui._chat_subtitle.values["text"]
 

@@ -3039,18 +3039,54 @@ class SonuAILive:
                 print(f"[SONUAI] ⚠️ live text send failed ({e}) — using text fallback")
 
         if not sent_live and not getattr(self, "_agent_off", False):
+            reply = ""
             try:
                 self.ui.set_state("THINKING")
-                reply = await self._telegram_run_command(text)
-                if not getattr(self, "_agent_off", False) and reply:
-                    self.ui.write_log(f"Sonu AI: {reply}")
-                    self._update_rolling(text, reply)
-                if not getattr(self, "_agent_off", False):
-                    self.ui.set_state("MUTED" if self.ui.muted else "LISTENING")
+                # Hard cap: with the internet OFF, provider calls can hang
+                # on DNS/connect retries — never leave the user in silence.
+                reply = await asyncio.wait_for(
+                    self._telegram_run_command(text), timeout=15.0
+                )
             except Exception as fe:
                 print(f"[SONUAI] ⚠️ fallback text reply failed ({fe})")
-                if not getattr(self, "_agent_off", False):
-                    self.ui.write_log(f"ERR: Reply failed — {fe}")
+            if not getattr(self, "_agent_off", False):
+                if reply:
+                    self.ui.write_log(f"Sonu AI: {reply}")
+                    self._update_rolling(text, reply)
+                    # Live is down: also SPEAK the fallback answer with the
+                    # bundled offline voice so it is heard, not just shown.
+                    if self.session is None or not self._ready:
+                        self._offline_speak(reply, force=True)
+                else:
+                    # No Live and no provider reply (typically internet
+                    # OFF): (1) queue the user's words for delivery the
+                    # moment Live reconnects, (2) show + speak an honest
+                    # offline notice instead of dying silently.
+                    try:
+                        q_ann = getattr(self, "_pending_announcements", None)
+                        if q_ann is None:
+                            q_ann = self._pending_announcements = deque(maxlen=24)
+                        if text not in q_ann:
+                            q_ann.append(text)
+                    except Exception:
+                        pass
+                    _lang = ""
+                    try:
+                        _lang = str(self._current_live_language() or "").lower()
+                    except Exception:
+                        _lang = ""
+                    if _lang.startswith("bn"):
+                        _notice = ("আমি এখন অফলাইনে আছি, তাই আপনার বার্তার উত্তর দিতে পারছি না। "
+                                   "আপনার বার্তাটি সংরক্ষণ করা হয়েছে — ইন্টারনেট ফিরলেই আমি উত্তর দেব।")
+                    elif _lang.startswith("en"):
+                        _notice = ("I'm offline right now, so I can't answer your message yet. "
+                                   "I've saved it — I'll reply as soon as the internet is back.")
+                    else:
+                        _notice = ("मैं अभी ऑफ़लाइन हूँ, इसलिए आपके संदेश का उत्तर नहीं दे पा रहा। "
+                                   "आपका संदेश सहेज लिया गया है — इंटरनेट वापस आते ही मैं जवाब दूँगा।")
+                    self.ui.write_log(f"Sonu AI: {_notice}")
+                    self._offline_speak(_notice, force=True)
+                self.ui.set_state("MUTED" if self.ui.muted else "LISTENING")
 
     def set_speaking(self, value: bool):
         with self._speaking_lock:
@@ -3428,7 +3464,7 @@ class SonuAILive:
                     q_ann.append(text)
         asyncio.run_coroutine_threadsafe(_send(), self._loop)
 
-    def _offline_speak(self, text: str) -> bool:
+    def _offline_speak(self, text: str, force: bool = False) -> bool:
         """Speak via the bundled offline voice when Live is fully down.
 
         Returns True when speech was handed to the offline engine (the
@@ -3436,7 +3472,7 @@ class SonuAILive:
         Never raises.
         """
         try:
-            if self.session is not None or getattr(self, "_agent_off", False):
+            if (self.session is not None and not force) or getattr(self, "_agent_off", False):
                 return False
             import user_profile as _up
 
@@ -5966,6 +6002,32 @@ class SonuAILive:
     # browser windows, anything on screen is visible to the model in
     # near-real-time — mouse/keyboard action happens through
     # computer_control exactly as instructed.
+    def _vision_failure_notice(self, reason: str, kind: str) -> None:
+        """Surface a live-vision failure once per distinct reason so the user
+        sees WHY no frames arrive instead of silent skipping (the old code
+        swallowed capture/sanitize failures — 'agent cannot see' reports)."""
+        state = f"fail:{reason}"
+        if getattr(self, "_vision_notice_state", "") == state:
+            return
+        self._vision_notice_state = state
+        _raw = reason.split(":", 1)[1] if reason.startswith("sanitize:") else reason
+        _friendly = {
+            "capture_empty": "screen capture returned no image",
+            "send_or_capture_error": "capture/send error",
+            "consent_not_enabled": "permission OFF (Settings → Privacy)",
+            "consent_revoked": "permission revoked mid-capture (Settings → Privacy)",
+            "stale_frame": "frames arriving stale",
+            "privacy_pipeline_failed": "local privacy pipeline failed",
+            "not_ready": "vision pipeline not ready",
+        }.get(_raw, _raw)
+        try:
+            self.ui.write_log(
+                f"SYS: 👁 Live vision ({kind}) is not sending frames yet — {_friendly}. "
+                "Check Settings → Privacy: screen/camera and cloud vision must be ON."
+            )
+        except Exception:
+            pass
+
     async def _watch_screen(self):
         """Send only the explicitly pinned live visual source after local redaction."""
         from core.vision.screen_feed import should_send_frame
@@ -6101,7 +6163,11 @@ class SonuAILive:
                             return (encode_bgr_to_jpeg(bgr), captured_ts) if bgr is not None else (None, 0.0)
                         frame, captured_at = await asyncio.to_thread(_capture_pinned_webcam)
 
-                if not frame or not _allowed(source, sess):
+                if not frame:
+                    self._vision_failure_notice("capture_empty", live_kind)
+                    _HEALTH.inc("screen_frames_skipped")
+                    continue
+                if not _allowed(source, sess):
                     _HEALTH.inc("screen_frames_skipped")
                     continue
 
@@ -6119,6 +6185,7 @@ class SonuAILive:
                 except Exception:
                     safe_frame, sanitize_state = None, "privacy_pipeline_failed"
                 if not safe_frame:
+                    self._vision_failure_notice(f"sanitize:{sanitize_state}", live_kind)
                     _HEALTH.inc("screen_frames_skipped")
                     continue
                 frame = safe_frame
@@ -6186,8 +6253,21 @@ class SonuAILive:
                         timeout=FRAME_TIMEOUT_S,
                     )
                 _HEALTH.inc("screen_frames_sent")
+                if getattr(self, "_vision_notice_state", "") not in ("", "sending"):
+                    self._vision_notice_state = "sending"
+                    try:
+                        self.ui.write_log(f"SYS: 👁 Live vision sending {live_kind} frames.")
+                    except Exception:
+                        pass
             except Exception:
                 # Vision capture must not terminate the voice session; don't log frames or user content.
+                try:
+                    self._vision_failure_notice(
+                        "send_or_capture_error",
+                        str(locals().get("live_kind") or "screen"),
+                    )
+                except Exception:
+                    pass
                 await asyncio.sleep(1.0)
 
     # ── Advanced customization (Settings §7 → live audio tuning) ─────

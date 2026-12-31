@@ -371,7 +371,7 @@ class PureIframeYouTubePlayerV170Test(unittest.TestCase):
 # ── 6. Persistent Connected Apps CDP & Unicode Messaging ────────────────────
 
 class _FakeNativeClient:
-    """Duck-typed stand-in for connected_apps._NativeAppClient (v2.9.0:
+    """Duck-typed stand-in for connected_apps._NativeAppClient (v2.9.1:
     the CDP websocket transport was replaced by Sonu's native windows)."""
 
     def __init__(self, responder):

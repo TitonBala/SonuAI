@@ -128,7 +128,8 @@ class NativeWindowManager:
         return True
 
     def _create_window(self, entry: _WindowEntry, req: dict, timeout: float = 15.0) -> bool:
-        if threading.current_thread() is threading.main_thread():
+        if threading.current_thread() is threading.main_thread() or \
+                threading.current_thread() is self._loop_thread:
             done = threading.Event()
             result: dict = {}
 
@@ -183,6 +184,19 @@ class NativeWindowManager:
                 self._state = "running"
                 self._cond.notify_all()
 
+        # pywebview's WinForms backend calls signal.signal(SIGINT, ...)
+        # which raises ValueError off the real main thread. Our loop thread
+        # is only *named* MainThread, so guard signal.signal during start.
+        import signal as _signal
+
+        _real_signal_fn = _signal.signal
+
+        def _guarded_signal(sig, handler):
+            if threading.current_thread() is not threading.main_thread():
+                return handler
+            return _real_signal_fn(sig, handler)
+
+        _signal.signal = _guarded_signal
         try:
             if sys.platform == "win32":
                 webview.start(
@@ -201,6 +215,8 @@ class NativeWindowManager:
                 )
         except Exception as e:
             self.last_error = f"Native window loop could not start: {e}"
+        finally:
+            _signal.signal = _real_signal_fn
         # Loop exited (every window incl. master destroyed) — reset so the
         # next request can start a fresh loop.
         with self._cond:
@@ -216,8 +232,11 @@ class NativeWindowManager:
     def _ensure_loop_thread_locked(self) -> None:
         if self._state == "idle":
             self._state = "starting"
+            # NAME MATTERS: pywebview.start() raises unless the calling
+            # thread is named 'MainThread' (its WinForms backend then runs
+            # its own STA GUI thread; our Tk main thread stays untouched).
             self._loop_thread = threading.Thread(
-                target=self._run_loop, name="SonuNativeWindow", daemon=True
+                target=self._run_loop, name="MainThread", daemon=True
             )
             self._loop_thread.start()
 
