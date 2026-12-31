@@ -77,6 +77,8 @@ def test_embeddable_alternative_helper_exists():
     assert callable(yt._search_candidates)
     saved_title = yt._PLAYER_STATE.get("title", "")
     saved_search = yt._search_candidates
+    saved_embed = yt._is_embeddable
+    yt._is_embeddable = lambda v: True if str(v).startswith("alt") else False
     try:
         # No title known → no alternative (clean overlay path), never raises,
         # and never touches the network.
@@ -95,6 +97,7 @@ def test_embeddable_alternative_helper_exists():
     finally:
         yt._PLAYER_STATE["title"] = saved_title
         yt._search_candidates = saved_search
+        yt._is_embeddable = saved_embed
 
 
 # ── screen reliability ──────────────────────────────────────────────────

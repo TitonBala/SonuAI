@@ -10,7 +10,7 @@ from typing import Any
 
 
 CHAT_STYLE_DEFAULTS: dict[str, Any] = {
-    "font_size": 10,
+    "font_size": 9,
     "font_family": "Segoe UI",
     "density": "comfortable",
     "bubble_style": "soft",

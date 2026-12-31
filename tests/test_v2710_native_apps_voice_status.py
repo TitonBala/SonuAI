@@ -1,4 +1,4 @@
-"""v2.9.2 — user directives (2026-12-31/2027-01-01):
+"""v2.9.3 — user directives (2026-12-31/2027-01-01):
 
 1. Every apps-section app (WhatsApp, Telegram, Facebook, Messenger,
    Instagram, Gmail, Google Home, LinkedIn, X, Discord) runs in Sonu's OWN
@@ -42,7 +42,7 @@ class NativeWindowNamingTest(unittest.TestCase):
             self.assertEqual(ca._native_window_name_for_url(url), expected, url)
 
     def test_lookalike_hosts_do_not_match_dedicated_apps(self):
-        # Regression (v2.9.2 audit): raw substring host matching routed
+        # Regression (v2.9.3 audit): raw substring host matching routed
         # phoenix.com into the X/Twitter window and notfacebook.com into
         # the Facebook window. Matching must respect domain boundaries.
         import connected_apps as ca
@@ -421,9 +421,12 @@ class VoiceLazyAvailabilityTest(unittest.TestCase):
         tts._swara.available.return_value = True
         tts._piper = {
             "hi": mock.MagicMock(), "en": mock.MagicMock(),
+            "bn": mock.MagicMock(),
         }
         tts._piper["hi"].available.return_value = True
         tts._piper["en"].available.return_value = False
+        # v2.9.3: bn mouth = piper rasa_female OR tiny-swara fallback.
+        tts._piper["bn"].available.return_value = False
         out1 = tts.available_languages()
         out2 = tts.available_languages()
         self.assertEqual(out1, {"bn": True, "hi": True, "en": False})
@@ -445,7 +448,10 @@ class VoiceStatusSurfaceTest(unittest.TestCase):
             st = mgr.status()
         self.assertEqual(st["mouth"]["bn"], True)
         self.assertFalse(st["ears_model_ready"])
-        self.assertFalse(st["ears_wired"])  # honest: hearing wired via Live
+        # v2.9.3: the offline mic supervisor (_offline_mic_loop) feeds
+        # the tinyasr ear while Live is down — hearing IS wired offline;
+        # ears_model_ready above still reports asset presence honestly.
+        self.assertTrue(st["ears_wired"])
 
     def test_offline_voice_summary_text(self):
         from core.voice import voice_manager as vm

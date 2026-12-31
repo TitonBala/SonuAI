@@ -1,4 +1,4 @@
-"""v2.9.2 offline-voice bugfix regressions.
+"""v2.9.3 offline-voice bugfix regressions.
 
 - Sister/girlfriend + calm mood -> sulky (অভিমান) profile in the router.
 - Daughter + calm stays calm (no false sulky).
@@ -79,7 +79,7 @@ def test_tokenize_long_keeps_eos_last():
         (k for k in eng._vocab if k and not k.startswith("<")), key=len, reverse=True
     )
     eng._phonemizer = _FakePhonemizer(["ক"] * 800)
-    ids = eng._tokenize("long sentence")
+    ids, _stress = eng._tokenize("long sentence")
     assert len(ids) == 512
     assert ids[0] == 1  # <bos>
     assert ids[-1] == 2  # <eos> preserved after truncation

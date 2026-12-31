@@ -14,6 +14,7 @@ Sonu AI's 8 Dedicated Connected Apps (`whatsapp`, `messenger`, `facebook`, `inst
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -89,6 +90,13 @@ APP_ICON_THEMES: dict[str, dict] = {
         "glyph": "X",
         "title": "X",
     },
+    "youtube": {
+        "bg1": (240, 40, 60),
+        "bg2": (190, 15, 45),
+        "fg": (255, 255, 255),
+        "glyph": "",
+        "title": "YouTube Player",
+    },
 }
 
 
@@ -150,7 +158,16 @@ def _render_app_icon_rgba(app_id: str, size: int = 256):
     cx, cy = ss // 2, ss // 2
     lw = max(6, ss // 16)
 
-    if app_id == "whatsapp":
+    if app_id == "youtube":
+        # Rounded play button: white triangle on the red squircle.
+        w_tri = int(ss * 0.20)
+        h_tri = int(ss * 0.15)
+        draw.polygon(
+            [(cx - w_tri, cy - h_tri), (cx - w_tri, cy + h_tri),
+             (cx + int(w_tri * 1.25), cy)],
+            fill=fg,
+        )
+    elif app_id == "whatsapp":
         # Crisp chat bubble + handset curve
         r_b = int(ss * 0.27)
         draw.ellipse((cx - r_b, cy - r_b, cx + r_b, cy + r_b), outline=fg, width=lw)
@@ -477,3 +494,71 @@ def apply_dedicated_app_taskbar_icon(
         except Exception:
             pass
     return True
+
+
+def sonuai_ico_path() -> Path | None:
+    """Sonu's own application icon (fallback for generic web windows)."""
+    try:
+        cand = _base_dir() / "assets" / "sonuai.ico"
+        return cand if cand.is_file() else None
+    except Exception:
+        return None
+
+
+def _hicons_for(ico_path: Path | None):
+    """Load (big, small) HICONs for an .ico via LoadImageW (cached)."""
+    if ico_path is None or not Path(ico_path).exists() or sys.platform != "win32":
+        return 0, 0
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        k_big = (str(ico_path), 48)
+        k_sm = (str(ico_path), 16)
+        big = _LOADED_HICONS.get(k_big, 0) or int(
+            user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 48, 48, LR_LOADFROMFILE) or 0)
+        small = _LOADED_HICONS.get(k_sm, 0) or int(
+            user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE) or 0)
+        if big:
+            _LOADED_HICONS[k_big] = big
+        if small:
+            _LOADED_HICONS[k_sm] = small
+        return big, small
+    except Exception:
+        return 0, 0
+
+
+def apply_icon_to_hwnd(hwnd: int, app_id: str) -> bool:
+    """Give ONE window its own taskbar identity: app icon (WM_SETICON) +
+    unique PKEY_AppUserModel_ID so Windows shows a SEPARATE taskbar
+    button per Sonu window instead of grouping them under one icon
+    (v2.9.3 — pywebview windows previously all shared the process icon).
+
+    Known dedicated apps get their brand .ico; anything else (generic
+    web windows) gets Sonu's icon and its own AUMID. Never raises.
+    """
+    try:
+        if sys.platform != "win32" or not hwnd:
+            return False
+        import ctypes
+
+        key = re.sub(r"[^a-z0-9_]+", "_", (app_id or "").strip().lower()).strip("_")
+        if key in APP_ICON_THEMES:
+            ico_path = ensure_app_ico(key)
+            aumid = f"SonuAI.ConnectedApp.{key}"
+        else:
+            ico_path = sonuai_ico_path()
+            aumid = f"SonuAI.Window.{key or 'web'}"
+        _set_window_app_user_model_id_win32(int(hwnd), aumid, ico_path)
+        big, small = _hicons_for(ico_path)
+        user32 = ctypes.windll.user32
+        WM_SETICON = 0x0080
+        if small:
+            user32.SendMessageW(int(hwnd), WM_SETICON, 0, small)  # ICON_SMALL
+        if big:
+            user32.SendMessageW(int(hwnd), WM_SETICON, 1, big)    # ICON_BIG
+        return True
+    except Exception:
+        return False

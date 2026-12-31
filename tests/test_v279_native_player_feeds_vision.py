@@ -1,4 +1,4 @@
-"""v2.9.2 — user directives (2026-12-31):
+"""v2.9.3 — user directives (2026-12-31):
 
 1. Messenger-style chat bubbles: opposite sides, two clearly different
    background colors for You vs Sonu.
@@ -141,7 +141,7 @@ class ExecutorBridgeTest(unittest.TestCase):
 
 
 class NativeWindowFakeWebviewTest(unittest.TestCase):
-    """Manager-level tests with a fake pywebview module (v2.9.2 multi-window
+    """Manager-level tests with a fake pywebview module (v2.9.3 multi-window
     manager: hidden master + named windows in one shared loop)."""
 
     def _make_fake(self):

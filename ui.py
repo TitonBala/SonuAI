@@ -3728,6 +3728,20 @@ class SonuAIUI:
             win.transient(self.root)
         except Exception:
             pass
+        # Center over the main window instead of floating at the
+        # top-left corner covering the conversation panel (v2.9.3).
+        try:
+            win.update_idletasks()
+            _rx, _ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            _rw, _rh = self.root.winfo_width(), self.root.winfo_height()
+            if _rw > 10 and _rh > 10:
+                _x = _rx + max(0, (_rw - 560) // 2)
+                _y = _ry + max(0, (_rh - 440) // 2)
+                win.geometry(f"560x440+{_x}+{_y}")
+            win.lift()
+            win.focus_set()
+        except Exception:
+            pass
         self._calib_win = win
         state = {"angle": 0.0, "frac": 0.0, "target_frac": 0.0,
                  "stage_idx": 0, "done": False, "frame": 0}
@@ -3958,7 +3972,18 @@ class SonuAIUI:
             raw = _up._read_json(_up.PROFILE_PATH).get("chat_style", {})
         except Exception:
             pass
-        return normalize_chat_style(raw)
+        cfg = normalize_chat_style(raw)
+        # v2.9.3 smaller-text directive: profiles saved at the old
+        # default size (10) migrate to 9 once; the in-app chat settings
+        # can raise it again anytime.
+        try:
+            if int(cfg.get("font_size", 9)) == 10 and not (
+                    raw.get("_small_text_v293")
+                    if isinstance(raw, dict) else False):
+                cfg["font_size"] = 9
+        except Exception:
+            pass
+        return cfg
 
     def _save_chat_style_cfg(self) -> None:
         """Persist only the supported conversation-style controls in the user profile."""
@@ -4111,9 +4136,12 @@ class SonuAIUI:
         self._chat_win = self._chat_canvas.create_window(
             (0, 0), window=self._chat_body, anchor="nw"
         )
-        self._chat_scroll.pack(side="right", fill="y", padx=(0, 6), pady=(0, 8))
+        # No visible scrollbar beside the conversation (user directive
+        # v2.9.3): mouse-wheel scrolling + auto-scroll on new messages
+        # are all the navigation it needs. The Scrollbar widget remains
+        # the canvas yscrollcommand sink but is deliberately never packed.
         self._chat_canvas.pack(side="left", fill="both", expand=True,
-                               padx=(8, 2), pady=(0, 8))
+                               padx=(8, 8), pady=(0, 8))
         self._chat_body.bind("<Configure>", self._chat_on_body_configure)
         self._chat_canvas.bind("<Configure>", self._chat_on_canvas_configure)
         self._chat_canvas.bind_all("<MouseWheel>", self._chat_on_wheel)
@@ -9570,21 +9598,27 @@ class SonuAIUI:
                 if ic is not None:
                     tk.Label(hdr, image=ic, bg=panel).pack(side="left", padx=(0, 4))
                 hlab.pack(side="left")
-            bubble = tk.Frame(
-                row, bg=bubble_bg, highlightthickness=1,
-                highlightbackground=palette.get("border", bubble_bg),
-            )
+            # Rounded-corner bubble (v2.9.3): a Canvas draws the rounded
+            # rect (fill + border); the measured Text sits inside it
+            # inset so the corners stay visible. Tk Frames are square —
+            # the canvas polygon is what gives the radius.
+            bubble = tk.Canvas(row, bg=panel, highlightthickness=0, borderwidth=0)
             bubble.pack(pady=(2, 2), anchor="e" if is_you else "w")
+            bubble_item = bubble.create_polygon(
+                (0, 0, 0, 0), fill=bubble_bg,
+                outline=palette.get("border", bubble_bg), width=1, smooth=True,
+            )
             txt = tk.Text(
                 bubble, bg=bubble_bg, fg=self.col.get("text", "#ffffff"),
                 font=body_font, wrap="word", borderwidth=0, highlightthickness=0,
-                padx=8, pady=5, insertbackground=self.col.get("pri", "#ffffff"),
+                padx=7, pady=4, insertbackground=self.col.get("pri", "#ffffff"),
                 selectbackground=self.col.get("mid", bubble_bg),
                 selectforeground=self.col.get("text", "#ffffff"),
             )
-            txt.pack(padx=1, pady=1)
+            bubble.create_window(10, 8, window=txt, anchor="nw")
             rec["body"] = txt
             rec["bubble"] = bubble
+            rec["bubble_item"] = bubble_item
             self._chat_fill_bubble(rec)
         if isinstance(before_rec, dict) and before_frame is None:
             before_frame = before_rec.get("frame")
@@ -9627,6 +9661,19 @@ class SonuAIUI:
             pass
         self._chat_resize_bubble(rec)
 
+    def _rounded_rect_points(self, x0, y0, x1, y1, r):
+        """Polygon points for a rounded rectangle (canvas smooth=True)."""
+        import math as _math
+        r = max(1.0, min(float(r), (x1 - x0) / 2.0, (y1 - y0) / 2.0))
+        pts = []
+        for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0),
+                           (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+            for i in range(5):
+                ang = _math.radians(a0 + i * 22.5)
+                pts.append(cx + r * _math.cos(ang))
+                pts.append(cy + r * _math.sin(ang))
+        return pts
+
     def _chat_resize_bubble(self, rec):
         txt = rec.get("body") if isinstance(rec, dict) else None
         if txt is None:
@@ -9636,6 +9683,21 @@ class SonuAIUI:
             chars, lines = self._chat_bubble_geometry(
                 rec.get("text", "") or "", body_font, self._chat_pane_width())
             txt.configure(width=chars, height=lines)
+            # Size the rounded-rect canvas to hug the Text (inset 10/8).
+            bubble = rec.get("bubble") if isinstance(rec, dict) else None
+            item = rec.get("bubble_item") if isinstance(rec, dict) else None
+            if bubble is not None and item is not None:
+                try:
+                    txt.update_idletasks()
+                    tw = int(txt.winfo_reqwidth())
+                    th = int(txt.winfo_reqheight())
+                    if tw > 0 and th > 0:
+                        W, H = tw + 20, th + 16
+                        bubble.configure(width=W, height=H)
+                        bubble.coords(
+                            item, *self._rounded_rect_points(1, 1, W - 1, H - 1, 11))
+                except Exception:
+                    pass
         except Exception:
             pass
 

@@ -125,6 +125,32 @@ class NativeWindowManager:
             win.events.closed += lambda: self._on_closed(entry)
         except Exception:
             pass
+        # Dedicated taskbar icon + identity (v2.9.3): each Sonu window
+        # gets its OWN icon and ungrouped taskbar button. Applied now
+        # and again on first show (the native handle may only exist
+        # once a hidden window is actually shown).
+        icon_app = str(req.get("icon_app") or entry.name or "")
+
+        def _apply_window_icon(_ev=None):
+            try:
+                if entry.name == _MASTER_WINDOW or not icon_app:
+                    return
+                native = getattr(win, "native", None)
+                handle = getattr(native, "Handle", None)
+                if not handle:
+                    return
+                from core.ui.app_icons import apply_icon_to_hwnd
+
+                app_key = "youtube" if entry.name == PLAYER_WINDOW else icon_app
+                apply_icon_to_hwnd(int(handle), app_key)
+            except Exception:
+                pass
+
+        try:
+            win.events.shown += _apply_window_icon
+        except Exception:
+            pass
+        _apply_window_icon()
         return True
 
     def _create_window(self, entry: _WindowEntry, req: dict, timeout: float = 15.0) -> bool:
@@ -250,12 +276,18 @@ class NativeWindowManager:
         height: int = 820,
         hidden: bool = False,
         timeout: float = 25.0,
+        icon_app: str = "",
     ) -> tuple[bool, str]:
-        """Open (or reuse/focus) the named native window on ``url``."""
+        """Open (or reuse/focus) the named native window on ``url``.
+
+        ``icon_app`` selects the dedicated taskbar icon/AUMID identity
+        (defaults to the window ``name`` — connected-app names match
+        their brand icons automatically)."""
         entry = self._entry(name)
         req = {
             "url": url, "title": title, "width": width,
             "height": height, "hidden": hidden,
+            "icon_app": icon_app or name,
         }
         deadline = time.monotonic() + timeout
         loop_failures = 0
@@ -434,7 +466,7 @@ class NativeMediaWindow:
     ) -> tuple[bool, str]:
         ok, err = self._mgr.open_window(
             PLAYER_WINDOW, url, title=title, width=width, height=height,
-            hidden=False, timeout=timeout,
+            hidden=False, timeout=timeout, icon_app="youtube",
         )
         self.last_error = err
         return ok, err
