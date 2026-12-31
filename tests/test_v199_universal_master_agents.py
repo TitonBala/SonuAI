@@ -44,9 +44,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v199_version_and_strict_zero_offline_tts_and_zero_local_llm():
-    assert main.APP_VERSION == "2.8.0"
+    assert main.APP_VERSION == "2.9.0"
     iss_txt = (ROOT / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.8.0"' in iss_txt
+    assert '#define MyAppVersion "2.9.0"' in iss_txt
 
     banned_imports = (
         r"^\s*import\s+pyttsx3\b",

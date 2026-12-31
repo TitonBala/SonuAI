@@ -670,7 +670,7 @@ class GPUStudioEngine:
     def launch(self) -> dict:
         """Start the GPU Studio server and open it in Sonu's OWN native
         window (pywebview/WebView2 via the shared window manager) — never
-        Chrome/Edge or the default browser (user directive, v2.8.0)."""
+        Chrome/Edge or the default browser (user directive, v2.9.0)."""
         url = self.ensure_server()
         try:
             from core.device.hardware import mode_label
