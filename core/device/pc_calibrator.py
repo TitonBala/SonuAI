@@ -259,12 +259,33 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
     for sroot in shortcut_roots:
         if not sroot.is_dir():
             continue
-        try:
-            for lnk in sroot.rglob("*.lnk"):
-                if lnk.is_file():
-                    _add_app(lnk.stem, str(lnk), "lnk", source="start_menu")
-        except Exception:
-            pass
+        # Bounded walk (v2.9.4): an unbounded rglob over Start Menu /
+        # OneDrive folders could stall for minutes on cloud placeholder
+        # files — the app then showed "(Not Responding)" at launch and
+        # calibration never finished. Deadline + entry budget instead.
+        _dl = time.monotonic() + 8.0
+        _stack = [sroot]
+        _seen = 0
+        while _stack and _seen < 800 and time.monotonic() < _dl:
+            _cur = _stack.pop()
+            try:
+                _entries = list(os.scandir(_cur))
+            except Exception:
+                continue
+            for _e in _entries:
+                _seen += 1
+                if _seen >= 800:
+                    break
+                try:
+                    if _e.is_dir(follow_symlinks=False):
+                        if _e.name.lower() not in _SKIP_DIR_NAMES:
+                            _stack.append(Path(_e.path))
+                    elif (_e.name.lower().endswith(".lnk")
+                          and _e.is_file(follow_symlinks=False)):
+                        _add_app(Path(_e.path).stem, _e.path, "lnk",
+                                 source="start_menu")
+                except Exception:
+                    continue
 
     # 2. Windows Registry `App Paths` + `Uninstall` entries
     try:
@@ -531,6 +552,11 @@ def _scan_essential_files_and_workspaces(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
     roots = _discover_user_folders(custom_roots=custom_roots)
     folder_map: dict[str, str] = {lbl: str(p) for lbl, p in roots}
+    # Hard bounds (v2.9.4): a huge Downloads/Documents tree (or a slow
+    # OneDrive sync folder) must never hang the app at launch. The scan
+    # keeps what it found so far and finishes within budget.
+    _scan_deadline = time.monotonic() + 20.0
+    _scan_budget = {"n": 0}
     raw_files: list[dict[str, Any]] = []
     workspaces: list[dict[str, Any]] = []
 
@@ -540,6 +566,8 @@ def _scan_essential_files_and_workspaces(
             or len(raw_files) >= max_files * 3
             or _CALIBRATION_CANCEL.is_set()
             or not _pc_inventory_enabled()
+            or time.monotonic() > _scan_deadline
+            or _scan_budget["n"] > 6000
         ):
             return
         try:
@@ -561,7 +589,13 @@ def _scan_essential_files_and_workspaces(
                 })
 
         for entry in entries:
-            if _CALIBRATION_CANCEL.is_set() or not _pc_inventory_enabled():
+            _scan_budget["n"] += 1
+            if (
+                _CALIBRATION_CANCEL.is_set()
+                or not _pc_inventory_enabled()
+                or time.monotonic() > _scan_deadline
+                or _scan_budget["n"] > 6000
+            ):
                 return
             nm = entry.name
             if not nm or nm.startswith(".") or nm.startswith("~$"):

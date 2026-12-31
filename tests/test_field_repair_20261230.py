@@ -1,7 +1,8 @@
 """Field-repair regressions (2026-12-30 user report):
 
 1. Project work must start immediately when the user asks (no repeated
-   prompting), including voice/text Charter approval right after a block.
+   prompting). v2.9.4: the Charter is auto-approved inside the builder
+   from the user's own instruction — no approval round-trip at all.
 2. Mood/mode changes must actually reach the Live voice (clear resumption
    handle + frozen prompt, schedule reload) with concrete delivery direction.
 3. PC-action lines route to the separate actions feed, never into chat.
@@ -70,20 +71,23 @@ class ProjectAutoStartTest(unittest.TestCase):
         self.assertFalse(obj._maybe_auto_start_project("hello how are you"))
         self.assertEqual(calls["tool"], [])
 
-    def test_voice_approval_unblocks_charter_then_builds(self):
+    def test_one_instruction_builds_without_approval_roundtrip(self):
+        # v2.9.4 user directive: ONE instruction runs the project to
+        # completion. The builder auto-approves its Charter internally,
+        # so main.py must fire exactly ONE build call and never do a
+        # decide-and-retry approval round-trip (even if the tool text
+        # mentions a block, the worker owns the whole flow now).
         calls = self._patch_projects([
-            "Build blocked: review and approve Project Charter revision 2 in the Projects panel.",
             "Dispatched team for 'Snake Game'.",
         ])
         obj = _live_obj()
         started = obj._maybe_auto_start_project(
             "হ্যাঁ, অনুমতি দিচ্ছি। ডেভেলপমেন্ট শুরু করো, Snake Game প্রজেক্ট")
         self.assertTrue(started)
-        self.assertTrue(self._wait_calls(calls, 2), calls)
-        self.assertEqual(len(calls["decide"]), 1)
-        args, kwargs = calls["decide"][0]
-        self.assertEqual(args[1], 2)
-        self.assertEqual(args[2], "approved")
+        self.assertTrue(self._wait_calls(calls, 1), calls)
+        self.assertEqual(len(calls["tool"]), 1)
+        self.assertEqual(calls["tool"][0]["action"], "build")
+        self.assertEqual(calls["decide"], [])
 
 
 class EmotionDeliveryTest(unittest.TestCase):

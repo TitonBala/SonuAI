@@ -466,7 +466,24 @@ class OfflineTTS:
                     res = bn_eng.synthesize(clean, bn_adj, bn_pitch)
                     if res is not None:
                         return res
-                return self._swara.synthesize(clean, params, cid)
+                _sw = self._swara.synthesize(clean, params, cid)
+                if _sw is not None:
+                    return _sw
+                # Last resort (v2.9.4): never silent while ANY mouth is
+                # bundled — fall back hi → en so EN/HI/BN offline speech
+                # always produces sound even if one voice fails to load.
+                for _fb in ("hi", "en"):
+                    _eng = self._piper.get(_fb)
+                    if _eng is not None and _eng.available():
+                        _adj = dict(params)
+                        _adj["speed"] = float(_adj.get("speed", 1.0)) * float(
+                            _ep.CHARACTER_SPEED.get(cid, 1.0))
+                        _res = _eng.synthesize(
+                            clean, _adj,
+                            float(_ep.CHARACTER_PITCH_PCT.get(cid, 0.0)))
+                        if _res is not None:
+                            return _res
+                return None
             eng = self._piper.get(code)
             if eng is None:
                 # Header-style languages (hi/en variants) fall back to hi voice.
@@ -478,6 +495,18 @@ class OfflineTTS:
                 _ep.CHARACTER_SPEED.get(cid, 1.0)
             )
             extra_pitch = float(_ep.CHARACTER_PITCH_PCT.get(cid, 0.0))
-            return eng.synthesize(clean, adj, extra_pitch)
+            _res = eng.synthesize(clean, adj, extra_pitch)
+            if _res is not None:
+                return _res
+            # Sibling-voice fallback (v2.9.4): hi↔en never goes silent.
+            for _fb in ("hi", "en"):
+                if _fb == code:
+                    continue
+                _eng = self._piper.get(_fb)
+                if _eng is not None and _eng.available():
+                    _r = _eng.synthesize(clean, adj, extra_pitch)
+                    if _r is not None:
+                        return _r
+            return None
         except Exception:
             return None

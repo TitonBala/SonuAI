@@ -70,12 +70,24 @@ def _dark_titlebar(win):
         val = ctypes.c_int(1)
         for attr in (20, 19):
             try:
-                if ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                        hwnd, attr, ctypes.byref(val),
-                        ctypes.sizeof(val)) == 0:
-                    return
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
             except Exception:
                 continue
+        # Exact Rose caption colors (35 caption / 36 text / 34 border) so
+        # the bar stays dark even where immersive mode alone is ignored.
+        for attr, colref in ((35, 0x00130D12), (36, 0x00EEE6F2), (34, 0x00473246)):
+            try:
+                _c = ctypes.c_int(colref)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(_c), ctypes.sizeof(_c))
+            except Exception:
+                continue
+        try:
+            ctypes.windll.user32.SetWindowPos(
+                hwnd, None, 0, 0, 0, 0, 0x0037)  # SWP_FRAMECHANGED repaint
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -202,6 +214,22 @@ class SonuAIUI:
         self._proj_logs_by_id = {}
         self.root = tk.Tk()
         _apply_window_identity(self.root, "Sonu AI Agent")
+        # Re-assert the dark caption whenever the window regains focus —
+        # a one-shot apply can be undone by wrapper-HWND swaps, which
+        # left the title bar WHITE (v2.9.4 user report). Throttled.
+        _chrome_last = {"ts": 0.0}
+        def _chrome_refocus(_ev=None):
+            import time as _t
+            if _t.monotonic() - _chrome_last["ts"] < 2.0:
+                return
+            _chrome_last["ts"] = _t.monotonic()
+            _dark_titlebar(self.root)
+        try:
+            self.root.bind("<FocusIn>", _chrome_refocus, add="+")
+            self.root.after(600, _chrome_refocus)
+            self.root.after(1800, _chrome_refocus)
+        except Exception:
+            pass
         self.root.resizable(True, True)
 
         sw = self.root.winfo_screenwidth()
@@ -219,7 +247,7 @@ class SonuAIUI:
         self.W = W
         self.H = H
         self.SBW = 208                   # sidebar width (Rose structure)
-        self.CHW = 348                   # chat column width (Rose structure)
+        self.CHW = 452                   # chat column width (widened v2.9.4: text was clipping)
         self._session_t0 = time.time()   # SESSION timer on the companion card
         self._last_job_dur_str = "\u2014"
         self._last_job_label   = "MEASURED DURATION"
@@ -3596,9 +3624,9 @@ class SonuAIUI:
         try:
             import user_profile as _up
 
-            _lang = str(_up.get_profile().get("language") or "en").strip().lower()
+            _lang = str(_up.get_profile().get("language") or "hi").strip().lower()
         except Exception:
-            _lang = "en"
+            _lang = "hi"
         _S = {
             "bn": (
                 "Sonu-কে মনে রাখতে দেবেন?",
@@ -3729,7 +3757,7 @@ class SonuAIUI:
         except Exception:
             pass
         # Center over the main window instead of floating at the
-        # top-left corner covering the conversation panel (v2.9.3).
+        # top-left corner covering the conversation panel (v2.9.4).
         try:
             win.update_idletasks()
             _rx, _ry = self.root.winfo_rootx(), self.root.winfo_rooty()
@@ -3759,24 +3787,35 @@ class SonuAIUI:
             bg=col["panel"], fg=col["dim"], justify="left", wraplength=520,
             font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 8))
 
-        # Radar canvas animation.
+        # 3D wireframe animation (v2.9.4): rotating cube + orbiting
+        # dots over a ground ellipse — replaces the flat radar sweep.
         radar = tk.Canvas(body, width=524, height=150, bg=col["input"],
                           highlightthickness=1, highlightbackground=col["mid"])
         radar.pack(fill="x", pady=(0, 10))
         cx, cy = 262, 75
-        for r in (26, 48, 68):
-            radar.create_oval(cx - r, cy - r, cx + r, cy + r, outline=col["mid"], width=1)
-        radar.create_line(cx - 68, cy, cx + 68, cy, fill=col["mid"])
-        radar.create_line(cx, cy - 68, cx, cy + 68, fill=col["mid"])
+        radar.create_oval(cx - 110, cy + 34, cx + 110, cy + 58,
+                          outline=col["mid"], width=1)
+        radar.create_oval(cx - 78, cy + 40, cx + 78, cy + 54,
+                          outline=col["mid"], width=1)
         import math as _math
-        blips = []
-        for _i, (_fr, _ang) in enumerate(((0.35, 40), (0.6, 130), (0.8, 200), (0.5, 285), (0.72, 330))):
-            _bx = cx + _fr * 66 * _math.cos(_math.radians(_ang))
-            _by = cy + _fr * 66 * _math.sin(_math.radians(_ang))
-            _oid = radar.create_oval(_bx - 3, _by - 3, _bx + 3, _by + 3, fill=col["dim"], outline="")
-            blips.append((_oid, _ang))
-        sweep_id = radar.create_line(cx, cy, cx + 68, cy, fill=col["pri"], width=2)
+        _cube_verts = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        _cube_edges = [(0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3),
+                       (2, 6), (3, 7), (4, 5), (4, 6), (5, 7), (6, 7)]
+        cube_lines = [radar.create_line(0, 0, 0, 0, fill=col["pri"], width=2)
+                      for _ in _cube_edges]
+        orbit_dots = [radar.create_oval(0, 0, 0, 0, fill=col["pri"], outline="")
+                      for _ in range(3)]
         center_id = radar.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill=col["pri"], outline="")
+
+        def _project_cube(x, y, z, ay, ax):
+            ca, sa = _math.cos(ay), _math.sin(ay)
+            x1 = x * ca - z * sa
+            z1 = x * sa + z * ca
+            cb, sb = _math.cos(ax), _math.sin(ax)
+            y1 = y * cb - z1 * sb
+            z2 = y * sb + z1 * cb
+            persp = 4.2 / max(1.2, 4.2 - z2)
+            return cx + x1 * 38 * persp, cy + y1 * 38 * persp
 
         # Stage rows.
         stage_labels = {}
@@ -3807,6 +3846,30 @@ class SonuAIUI:
             variable=consent_var, bg=col["panel"], fg=col["text"],
             activebackground=col["panel"], activeforeground=col["text"],
             selectcolor=col["input"], font=("Segoe UI", 9))
+        sound_var = tk.BooleanVar(value=False)
+        sound_box = tk.Checkbutton(
+            body, text="\U0001f50a Soft progress sounds during calibration (offline, optional)",
+            variable=sound_var, bg=col["panel"], fg=col["text"],
+            activebackground=col["panel"], activeforeground=col["text"],
+            selectcolor=col["input"], font=("Segoe UI", 9))
+
+        def _calib_tone(freqs):
+            """Optional offline progress chime (system tones, no network)."""
+            try:
+                if not sound_var.get():
+                    return
+            except Exception:
+                return
+            def _play():
+                try:
+                    import winsound
+                    for _f in freqs:
+                        winsound.Beep(int(_f), 130)
+                except Exception:
+                    pass
+            threading.Thread(target=_play, daemon=True,
+                             name="calib-tone").start()
+
         btn_row = tk.Frame(body, bg=col["panel"])
         btn_row.pack(fill="x", pady=(4, 0))
         later_btn = tk.Button(btn_row, text="Later", cursor="hand2", relief="flat",
@@ -3833,6 +3896,8 @@ class SonuAIUI:
                 idx = keys.index(key)
             except ValueError:
                 return
+            if idx + 1 > int(state.get("stage_idx") or 0):
+                _calib_tone([(523, 587, 659, 784)[min(idx, 3)]])
             state["stage_idx"] = idx + 1
             state["target_frac"] = max(state["target_frac"], float(frac))
             for j, (k2, _l) in enumerate(self._CALIB_STAGES):
@@ -3852,12 +3917,21 @@ class SonuAIUI:
                 if g is not None:
                     g.configure(text="\u2713", fg=col["green"])
             if err is not None:
+                _calib_tone([220, 196])
                 detail.configure(text=f"Calibration stopped ({type(err).__name__}). Sonu will retry on the next launch.")
                 try:
                     self.write_log(f"SYS: PC calibration stopped: {type(err).__name__}")
                 except Exception:
                     pass
+            elif isinstance(snap, dict) and snap.get("consent_required"):
+                _calib_tone([330, 262])
+                detail.configure(text="Calibration needs your permission first — tick the box and press START CALIBRATION. Nothing was scanned.")
+                try:
+                    self.write_log("SYS: PC calibration stopped — permission required")
+                except Exception:
+                    pass
             else:
+                _calib_tone([523, 659, 784, 1047])
                 apps_n = int((snap or {}).get("apps_count", 0) or 0)
                 files_n = int((snap or {}).get("files_count", 0) or 0)
                 ws_n = int((snap or {}).get("workspaces_count", 0) or 0)
@@ -3876,11 +3950,21 @@ class SonuAIUI:
                 return
             state["frame"] += 1
             state["angle"] = (state["angle"] + 5.0) % 360.0
-            rad = _math.radians(state["angle"])
-            radar.coords(sweep_id, cx, cy, cx + 68 * _math.cos(rad), cy + 68 * _math.sin(rad))
-            for oid, bang in blips:
-                diff = (state["angle"] - bang) % 360.0
-                radar.itemconfigure(oid, fill=col["pri"] if diff < 40 else col["dim"])
+            ay = _math.radians(state["angle"])
+            ax = _math.radians(state["angle"] * 0.55)
+            _pts = [_project_cube(vx, vy, vz, ay, ax)
+                    for (vx, vy, vz) in _cube_verts]
+            for _li, (_a, _b) in enumerate(_cube_edges):
+                radar.coords(cube_lines[_li],
+                             _pts[_a][0], _pts[_a][1], _pts[_b][0], _pts[_b][1])
+            for _di, _dot in enumerate(orbit_dots):
+                _oa = ay + _di * 2.094
+                _ox = cx + 104 * _math.cos(_oa)
+                _oy = cy + 40 + 20 * _math.sin(_oa)
+                _r = 3.5 if _math.sin(_oa) >= 0 else 2.0
+                radar.coords(_dot, _ox - _r, _oy - _r, _ox + _r, _oy + _r)
+                radar.itemconfigure(
+                    _dot, fill=col["pri"] if _math.sin(_oa) >= 0 else col["dim"])
             # Running-stage spinner glyph cycles.
             spin = ("\u25d0", "\u25d3", "\u25d1", "\u25d2")[state["frame"] // 6 % 4]
             for j, (k2, _l) in enumerate(self._CALIB_STAGES):
@@ -3899,6 +3983,10 @@ class SonuAIUI:
 
         def _begin(consented: bool):
             consent_box.pack_forget()
+            try:
+                sound_box.pack_forget()
+            except Exception:
+                pass
             later_btn.pack_forget()
             start_btn.pack_forget()
             intro.configure(text="Scanning your computer now — this usually takes a few seconds. "
@@ -3949,6 +4037,7 @@ class SonuAIUI:
 
         if offer_consent:
             consent_box.pack(anchor="w", pady=(2, 6))
+            sound_box.pack(anchor="w", pady=(0, 6))
             later_btn.configure(command=_on_later)
             later_btn.pack(side="left")
             start_btn.configure(command=_on_start)
@@ -3973,7 +4062,7 @@ class SonuAIUI:
         except Exception:
             pass
         cfg = normalize_chat_style(raw)
-        # v2.9.3 smaller-text directive: profiles saved at the old
+        # v2.9.4 smaller-text directive: profiles saved at the old
         # default size (10) migrate to 9 once; the in-app chat settings
         # can raise it again anytime.
         try:
@@ -4137,7 +4226,7 @@ class SonuAIUI:
             (0, 0), window=self._chat_body, anchor="nw"
         )
         # No visible scrollbar beside the conversation (user directive
-        # v2.9.3): mouse-wheel scrolling + auto-scroll on new messages
+        # v2.9.4): mouse-wheel scrolling + auto-scroll on new messages
         # are all the navigation it needs. The Scrollbar widget remains
         # the canvas yscrollcommand sink but is deliberately never packed.
         self._chat_canvas.pack(side="left", fill="both", expand=True,
@@ -9292,6 +9381,11 @@ class SonuAIUI:
             if low.startswith(_pfx):
                 t = t[len(_pfx):].strip()
                 break
+        # Project-engine progress/status lines are ACTIONS, never
+        # conversation turns (v2.9.4 user directive + flood/hang fix).
+        if (t.startswith("PROJECT [") or "[Chief Researcher]" in t
+                or "[Sonu Security Gate]" in t or "[Sub-Agent" in t):
+            return True
         return any(t.startswith(p) for p in cls._ACTION_EMOJI_PREFIXES)
 
     def write_action(self, text: str):
@@ -9465,7 +9559,6 @@ class SonuAIUI:
 
     def _chat_scroll_bottom(self):
         try:
-            self._chat_canvas.update_idletasks()
             self._chat_canvas.yview_moveto(1.0)
         except Exception:
             pass
@@ -9598,7 +9691,7 @@ class SonuAIUI:
                 if ic is not None:
                     tk.Label(hdr, image=ic, bg=panel).pack(side="left", padx=(0, 4))
                 hlab.pack(side="left")
-            # Rounded-corner bubble (v2.9.3): a Canvas draws the rounded
+            # Rounded-corner bubble (v2.9.4): a Canvas draws the rounded
             # rect (fill + border); the measured Text sits inside it
             # inset so the corners stay visible. Tk Frames are square —
             # the canvas polygon is what gives the radius.
@@ -9659,7 +9752,7 @@ class SonuAIUI:
             txt.configure(state="disabled")
         except Exception:
             pass
-        self._chat_resize_bubble(rec)
+        self._chat_resize_bubble(rec, force=True)
 
     def _rounded_rect_points(self, x0, y0, x1, y1, r):
         """Polygon points for a rounded rectangle (canvas smooth=True)."""
@@ -9674,21 +9767,54 @@ class SonuAIUI:
                 pts.append(cy + r * _math.sin(ang))
         return pts
 
-    def _chat_resize_bubble(self, rec):
+    def _chat_resize_bubble(self, rec, force=False):
         txt = rec.get("body") if isinstance(rec, dict) else None
         if txt is None:
             return
+        # Throttle during streaming: a resize per token forced full Tk
+        # idle/layout passes and could swamp the UI thread (hang risk).
+        _now = time.monotonic()
+        if not force and _now - float(rec.get("_last_resize_ts") or 0.0) < 0.07:
+            return
+        rec["_last_resize_ts"] = _now
         try:
             body_font, _hf = self._chat_fonts()
-            chars, lines = self._chat_bubble_geometry(
-                rec.get("text", "") or "", body_font, self._chat_pane_width())
+            text = rec.get("text", "") or ""
+            pane_w = self._chat_pane_width()
+            max_px = max(150, int(pane_w * 0.68))
+            chars, _lines0 = self._chat_bubble_geometry(text, body_font, pane_w)
+            astral = sum(1 for ch in text if ord(ch) > 0xFFFF)
+            reqw = 0
+            # Self-fitting loop: Tk's char-width unit can differ from
+            # font.measure("x"), which made bubbles wider than the pane
+            # and clipped text at the right edge. Measure the widget's
+            # OWN requested width and shrink until it fits — no
+            # update_idletasks forcing (that stalled the UI thread).
+            for _try in range(4):
+                txt.configure(width=chars, height=1)
+                try:
+                    reqw = int(txt.winfo_reqwidth())
+                except Exception:
+                    reqw = 0
+                if not reqw or reqw <= max_px + 20:
+                    break
+                chars = max(4, int(chars * (max_px + 20) / reqw * 0.97))
+            # Fresh-measure the FINAL char width so the wrap estimate
+            # matches what Tk will actually lay out (never clips).
+            try:
+                txt.configure(width=chars, height=1)
+                reqw = int(txt.winfo_reqwidth()) or reqw
+            except Exception:
+                pass
+            inner_px = max(40, (reqw or max_px) - 20 - 14)
+            real_lines, _w = self._wrap_chat_lines(text, body_font, inner_px)
+            lines = max(1, len(real_lines) + (1 if astral else 0))
             txt.configure(width=chars, height=lines)
             # Size the rounded-rect canvas to hug the Text (inset 10/8).
             bubble = rec.get("bubble") if isinstance(rec, dict) else None
             item = rec.get("bubble_item") if isinstance(rec, dict) else None
             if bubble is not None and item is not None:
                 try:
-                    txt.update_idletasks()
                     tw = int(txt.winfo_reqwidth())
                     th = int(txt.winfo_reqheight())
                     if tw > 0 and th > 0:
@@ -9749,7 +9875,7 @@ class SonuAIUI:
     def _chat_rewrap_all(self):
         for rec in list(getattr(self, "_chat_records", []) or []):
             if isinstance(rec, dict) and rec.get("role") in ("you", "ai"):
-                self._chat_resize_bubble(rec)
+                self._chat_resize_bubble(rec, force=True)
 
     def _chat_restyle_all(self):
         """Rebuild every bubble with current palette/fonts (theme/style)."""
@@ -9918,6 +10044,9 @@ class SonuAIUI:
 
     def _write_log_stream_end(self):
         try:
+            _rec = getattr(self, "_chat_stream_rec", None)
+            if isinstance(_rec, dict):
+                self._chat_resize_bubble(_rec, force=True)
             self._finish_stream()
         except Exception:
             pass

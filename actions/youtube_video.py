@@ -134,6 +134,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   let curMuted = false;
   let lastState = -1, curTime = 0, durTime = 0, endedSent = false, seeking = false;
   let firstDur = 0, adSkipArmed = false, adSkipDone = false;
+  let gotInfo = false, loadToken = 0;
   const triedVids = new Set();
   const originParam = encodeURIComponent(location.origin);
   const $ = (id) => document.getElementById(id);
@@ -144,6 +145,9 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     endedSent = false;
     lastState = -1; curTime = 0; durTime = 0;
     firstDur = 0; adSkipArmed = false; adSkipDone = false;
+    gotInfo = false;
+    hideFallback();
+    armPlayWatchdog(vid);
     frame.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(vid)
       + "?autoplay=1&controls=1&rel=0&modestbranding=1"
       + "&fs=1&playsinline=1&disablekb=0&enablejsapi=1&origin=" + originParam;
@@ -159,6 +163,57 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   function applyAudioState() {
     ytCmd("setVolume", [curVol]);
     ytCmd(curMuted || curVol <= 0 ? "mute" : "unMute");
+  }
+
+  function hideFallback() {
+    try {
+      const el = document.getElementById("sonu-fallback");
+      if (el) el.remove();
+    } catch (_) {}
+  }
+
+  function showFallbackOverlay(vid) {
+    hideFallback();
+    const w = "https://www.youtube.com/watch?v=" + encodeURIComponent(vid);
+    const ov = document.createElement("div");
+    ov.id = "sonu-fallback";
+    ov.innerHTML = "<div style='display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;height:100%;background:#07080d;color:#f8fafc;font-family:Segoe UI,sans-serif;gap:12px;text-align:center;padding:20px;'>"
+      + "<div style='font-size:19px;font-weight:700;'>Video did not start in the player</div>"
+      + "<div style='font-size:13px;color:#94a3b8;max-width:520px;'>Tap Play once, retry the player, or open it on YouTube — the video itself is fine.</div>"
+      + "<div style='display:flex;gap:10px;'>"
+      + "<button id='sonu-fb-play' style='background:#e5094f;color:#fff;border:0;font-weight:700;font-size:13px;padding:10px 18px;border-radius:9px;cursor:pointer;'>▶ Play</button>"
+      + "<button id='sonu-fb-retry' style='background:#2a2438;color:#f8fafc;border:1px solid rgba(244,114,182,0.4);font-weight:700;font-size:13px;padding:10px 18px;border-radius:9px;cursor:pointer;'>⟳ Retry player</button>"
+      + "<a id='sonu-fb-open' href='" + w + "' target='_self' style='background:#2a2438;color:#f8fafc;border:1px solid rgba(244,114,182,0.4);font-weight:700;font-size:13px;padding:10px 18px;border-radius:9px;cursor:pointer;text-decoration:none;'>Open on YouTube ↗</a>"
+      + "</div></div>";
+    ov.style.cssText = "position:fixed;left:0;right:0;top:0;bottom:52px;z-index:9;background:#000;";
+    document.body.appendChild(ov);
+    const bp = document.getElementById("sonu-fb-play");
+    if (bp) bp.addEventListener("click", () => { ytCmd("playVideo"); ytCmd("unMute"); });
+    const br = document.getElementById("sonu-fb-retry");
+    if (br) br.addEventListener("click", () => { hideFallback(); loadIframe(vid); });
+  }
+
+  // Autoplay policies can leave an embed paused at 0:00 with no visible
+  // error. Retry playVideo a few times after each load, assist on the
+  // first pointer press anywhere in the shell, and only if the player
+  // never reports ANY state, show the visible fallback (never a silent
+  // black window). Blocked-embedding videos still take the verified-
+  // alternative path first — this overlay is a last resort.
+  function armPlayWatchdog(vid) {
+    const token = ++loadToken;
+    setTimeout(() => {
+      if (token !== loadToken || vid !== curVid) return;
+      let tries = 0;
+      const retry = setInterval(() => {
+        if (token !== loadToken || lastState === 1 || lastState === 0) { clearInterval(retry); return; }
+        if (++tries > 8) {
+          clearInterval(retry);
+          if (!gotInfo && lastState === -1) showFallbackOverlay(vid);
+          return;
+        }
+        ytCmd("playVideo"); ytCmd("unMute");
+      }, 1200);
+    }, 3000);
   }
 
   function fmt(s) {
@@ -242,6 +297,8 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
       applyAudioState();
       if (!curPaused) ytCmd("playVideo");
     } else if (msg.infoDelivery && msg.info) {
+      gotInfo = true;
+      hideFallback();
       const info = msg.info;
       if (typeof info.playerState === "number") {
         lastState = info.playerState;
@@ -273,6 +330,12 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
       if ([100, 101, 150, 153].includes(code) && curVid) {
         handleEmbedBlocked(curVid);
       }
+    }
+  });
+
+  document.addEventListener("pointerdown", () => {
+    if (!curPaused && lastState !== 1 && lastState !== 0) {
+      ytCmd("playVideo"); ytCmd("unMute");
     }
   });
 
@@ -618,7 +681,7 @@ def _find_embeddable_alternative(blocked_vid: str) -> str | None:
     of the blocked video disabled /embed). None → the player shows a
     clean in-shell notice instead of dumping into the watch page.
 
-    v2.9.3: tries several query spellings and VERIFIES embeddability via
+    v2.9.4: tries several query spellings and VERIFIES embeddability via
     oEmbed — the old blind first-result pick often named another blocked
     upload (or the scrape came back empty and gave up instantly)."""
     blocked = str(blocked_vid or "").strip()
@@ -710,7 +773,7 @@ def _resolve_search(query: str) -> tuple[str | None, str | None]:
             candidates.sort(reverse=True)
             # Prefer the best-ranked EMBEDDABLE upload (oEmbed probe) so
             # label-blocked videos are skipped up front instead of dying
-            # on the in-shell blocked overlay (v2.9.3).
+            # on the in-shell blocked overlay (v2.9.4).
             picked = candidates[0]
             for cand in candidates[:4]:
                 if _is_embeddable(cand[2]) is True:
