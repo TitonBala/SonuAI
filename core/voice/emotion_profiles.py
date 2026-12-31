@@ -152,3 +152,196 @@ def shape_waveform(samples, params: dict, extra_pitch_pct: float = 0.0):
 
 def sentence_silence_seconds(profile_name: str, base: float = 0.15) -> float:
     return base * float(profile_params(profile_name).get("pause_scale", 1.0))
+
+
+# ── v2.9.7: content-driven emotion (was: static per-character mood only) ──
+# The (mode, mood) pair is a session-level default, so every offline reply
+# used to be synthesized with the SAME prosody regardless of what it said
+# — good news and bad news sounded identical. These helpers let the reply
+# TEXT itself tilt the delivery (blended with the character base, never
+# replacing it), clean the text so TTS never reads markdown/emoji junk,
+# vary prosody per sentence (!/?/…), and normalize loudness so the piper
+# voices are not noticeably quieter than tiny-swara / the Live voice.
+
+_EMOTION_LEXICON: dict[str, tuple[str, ...]] = {
+    "happy": (
+        "খুশি", "খুব খুশি", "দারুণ", "দারুন", "চমৎকার", "অসাধারণ", "সুখবর",
+        "অভিনন্দন", "শুভেচ্ছা", "খুব ভালো", "খুবই ভালো", "অবিশ্বাস্য",
+        "congratulations", "wonderful", "fantastic", "great news", "yay",
+        "excited", "amazing", "incredible", "খুব মজা", "দারুণ খবর",
+        "बहुत अच्छा", "बधाई", "शानदार",
+    ),
+    "sad": (
+        "দুঃখিত", "মন খারাপ", "খুব কষ্ট", "কষ্ট লাগছে", "কাঁদ", "মিস করছি",
+        "তোমাকে মিস", "হারিয়েছি", "একা লাগছে", "মন ভাঙা",
+        "sorry", "i'm sad", "miss you", "upset", "lonely", "heartbroken",
+        "मुझे दुख", "उदास",
+    ),
+    "angry": (
+        "রাগ", "বিরক্ত", "বিরক্তিকর", "থামো", "থামো তো", "বাজে কথা",
+        "angry", "stop it", "annoying", "shut up", "गुस्सा", "परेशान",
+    ),
+    "romantic": (
+        "ভালোবাসি", "ভালবাসি", "তোমাকে ভালো", "প্রিয়", "আমার প্রিয়",
+        "মিষ্টি", "আদর", "মায়া", "আহ্লাদ",
+        "i love you", "love you", "sweetheart", "my dear", "प्यार",
+    ),
+    "playful": (
+        "হাহা", "হাস", "মজা কর", "দুষ্টু", "খেলো", "মজার",
+        "haha", "lol", "funny", "teasing", "हँसी",
+    ),
+    "surprised": (
+        "অবাক", "আশ্চর্য", "সত্যি নাকি", "ওয়াও", "wow", "really?",
+        "surprising", "अरे वाह",
+    ),
+}
+
+# Detected profile -> offline profile name (playful/surprised ride happy).
+_EMOTION_TO_PROFILE = {
+    "happy": "happy",
+    "sad": "sad",
+    "angry": "angry",
+    "romantic": "romantic",
+    "playful": "happy",
+    "surprised": "happy",
+}
+
+
+def detect_text_emotion(text: str) -> str | None:
+    """Best-effort emotion of a reply text (bn/hi/en lexicons + the
+    punctuation energy of multiple exclamation marks). Returns an
+    offline profile name or None when the text is emotionally neutral.
+    Deterministic and cheap — runs on every offline synth."""
+    raw = str(text or "")
+    if not raw.strip():
+        return None
+    low = raw.lower()
+    scores: dict[str, int] = {}
+    for name, words in _EMOTION_LEXICON.items():
+        hits = 0
+        for w in words:
+            c = low.count(w)
+            if c:
+                hits += min(3, c)
+        if hits:
+            scores[name] = hits
+    # Punctuation energy: repeated exclamations read as excitement even
+    # without lexicon words ("সত্যি!!", "Yes!!").
+    exclaims = low.count("!")
+    if exclaims >= 2:
+        scores["happy"] = scores.get("happy", 0) + 1
+    if exclaims >= 4:
+        scores["happy"] = scores.get("happy", 0) + 1
+    if not scores:
+        return None
+    best = max(scores.items(), key=lambda kv: kv[1])[0]
+    return _EMOTION_TO_PROFILE.get(best, "happy")
+
+
+def blend_profile_params(base_name: str, detected_name: str | None):
+    """(params, effective_name): character base profile tilted toward the
+    detected reply emotion (45% detected / 55% base). Character identity
+    (voice/pitch base) survives; the delivery gains the reply's feeling.
+    Bounds are clamped so a shouting lexicon hit can never produce a
+    chipmunk or a whisper."""
+    base = profile_params(base_name)
+    if not detected_name or detected_name == base_name:
+        return base, base_name
+    det = profile_params(detected_name)
+    out: dict[str, float] = {}
+    for key in ("speed", "pitch_pct", "pause_scale", "volume", "pitch_range"):
+        b = float(base.get(key, 1.0) if key != "pitch_pct" else base.get("pitch_pct", 0.0))
+        d = float(det.get(key, 1.0) if key != "pitch_pct" else det.get("pitch_pct", 0.0))
+        if key == "pitch_pct":
+            out[key] = 0.55 * b + 0.45 * d
+        else:
+            out[key] = 0.55 * b + 0.45 * d
+    out["speed"] = min(1.28, max(0.78, out["speed"]))
+    out["pitch_pct"] = min(10.0, max(-9.0, out["pitch_pct"]))
+    out["pause_scale"] = min(1.9, max(0.6, out["pause_scale"]))
+    out["volume"] = min(1.18, max(0.82, out["volume"]))
+    out["pitch_range"] = min(1.25, max(0.8, out["pitch_range"]))
+    return out, detected_name
+
+
+_URL_RE = __import__("re").compile(r"https?://\S+|www\.\S+")
+_MD_LINK_RE = __import__("re").compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_EMOJI_RE = __import__("re").compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u2190-\u21FF\u2B00-\u2BFF]"
+)
+
+
+def clean_text_for_speech(text: str) -> str:
+    """Strip everything a voice engine must never try to SAY: markdown
+    markers, URLs, table pipes, emoji. Keeps the sentence punctuation
+    (! ? । …) that drives prosody; caps runs at two marks."""
+    s = str(text or "")
+    if not s:
+        return ""
+    s = _MD_LINK_RE.sub(lambda m: m.group(1) or "", s)
+    s = _URL_RE.sub(" ", s)
+    s = _EMOJI_RE.sub("", s)
+    kept: list[str] = []
+    for line in s.splitlines():
+        t = line.strip()
+        if set(t) <= set("|-: "):
+            continue  # markdown table separators / rules
+        t = t.lstrip("#> ").strip()
+        kept.append(t)
+    s = "\n".join(kept)
+    for ch in "*_`~":
+        s = s.replace(ch, "")
+    s = s.replace("|", " ")
+    # Cap repeated terminal punctuation ("!!!" reads as shouting; two
+    # marks already carry the energy for the prosody shaping below).
+    import re as _re
+
+    s = _re.sub(r"([.!?\u0964])\1{2,}", r"\1\1", s)
+    s = _re.sub(r"[ \t]+", " ", s)
+    s = _re.sub(r"\n{2,}", "\n", s)
+    return s.strip()
+
+
+def normalize_loudness(samples, target: float = 0.90, max_gain: float = 3.5):
+    """Bring a synthesized utterance to a consistent loudness.
+
+    Piper float output typically peaks around 0.4-0.7 (audibly softer
+    than tiny-swara, which peak-normalizes per sentence, and softer
+    than the Live voice) — the old shape_waveform only ever turned
+    things DOWN. Gain is computed from the 99th-percentile peak so one
+    stray transient doesn't pin the whole utterance quiet; the result
+    is hard-limited below 0.95. Silence passes through untouched."""
+    if samples is None:
+        return None
+    arr = np.asarray(samples, dtype=np.float32).ravel()
+    if arr.size == 0:
+        return arr
+    try:
+        ref = float(np.percentile(np.abs(arr), 99))
+    except Exception:
+        ref = float(np.max(np.abs(arr))) if arr.size else 0.0
+    if ref <= 1e-6:
+        return arr
+    gain = min(float(target) / ref, float(max_gain))
+    if gain <= 1.02 and ref > float(target):
+        gain = float(target) / ref  # too hot: pull down to target
+    if abs(gain - 1.0) < 0.02:
+        return arr
+    return np.clip(arr * gain, -0.95, 0.95).astype(np.float32)
+
+
+def sentence_prosody(sentence: str) -> dict:
+    """Per-sentence delivery adjustments from terminal punctuation:
+    exclamations brighten and push, questions lift and linger, an
+    ellipsis trails off slowly. Multipliers are deliberately gentle."""
+    s = str(sentence or "").strip()
+    if s.endswith("!!"):
+        return {"speed_mult": 1.08, "pitch_add": 3.5, "volume_mult": 1.09, "pause_mult": 1.25}
+    if s.endswith("!"):
+        return {"speed_mult": 1.06, "pitch_add": 3.0, "volume_mult": 1.07, "pause_mult": 1.2}
+    if s.endswith("?"):
+        return {"speed_mult": 0.96, "pitch_add": 2.0, "volume_mult": 1.0, "pause_mult": 1.45}
+    if s.endswith("...") or s.endswith("…"):
+        return {"speed_mult": 0.9, "pitch_add": -1.0, "volume_mult": 0.96, "pause_mult": 2.1}
+    return {"speed_mult": 1.0, "pitch_add": 0.0, "volume_mult": 1.0, "pause_mult": 1.0}
+
