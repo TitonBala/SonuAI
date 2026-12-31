@@ -19,6 +19,7 @@ from core.storage.paths import get_config_path, get_memory_dir
 #   - Find and click image/element on screen
 
 import json
+import os
 import sys
 import time
 import random

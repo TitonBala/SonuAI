@@ -488,10 +488,15 @@ _HOST_PAGE_LABELS = (
 def resolve_connected_app_page_label(url: str) -> str:
     """Resolve a human-friendly Connected App page name from `url`."""
     low = (url or "").strip().lower()
+    hostname = (urlparse(url or "").hostname or "").lower()
     for pat, lbl in _HOST_PAGE_LABELS:
-        if pat in low:
+        if "/" in pat:
+            # Path-bearing pattern (e.g. "google.com/maps") — substring ok.
+            if pat in low:
+                return lbl
+        elif _host_matches(hostname, pat):
             return lbl
-    host = (urlparse(url).hostname or "").lower().lstrip("www.")
+    host = hostname.lstrip("www.")
     return host.split(".")[0].title() if host else "Connected App"
 
 
@@ -571,18 +576,29 @@ def stamp_agent_browser_title(ws_or_cdp, url: str = "", fallback_label: str = ""
 
 
 
+def _host_matches(hostname: str, host: str) -> bool:
+    """Domain-boundary host match: ``x.com`` matches ``x.com`` and
+    ``www.x.com`` but NOT ``phoenix.com`` / ``notx.com`` (raw substring
+    matching misrouted those into the X app window)."""
+    hostname = (hostname or "").strip().lower().rstrip(".")
+    host = (host or "").strip().lower().rstrip(".")
+    if not hostname or not host:
+        return False
+    return hostname == host or hostname.endswith("." + host)
+
+
 def _native_window_name_for_url(url: str) -> str:
     """Window-registry name for a URL: the dedicated app id when the host
     matches, else a sanitized ``web_<host>`` name (reused per host)."""
-    low = (url or "").strip().lower()
+    hostname = (urlparse(url or "").hostname or "").lower()
     best = None
     for aid, spec in DEDICATED_APPS.items():
-        if spec.get("host") and spec["host"] in low:
+        if spec.get("host") and _host_matches(hostname, spec["host"]):
             if best is None or len(spec["host"]) > len(DEDICATED_APPS[best]["host"]):
                 best = aid
     if best:
         return best
-    host = urlparse(url or "").hostname or "web"
+    host = hostname or "web"
     return "web_" + re.sub(r"[^a-z0-9]+", "_", host).strip("_")
 
 
@@ -1525,7 +1541,7 @@ def _send_whatsapp_cdp(receiver: str, message: str) -> str:
     )
     ws, b_lbl = _find_or_open_app_ws(nav_url, "web.whatsapp.com")
     if not ws:
-        return "Could not connect to Chrome/Edge automation engine for WhatsApp."
+        return "Could not connect to Sonu's WhatsApp app window."
 
     composer_sel = '#main footer div[contenteditable="true"][role="textbox"], #main footer div[contenteditable="true"]'
 
@@ -1583,7 +1599,7 @@ def _send_whatsapp_cdp(receiver: str, message: str) -> str:
 def _read_whatsapp_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://web.whatsapp.com/", "web.whatsapp.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for WhatsApp."
+        return "Could not connect to Sonu's WhatsApp app window."
 
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
@@ -1670,7 +1686,7 @@ def _send_messenger_or_fb_cdp(receiver: str, message: str, via_label: str = "Mes
         # Fallback to messenger.com if facebook tab wasn't open
         ws, b_lbl = _find_or_open_app_ws("https://www.messenger.com/", "messenger.com")
     if not ws:
-        return f"Could not open {via_label} in Chrome/Edge."
+        return f"Could not open {via_label} in Sonu's app window."
 
     composer_sel = 'div[role="textbox"][contenteditable="true"], [aria-label*="Message" i][contenteditable="true"]'
     send_btn_sel = '[aria-label*="Press enter to send" i], [aria-label="Send" i]'
@@ -1774,7 +1790,7 @@ def _read_messenger_or_fb_cdp(contact: str = "", limit: int = 10, via_label: str
     host_key = "facebook.com" if "facebook" in via_label.lower() else "messenger.com"
     ws, b_lbl = _find_or_open_app_ws(target_home, host_key)
     if not ws:
-        return f"Could not open {via_label} in Chrome/Edge."
+        return f"Could not open {via_label} in Sonu's app window."
 
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
@@ -1852,7 +1868,7 @@ def _read_messenger_or_fb_cdp(contact: str = "", limit: int = 10, via_label: str
 def _send_instagram_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.instagram.com/direct/new/", "instagram.com")
     if not ws:
-        return "Could not open Instagram in Chrome/Edge."
+        return "Could not open Instagram in Sonu's app window."
 
     composer_sel = 'div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i]'
     send_btn_sel = 'div[role="button"], button'
@@ -1913,7 +1929,7 @@ def _send_instagram_cdp(receiver: str, message: str) -> str:
 def _read_instagram_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.instagram.com/direct/inbox/", "instagram.com")
     if not ws:
-        return "Could not open Instagram Direct in Chrome/Edge."
+        return "Could not open Instagram Direct in Sonu's app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2077,7 +2093,7 @@ def _open_telegram_contact_in_dom(cdp: _NativeAppClient, receiver: str) -> tuple
 def _send_telegram_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://web.telegram.org/a/", "web.telegram.org")
     if not ws:
-        return "Could not connect to Chrome/Edge automation engine for Telegram."
+        return "Could not connect to Sonu's Telegram app window."
 
     composer_sel = '#editable-message-text, .Composer div[contenteditable="true"], .input-message-input[contenteditable="true"]'
     send_btn_sel = (
@@ -2123,7 +2139,7 @@ def _send_telegram_cdp(receiver: str, message: str) -> str:
 def _read_telegram_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://web.telegram.org/a/", "web.telegram.org")
     if not ws:
-        return "Could not connect to Chrome/Edge for Telegram."
+        return "Could not connect to Sonu's Telegram app window."
 
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
@@ -2198,7 +2214,7 @@ def _read_telegram_cdp(contact: str = "", limit: int = 10) -> str:
 def _send_x_dm_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://x.com/messages", "x.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for X (Twitter)."
+        return "Could not connect to Sonu's X (Twitter) app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2244,7 +2260,7 @@ def _send_x_dm_cdp(receiver: str, message: str) -> str:
 def _read_x_dm_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://x.com/messages", "x.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for X (Twitter)."
+        return "Could not connect to Sonu's X (Twitter) app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2267,7 +2283,7 @@ def _read_x_dm_cdp(contact: str = "", limit: int = 10) -> str:
 def _send_linkedin_msg_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.linkedin.com/messaging/", "linkedin.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for LinkedIn."
+        return "Could not connect to Sonu's LinkedIn app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2305,7 +2321,7 @@ def _send_linkedin_msg_cdp(receiver: str, message: str) -> str:
 def _read_linkedin_msg_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.linkedin.com/messaging/", "linkedin.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for LinkedIn."
+        return "Could not connect to Sonu's LinkedIn app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2328,7 +2344,7 @@ def _read_linkedin_msg_cdp(contact: str = "", limit: int = 10) -> str:
 def _send_discord_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://discord.com/channels/@me", "discord.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for Discord."
+        return "Could not connect to Sonu's Discord app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
@@ -2362,7 +2378,7 @@ def _send_discord_cdp(receiver: str, message: str) -> str:
 def _read_discord_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://discord.com/channels/@me", "discord.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for Discord."
+        return "Could not connect to Sonu's Discord app window."
     with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")

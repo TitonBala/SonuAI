@@ -89,13 +89,23 @@ class GPULauncherAndHardwareV172Test(unittest.TestCase):
         fui = FakeUI()
         eng = GPUStudioEngine(fui)
         try:
-            with mock.patch("core.ui.gpu_engine._discover_app_browser", return_value=(None, "Default Browser")), \
-                 mock.patch("core.ui.gpu_engine.webbrowser.open", return_value=True) as m_wb:
+            # v2.8.0: GPU Studio opens in Sonu's OWN native window —
+            # the Chrome/Edge --app + webbrowser fallback is retired.
+            mgr = mock.MagicMock()
+            mgr.open_window.return_value = (True, "")
+            with mock.patch("core.media.native_window.get_window_manager", return_value=mgr):
                 res = eng.launch()
                 self.assertIsInstance(res, dict)
                 self.assertTrue(res["ok"])
                 self.assertTrue(res["url"].startswith("http://127.0.0.1:"))
-                m_wb.assert_called_once()
+                self.assertIn("Native", res["engine"])
+                self.assertEqual(mgr.open_window.call_args.args[0], "gpu_studio")
+
+            mgr.open_window.return_value = (False, "boom")
+            with mock.patch("core.media.native_window.get_window_manager", return_value=mgr):
+                res2 = eng.launch()
+                self.assertIsInstance(res2, dict)
+                self.assertFalse(res2["ok"])
 
             eng.sync_from_ui()
             eng.dispatch_action({"action": "toggle_silent"})
