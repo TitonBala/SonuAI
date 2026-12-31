@@ -32,7 +32,7 @@ def weather_action(
     url = f"https://www.google.com/search?q={encoded_query}"
 
     try:
-        # Sonu's own native window — never the system browser (v2.9.0).
+        # Sonu's own native window — never the system browser (v2.9.1).
         import connected_apps as _ca
 
         res = _ca.open_in_chrome_or_default(url)
