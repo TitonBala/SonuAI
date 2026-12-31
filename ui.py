@@ -216,7 +216,7 @@ class SonuAIUI:
         _apply_window_identity(self.root, "Sonu AI Agent")
         # Re-assert the dark caption whenever the window regains focus —
         # a one-shot apply can be undone by wrapper-HWND swaps, which
-        # left the title bar WHITE (v2.9.4 user report). Throttled.
+        # left the title bar WHITE (v2.9.5 user report). Throttled.
         _chrome_last = {"ts": 0.0}
         def _chrome_refocus(_ev=None):
             import time as _t
@@ -247,7 +247,7 @@ class SonuAIUI:
         self.W = W
         self.H = H
         self.SBW = 208                   # sidebar width (Rose structure)
-        self.CHW = 452                   # chat column width (widened v2.9.4: text was clipping)
+        self.CHW = 488                   # chat column width (widened again v2.9.5 per user: bubbles had dead space at right)
         self._session_t0 = time.time()   # SESSION timer on the companion card
         self._last_job_dur_str = "\u2014"
         self._last_job_label   = "MEASURED DURATION"
@@ -3757,7 +3757,7 @@ class SonuAIUI:
         except Exception:
             pass
         # Center over the main window instead of floating at the
-        # top-left corner covering the conversation panel (v2.9.4).
+        # top-left corner covering the conversation panel (v2.9.5).
         try:
             win.update_idletasks()
             _rx, _ry = self.root.winfo_rootx(), self.root.winfo_rooty()
@@ -3787,7 +3787,7 @@ class SonuAIUI:
             bg=col["panel"], fg=col["dim"], justify="left", wraplength=520,
             font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 8))
 
-        # 3D wireframe animation (v2.9.4): rotating cube + orbiting
+        # 3D wireframe animation (v2.9.5): rotating cube + orbiting
         # dots over a ground ellipse — replaces the flat radar sweep.
         radar = tk.Canvas(body, width=524, height=150, bg=col["input"],
                           highlightthickness=1, highlightbackground=col["mid"])
@@ -4062,7 +4062,7 @@ class SonuAIUI:
         except Exception:
             pass
         cfg = normalize_chat_style(raw)
-        # v2.9.4 smaller-text directive: profiles saved at the old
+        # v2.9.5 smaller-text directive: profiles saved at the old
         # default size (10) migrate to 9 once; the in-app chat settings
         # can raise it again anytime.
         try:
@@ -4226,7 +4226,7 @@ class SonuAIUI:
             (0, 0), window=self._chat_body, anchor="nw"
         )
         # No visible scrollbar beside the conversation (user directive
-        # v2.9.4): mouse-wheel scrolling + auto-scroll on new messages
+        # v2.9.5): mouse-wheel scrolling + auto-scroll on new messages
         # are all the navigation it needs. The Scrollbar widget remains
         # the canvas yscrollcommand sink but is deliberately never packed.
         self._chat_canvas.pack(side="left", fill="both", expand=True,
@@ -8549,12 +8549,16 @@ class SonuAIUI:
     # ── Animation loop ───────────────────────────────────────────────────────
 
     def _animate(self):
-        while self._ui_deferred:
+        # Cap the drain per frame (v2.9.5 perf): an unbounded drain of
+        # queued UI updates could monopolize the Tk thread.
+        _drained = 0
+        while self._ui_deferred and _drained < 48:
             _fn, _args = self._ui_deferred.popleft()
             try:
                 _fn(*_args)
             except Exception:
                 pass
+            _drained += 1
         self.tick += 1
         t   = self.tick
         now = time.time()
@@ -8610,7 +8614,7 @@ class SonuAIUI:
             pass
         moving = getattr(self, "_window_moving", 0.0)
         if moving and time.time() - moving < 0.35:
-            self.root.after(50, self._animate)
+            self.root.after(33 if self.speaking else 80, self._animate)
             return
         if getattr(self, "_agent_power", True) or self._off_shade < 0.98:
             self._draw()
@@ -9137,8 +9141,8 @@ class SonuAIUI:
         iy = getattr(self, "_iy", fy + 34)
         _greet, _sub = self._greeting_pair()
         c.create_text(FCX, iy + 6, text=_greet,
-                      fill=col["text"], font=("Segoe UI", 27))
-        c.create_line(FCX - 66, iy + 30, FCX + 66, iy + 30,
+                      fill=col["text"], font=("Segoe UI", 15))
+        c.create_line(FCX - 44, iy + 20, FCX + 44, iy + 20,
                       fill=col["acc2"], width=2, smooth=True,
                       capstyle="round")
 
@@ -9382,7 +9386,7 @@ class SonuAIUI:
                 t = t[len(_pfx):].strip()
                 break
         # Project-engine progress/status lines are ACTIONS, never
-        # conversation turns (v2.9.4 user directive + flood/hang fix).
+        # conversation turns (v2.9.5 user directive + flood/hang fix).
         if (t.startswith("PROJECT [") or "[Chief Researcher]" in t
                 or "[Sonu Security Gate]" in t or "[Sub-Agent" in t):
             return True
@@ -9534,7 +9538,7 @@ class SonuAIUI:
 
     def _chat_bubble_geometry(self, text, font_tuple, pane_w):
         """(chars, lines) so the bubble hugs its text within 68% of pane."""
-        max_px = max(130, int(pane_w * 0.68))
+        max_px = max(130, int(pane_w * 0.80))
         _lines, widest = self._wrap_chat_lines(text, font_tuple, max_px)
         astral = sum(1 for ch in str(text or "") if ord(ch) > 0xFFFF)
         target_px = min(max_px, widest + 18 + astral * 4)
@@ -9557,9 +9561,25 @@ class SonuAIUI:
         except Exception:
             return True
 
+    def _chat_should_follow(self):
+        """Auto-follow the newest output (v2.9.5): True when pinned to
+        the bottom OR the user hasn't scrolled up in the last 8s. The
+        old at-bottom-only check went permanently False whenever the
+        layout grew mid-stream, leaving the view stuck at the top."""
+        if self._chat_at_bottom():
+            return True
+        try:
+            return (time.monotonic() - float(getattr(self, "_chat_user_up_ts", 0.0) or 0.0)) > 8.0
+        except Exception:
+            return True
+
     def _chat_scroll_bottom(self):
         try:
             self._chat_canvas.yview_moveto(1.0)
+            # Scrollregion can lag one layout pass behind a fresh
+            # resize; re-pin on idle so the tail is always visible.
+            self._chat_canvas.after_idle(
+                lambda: self._chat_canvas.yview_moveto(1.0))
         except Exception:
             pass
 
@@ -9594,10 +9614,12 @@ class SonuAIUI:
                 return
             delta = getattr(event, "delta", 0) or 0
             if delta > 0:
+                self._chat_user_up_ts = time.monotonic()
                 self._chat_canvas.yview_scroll(-3, "units")
             elif delta < 0:
                 self._chat_canvas.yview_scroll(3, "units")
             elif str(getattr(event, "num", "")) == "4":
+                self._chat_user_up_ts = time.monotonic()
                 self._chat_canvas.yview_scroll(-3, "units")
             elif str(getattr(event, "num", "")) == "5":
                 self._chat_canvas.yview_scroll(3, "units")
@@ -9639,7 +9661,7 @@ class SonuAIUI:
                     pass
             self._chat_records.append(rec)
             return rec
-        was_bottom = self._chat_at_bottom()
+        was_bottom = self._chat_should_follow()
         palette = self._chat_palette()
         panel = palette.get("panel", "#000000")
         body_font, header_font = self._chat_fonts()
@@ -9691,7 +9713,7 @@ class SonuAIUI:
                 if ic is not None:
                     tk.Label(hdr, image=ic, bg=panel).pack(side="left", padx=(0, 4))
                 hlab.pack(side="left")
-            # Rounded-corner bubble (v2.9.4): a Canvas draws the rounded
+            # Rounded-corner bubble (v2.9.5): a Canvas draws the rounded
             # rect (fill + border); the measured Text sits inside it
             # inset so the corners stay visible. Tk Frames are square —
             # the canvas polygon is what gives the radius.
@@ -9781,7 +9803,7 @@ class SonuAIUI:
             body_font, _hf = self._chat_fonts()
             text = rec.get("text", "") or ""
             pane_w = self._chat_pane_width()
-            max_px = max(150, int(pane_w * 0.68))
+            max_px = max(150, int(pane_w * 0.80))
             chars, _lines0 = self._chat_bubble_geometry(text, body_font, pane_w)
             astral = sum(1 for ch in text if ord(ch) > 0xFFFF)
             reqw = 0
@@ -9873,9 +9895,25 @@ class SonuAIUI:
         self._stream_active = False
 
     def _chat_rewrap_all(self):
-        for rec in list(getattr(self, "_chat_records", []) or []):
-            if isinstance(rec, dict) and rec.get("role") in ("you", "ai"):
-                self._chat_resize_bubble(rec, force=True)
+        # Slice the work across idle ticks (v2.9.5 perf): rewrapping
+        # every record synchronously during a resize drag could peg
+        # the UI thread and trip Windows "(Not Responding)".
+        self._chat_rewrap_todo = [
+            r for r in list(getattr(self, "_chat_records", []) or [])
+            if isinstance(r, dict) and r.get("role") in ("you", "ai")
+        ]
+        self._chat_rewrap_next()
+
+    def _chat_rewrap_next(self):
+        todo = list(getattr(self, "_chat_rewrap_todo", None) or [])
+        self._chat_rewrap_todo = todo[10:]
+        for rec in todo[:10]:
+            self._chat_resize_bubble(rec, force=True)
+        if self._chat_rewrap_todo:
+            try:
+                self.root.after(16, self._chat_rewrap_next)
+            except Exception:
+                pass
 
     def _chat_restyle_all(self):
         """Rebuild every bubble with current palette/fonts (theme/style)."""
@@ -9883,7 +9921,7 @@ class SonuAIUI:
         if not recs or getattr(self, "_chat_body", None) is None:
             return
         stream_rec = getattr(self, "_chat_stream_rec", None)
-        was_bottom = self._chat_at_bottom()
+        was_bottom = self._chat_should_follow()
         for rec in recs:
             fr = rec.get("frame") if isinstance(rec, dict) else None
             if fr is not None:
@@ -10027,7 +10065,7 @@ class SonuAIUI:
             rec["text"] = (rec.get("text") or "") + str(chunk)
             txt = rec.get("body")
             if txt is not None:
-                was_bottom = self._chat_at_bottom()
+                was_bottom = self._chat_should_follow()
                 try:
                     palette = self._chat_palette()
                     txt.configure(state="normal")

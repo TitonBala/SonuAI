@@ -108,7 +108,12 @@ class NativeWindowManager:
                 height=int(req.get("height") or 820),
                 resizable=True,
                 confirm_close=False,
-                hidden=bool(req.get("hidden")),
+                # v2.9.5: ALWAYS create hidden, stamp icon/AUMID/dark
+                # caption while invisible, then show. Stamping after the
+                # first show was too late — Explorer had already grouped
+                # the taskbar button under the process (Sonu) identity
+                # and DWM had painted the white default caption.
+                hidden=True,
             )
         except Exception as e:
             self.last_error = f"Native window could not be created: {e}"
@@ -125,7 +130,7 @@ class NativeWindowManager:
             win.events.closed += lambda: self._on_closed(entry)
         except Exception:
             pass
-        # Dedicated taskbar icon + identity (v2.9.4): each Sonu window
+        # Dedicated taskbar icon + identity (v2.9.5): each Sonu window
         # gets its OWN icon and ungrouped taskbar button. Applied now
         # and again on first show (the native handle may only exist
         # once a hidden window is actually shown).
@@ -144,6 +149,11 @@ class NativeWindowManager:
 
                 app_key = "youtube" if entry.name == PLAYER_WINDOW else icon_app
                 apply_icon_to_hwnd(int(handle), app_key)
+                try:
+                    from core.ui.app_icons import apply_dark_caption_hwnd
+                    apply_dark_caption_hwnd(int(handle))
+                except Exception:
+                    pass
                 # Belt-and-braces for WinForms: also set Form.Icon so the
                 # title-bar icon survives even if WM_SETICON is reset.
                 try:
@@ -161,13 +171,19 @@ class NativeWindowManager:
         except Exception:
             pass
         _apply_window_icon()
-        # Race-proof retries (v2.9.4): `shown` can fire before this hook
+        # Race-proof retries (v2.9.5): `shown` can fire before this hook
         # is attached, the native handle can appear a beat later, and
         # WinForms can re-assert its own icon after first show. Re-apply
         # a few times — cheap and idempotent.
         for _delay in (0.25, 0.9, 2.0):
             try:
                 threading.Timer(_delay, _apply_window_icon).start()
+            except Exception:
+                pass
+        # Show only AFTER identity stamping (see create note above).
+        if not bool(req.get("hidden")):
+            try:
+                win.show()
             except Exception:
                 pass
         return True

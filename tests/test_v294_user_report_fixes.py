@@ -53,7 +53,7 @@ def _slice(text, start_marker, end_marker):
 
 def test_chat_pane_widened():
     ui = _src("ui.py")
-    assert "self.CHW = 452" in ui
+    assert "self.CHW = 488" in ui
 
 
 def test_bubble_resize_measures_own_widget_width():
@@ -212,8 +212,8 @@ def test_offline_speech_never_silent_fallback_chain():
     tts = _src("core/voice/offline_tts.py")
     # bn -> swara -> hi -> en ; hi<->en sibling fallback.
     assert tts.count('for _fb in ("hi", "en")') >= 2
-    assert "Last resort (v2.9.4)" in tts
-    assert "Sibling-voice fallback (v2.9.4)" in tts
+    assert "Last resort (v2.9.5)" in tts
+    assert "Sibling-voice fallback (v2.9.5)" in tts
 
 
 def test_offline_languages_always_reported():

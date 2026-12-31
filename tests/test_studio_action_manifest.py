@@ -128,7 +128,21 @@ def test_all_image_editor_actions_use_separate_outputs_and_keep_source_immutable
     Image.fromarray(source_pixels).save(source)
     original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
 
-    monkeypatch.setattr(project_api_hub, "call_project_studio_image_gen", lambda _prompt: b"")
+    # v2.9.5: the hub returns REAL image bytes and the generate branch
+    # must save THAT subject. (The old stub returned b"" to force the
+    # silent decorative-backdrop fallback — the exact fake-success
+    # behavior the user reported for specific-subject requests.)
+    import io as _io
+
+    _buf = _io.BytesIO()
+    Image.new("RGB", (24, 16), (20, 60, 100)).save(_buf, format="PNG")
+    _png_bytes = _buf.getvalue()
+    monkeypatch.setattr(
+        project_api_hub, "call_project_studio_image_gen",
+        lambda _prompt, **_kwargs: _png_bytes,
+    )
+    import actions.media_studio_tools as _mst
+    monkeypatch.setattr(_mst, "_open_generated_image_viewer", lambda _dest: None)
     monkeypatch.setattr(
         gpu_compute,
         "gpu_render_artistic_backdrop",
@@ -161,7 +175,7 @@ def test_all_image_editor_actions_use_separate_outputs_and_keep_source_immutable
     logo_result = image_editor({"action": "create_logo", "brand_name": "Northstar", "output_path": str(logo_dir)})
     generate_result = image_editor({"action": "generate", "prompt": "A quiet blue landscape", "output_path": str(generated)})
     assert "Created Luxury Brand Logo Kit" in logo_result and (logo_dir / "lockup.svg").is_file()
-    assert "Generated HD image" in generate_result and Image.open(generated).size == (24, 16)
+    assert "Generated image saved to:" in generate_result and Image.open(generated).size == (24, 16)
 
     cases = (
         ("beauty_retouch", {"preset": "natural_studio"}, "retouched.png"),

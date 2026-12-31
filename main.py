@@ -891,8 +891,13 @@ TOOL_DECLARATIONS = [
     {
         "name": "image_editor",
         "description": (
-            "Image editing and logo tools. Current routed actions: "
-            + ", ".join(IMAGE_EDITOR_PUBLIC_ACTIONS) + "."
+            "Image generation and editing tools. Current routed actions: "
+            + ", ".join(IMAGE_EDITOR_PUBLIC_ACTIONS) + ". "
+            "IMPORTANT: when the user asks to create/draw/make an image of a specific "
+            "subject (object, person, place, logo, scene), you MUST call this tool with "
+            "action='generate' and prompt = the user's EXACT requested subject, preserving "
+            "every specific name/object/detail — never substitute a generic scene and never "
+            "just describe the image in words instead of generating it."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -2864,7 +2869,7 @@ class SonuAILive:
                 try:
                     _msg = _pmod.project_manager_tool(
                         {"action": "build", "project": title, "title": title}, ui=ui_ref)
-                    # v2.9.4 one-instruction flow: the build runs to
+                    # v2.9.5 one-instruction flow: the build runs to
                     # completion on its own (Charter auto-approved inside
                     # the builder from the user's instruction). No second
                     # approval round-trip, no "Build blocked" retry.
@@ -3588,7 +3593,7 @@ class SonuAILive:
             pass
 
     async def _offline_mic_loop(self) -> None:
-        """Standalone offline microphone capture (v2.9.4).
+        """Standalone offline microphone capture (v2.9.5).
 
         The session-owned ``_listen_audio`` task only exists while a
         Gemini Live session is up, so with no internet the microphone
@@ -7734,7 +7739,7 @@ class SonuAILive:
         sched_task = asyncio.create_task(self._scheduler_loop())
         mon_task   = asyncio.create_task(self._monitor_loop())
         # Offline ears mic supervisor: owns the mic ONLY while Live is
-        # down so hearing works with no internet (v2.9.4).
+        # down so hearing works with no internet (v2.9.5).
         self._offline_mic_task = asyncio.create_task(self._offline_mic_loop())
 
         client = None

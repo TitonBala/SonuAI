@@ -45,6 +45,22 @@ def _resolve_existing_file(raw_path: str) -> Optional[Path]:
     return None
 
 
+def _open_generated_image_viewer(dest) -> None:
+    """Show a freshly generated image in its own Sonu native window
+    (reused/navigated on repeat generations). Never raises."""
+    try:
+        from core.media.native_window import get_window_manager
+
+        mgr = get_window_manager()
+        url = Path(dest).resolve().as_uri()
+        mgr.open_window(
+            "image_viewer", url, title="Sonu AI \u2022 Image",
+            width=1000, height=760, hidden=False, timeout=15.0,
+        )
+    except Exception:
+        pass
+
+
 def image_editor(parameters: dict, response=None, player=None, session_memory=None) -> str:
     """Dispatch a public image action; see the Studio action manifest for its contract."""
     import cv2
@@ -86,24 +102,41 @@ def image_editor(parameters: dict, response=None, player=None, session_memory=No
         if not prompt:
             return "Please provide a prompt describing the image to generate."
         from core.studio.project_api_hub import call_project_studio_image_gen
-        from core.studio.cinematic_lut_3d import apply_pro_cinematic_grade_rgb
-        from core.device.gpu_compute import gpu_render_artistic_backdrop
 
-        raw_bytes = call_project_studio_image_gen(prompt)
-        if raw_bytes:
-            im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-            arr = np.asarray(im, dtype=np.uint8)
-        else:
-            arr = gpu_render_artistic_backdrop(width=1920, height=1080, mood="romantic_rose", seed=ts % 100)
+        def _hub_log(_m):
+            try:
+                if player is not None and hasattr(player, "write_log"):
+                    player.write_log(f"SYS: {_m}")
+            except Exception:
+                pass
+
+        # v2.9.5: the SPECIFIC subject the user named is the point. Pass
+        # the prompt through faithfully and surface provider failures —
+        # never silently substitute a random decorative backdrop (that
+        # fake-success is why specific-subject requests "did nothing").
+        raw_bytes = call_project_studio_image_gen(prompt, log=_hub_log)
+        if not raw_bytes:
+            _hub_log("Studio Image: no provider returned artwork — retrying once…")
+            raw_bytes = call_project_studio_image_gen(prompt, log=_hub_log)
+        if not raw_bytes:
+            return (
+                "Image generation failed: no image provider returned artwork. "
+                "Check Settings -> API keys / provider quota, then ask again. "
+                f"Requested subject: {prompt[:140]}"
+            )
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        arr = np.asarray(im, dtype=np.uint8)
 
         lut_preset = str(params.get("lut_preset") or "").strip()
         if lut_preset:
+            from core.studio.cinematic_lut_3d import apply_pro_cinematic_grade_rgb
             arr = apply_pro_cinematic_grade_rgb(arr, lut_name=lut_preset, lut_intensity=0.82)
 
         dest = Path(out_raw) if out_raw else (_default_studio_output_dir("Images") / f"Sonu_AI_Artwork_{ts}.png")
         dest.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(arr).save(dest, format="PNG", optimize=True)
-        return f"Generated HD image saved to: {dest} ({arr.shape[1]}x{arr.shape[0]})"
+        _open_generated_image_viewer(dest)
+        return f"Generated image saved to: {dest} ({arr.shape[1]}x{arr.shape[0]})"
 
     # All remaining operations edit an existing image!
     src_path = _resolve_existing_file(src_raw)

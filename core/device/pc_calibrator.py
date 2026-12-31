@@ -259,7 +259,7 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
     for sroot in shortcut_roots:
         if not sroot.is_dir():
             continue
-        # Bounded walk (v2.9.4): an unbounded rglob over Start Menu /
+        # Bounded walk (v2.9.5): an unbounded rglob over Start Menu /
         # OneDrive folders could stall for minutes on cloud placeholder
         # files — the app then showed "(Not Responding)" at launch and
         # calibration never finished. Deadline + entry budget instead.
@@ -552,7 +552,7 @@ def _scan_essential_files_and_workspaces(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
     roots = _discover_user_folders(custom_roots=custom_roots)
     folder_map: dict[str, str] = {lbl: str(p) for lbl, p in roots}
-    # Hard bounds (v2.9.4): a huge Downloads/Documents tree (or a slow
+    # Hard bounds (v2.9.5): a huge Downloads/Documents tree (or a slow
     # OneDrive sync folder) must never hang the app at launch. The scan
     # keeps what it found so far and finishes within budget.
     _scan_deadline = time.monotonic() + 20.0
