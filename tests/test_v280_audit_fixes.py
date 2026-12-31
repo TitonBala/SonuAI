@@ -104,6 +104,39 @@ class WeatherNativeWindowTest(unittest.TestCase):
         self.assertIn("couldn't open", out)
 
 
+class CleanTempSafetyTest(unittest.TestCase):
+    def test_stale_nonempty_temp_dir_survives_cleanup(self):
+        # Regression (v2.8.0 CI): clean_temp_and_junk recursively deleted
+        # every stale subdirectory of the SHARED temp root — including
+        # pytest's basetemp mid-suite (126 setup errors) and, on user PCs,
+        # other apps' temp workspaces. Only stale FILES and EMPTY dirs
+        # may be pruned now.
+        import os
+        import tempfile
+        import time
+
+        from actions import computer_settings as cs
+
+        root = Path(tempfile.gettempdir()) / "sonuai_clean_test_dir_keep"
+        inner = root / "payload.bin"
+        root.mkdir(exist_ok=True)
+        inner.write_bytes(b"x" * 512)
+        old_ts = time.time() - 600
+        os.utime(inner, (old_ts, old_ts))
+        os.utime(root, (old_ts, old_ts))
+        try:
+            out = cs.clean_temp_and_junk()
+            self.assertIn("Cleaned", out)
+            self.assertTrue(inner.exists(), "non-empty temp dir must survive")
+            self.assertTrue(root.exists(), "non-empty temp dir must survive")
+        finally:
+            inner.unlink(missing_ok=True)
+            try:
+                root.rmdir()
+            except OSError:
+                pass
+
+
 class GpuStudioNoChromeTest(unittest.TestCase):
     def test_gpu_engine_source_has_no_chrome_app_launch(self):
         src = (ROOT / "core" / "ui" / "gpu_engine.py").read_text(encoding="utf-8")
