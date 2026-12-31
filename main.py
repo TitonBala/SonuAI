@@ -1114,8 +1114,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "connected_app",
         "description": (
-            "Dedicated Isolated & Background Connected Apps Engine for Facebook, Instagram, WhatsApp, "
-            "Messenger, Email (Gmail), Google Home, LinkedIn, and X (Twitter). "
+            "Dedicated Native Connected Apps Engine --- each app runs in Sonu's OWN app window (never Chrome) --- "
+            "for Facebook, Instagram, WhatsApp, Messenger, Telegram, Email (Gmail), Google Home, LinkedIn, X (Twitter) and Discord. "
             "Executes reading/searching/sending messages & emails SILENTLY IN THE BACKGROUND (`background=true`) "
             "without popping windows in front of the user unless `action='open'` or login/QR is needed. "
             "Also handles Chief-Sonu-Only `action='publish'` (posts/tweets/images/videos) ONLY after explicit user permission!"
@@ -1681,8 +1681,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "gmail",
         "description": (
-            "Sends, reads, and searches Gmail (works via signed-in Google Chrome CDP, Google OAuth, "
-            "or Gmail App Password — zero setup needed if Chrome is signed in!). "
+            "Sends, reads, and searches Gmail (works via Sonu's own native Gmail app window, Google OAuth, "
+            "or Gmail App Password — zero setup needed if you are signed in to Gmail in Sonu's app!). "
             "Supports Bangla & English emails and automatic topic-based drafting."
         ),
         "parameters": {
@@ -2203,6 +2203,14 @@ class SonuAILive:
             from agent.executor import set_ui_log_callback as _set_exec_ui_log
 
             _set_exec_ui_log(self.ui.write_log)
+        except Exception:
+            pass
+
+        # 🔊 Offline voice visibility: one boot line so the user can see
+        # which bundled offline mouth engines are ready (used automatically
+        # whenever the Live voice connection is down).
+        try:
+            print(f"[SONUAI] 🔊 {self._voice_status_text()}")
         except Exception:
             pass
 
@@ -3474,6 +3482,12 @@ class SonuAILive:
                     )
                 except Exception:
                     spoken = False
+                if spoken:
+                    try:
+                        self._last_offline_voice_lang = code
+                        self._last_offline_voice_ts = time.time()
+                    except Exception:
+                        pass
                 if not spoken:
                     # Engine failed after the availability pre-check: keep the
                     # announcement queued for Live replay instead of losing it.
@@ -3490,6 +3504,35 @@ class SonuAILive:
             return True
         except Exception:
             return False
+
+    def _voice_status_text(self) -> str:
+        """Human-readable current voice-engine state (offline visibility)."""
+        try:
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            st = get_offline_voice_manager().status()
+        except Exception:
+            st = {"mouth": {}, "ears_model_ready": False, "ears_wired": False}
+        mouth = [str(k).upper() for k, v in (st.get("mouth") or {}).items() if v]
+        live_up = (
+            getattr(self, "session", None) is not None
+            and not getattr(self, "_reconnecting", False)
+        )
+        if live_up:
+            mode = "Live (online) voice"
+        elif mouth:
+            mode = "Offline voice (" + "/".join(mouth) + ")"
+        else:
+            mode = "no voice engine ready (text only)"
+        if st.get("ears_wired"):
+            hearing = "offline hearing"
+        elif st.get("ears_model_ready"):
+            hearing = "online hearing (offline hearing model bundled, not active yet)"
+        else:
+            hearing = "online hearing"
+        last = str(getattr(self, "_last_offline_voice_lang", "") or "").strip().upper()
+        tail = f"; last offline-spoken: {last}" if last else ""
+        return f"Voice now: {mode}; hearing: {hearing}{tail}"
 
     def _on_project_completion_event(self, ev: dict):
         """Mandatory Proactive Task/Project Completion Reply (`v2.1.0`):

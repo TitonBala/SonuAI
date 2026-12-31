@@ -4311,6 +4311,24 @@ class SonuAIUI:
             except Exception:
                 pass
 
+        # 🔊 Voice engine tag: Live while connected; otherwise the bundled
+        # offline mouth languages that are ready (so the user can always
+        # tell which voice engine is in use).
+        try:
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            _mouth = get_offline_voice_manager().available_speak_languages()
+            _vready = [str(k).upper() for k, v in _mouth.items() if v]
+        except Exception:
+            _vready = []
+        if connected:
+            _vtag = "🔊 Voice: Live"
+        elif _vready:
+            _vtag = "🔊 Voice: Offline " + "/".join(_vready)
+        else:
+            _vtag = "🔊 Voice: text only"
+        detail = f"{detail} · {_vtag}"
+
         try:
             if label is not None:
                 label.configure(text=text, fg=color)
@@ -6058,7 +6076,7 @@ class SonuAIUI:
             st = _ca.get_apps_status()
         except Exception:
             _ca = None
-            st = {"chrome_installed": False, "preferred_browser": "Default Browser", "apps": {}}
+            st = {"chrome_installed": False, "preferred_browser": "Sonu Native App", "apps": {}}
 
         apps_map = st.get("apps", {})
         browser_name = st.get("preferred_browser") or "Default Browser"
@@ -6120,7 +6138,7 @@ class SonuAIUI:
 
         tk.Label(
             c_goog,
-            text="One Google login connects Gmail, YouTube, Drive, Calendar, Home & Maps in Chrome (or Default Browser).",
+            text="One Google login connects Gmail, YouTube, Drive, Calendar, Home & Maps in Sonu's own app windows.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 4))
@@ -6246,7 +6264,7 @@ class SonuAIUI:
 
         tk.Label(
             c_meta,
-            text="Sign in once in Chrome / Default Browser so Sonu can open feeds, notifications & Messenger chats.",
+            text="Sign in once in Sonu's own app window so Sonu can open feeds, notifications & Messenger chats.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 5))
@@ -6525,7 +6543,7 @@ class SonuAIUI:
                  font=("Consolas", 10, "bold")).pack(side="left")
         tk.Label(
             chdr,
-            text=("\u25cf Google Chrome" if chrome_ok else "\u25cf Default Browser"),
+            text=("\u25cf Sonu Native Apps" if chrome_ok else "\u25cf Sonu Apps unavailable"),
             bg=col["panel"],
             fg=col["green"] if chrome_ok else col["acc2"],
             font=("Consolas", 8, "bold"),
@@ -6533,9 +6551,9 @@ class SonuAIUI:
 
         tk.Label(
             c_comp,
-            text=("Chrome detected — all logins launch in Google Chrome."
+            text=("Sonu native app runtime ready — every login opens in Sonu's own app window (never Chrome)."
                   if chrome_ok else
-                  "Chrome not found — logins automatically open in your Default Browser."),
+                  "Native app runtime not found — reinstall SonuAI to enable Sonu app windows."),
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 5))
@@ -6573,7 +6591,7 @@ class SonuAIUI:
         def _verify_sessions_now():
             if _ca is None:
                 return
-            _set_app_feedback("\u23f3 Checking active Chrome/Edge sessions\u2026", col["acc2"])
+            _set_app_feedback("\u23f3 Checking Sonu app windows\u2026", col["acc2"])
             def _vw():
                 found = _ca.verify_live_sessions()
                 ok_names = [k for k, v in found.items() if v]
@@ -6581,7 +6599,7 @@ class SonuAIUI:
                     _set_app_feedback(f"\u2713 Verified live sessions: {', '.join(ok_names)}", col["green"])
                     _refresh_apps_tab()
                 else:
-                    _set_app_feedback("Open WhatsApp / Messenger above and sign in once in Chrome.", col["acc2"])
+                    _set_app_feedback("Open WhatsApp / Messenger above and sign in once in Sonu's app window.", col["acc2"])
             threading.Thread(target=_vw, daemon=True).start()
 
         tk.Button(
@@ -6651,8 +6669,8 @@ class SonuAIUI:
         self._apps_feedback_lbl.pack(anchor="w", padx=12, pady=(2, 6))
 
     def _open_whatsapp_qr_modal(self):
-        """Live WhatsApp QR pairing modal: renders live QR code from persistent
-        Playwright browser context, with instant one-click Chrome fallback."""
+        """Live WhatsApp QR pairing modal: renders the QR code streamed from
+        Sonu's own WhatsApp app window, with one-click Browser Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_whatsapp_qr_modal)
             return
@@ -6756,7 +6774,7 @@ class SonuAIUI:
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
-            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            brow, text="\U0001f310 Open QR in Sonu App Window",
             command=lambda: (__import__("connected_apps").whatsapp_open_browser(), _close_qr()),
             bg="#25D366", fg="#0b1a10", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
@@ -6769,8 +6787,8 @@ class SonuAIUI:
         ).pack(side="right")
 
     def _open_telegram_qr_modal(self):
-        """Live Telegram QR pairing modal: streams live QR code from Sonu's persistent
-        Chrome/Edge CDP tab, with instant one-click Browser Login fallback."""
+        """Live Telegram QR pairing modal: streams the QR code from Sonu's own
+        Telegram app window, with one-click Browser Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_telegram_qr_modal)
             return
@@ -6874,7 +6892,7 @@ class SonuAIUI:
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
-            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            brow, text="\U0001f310 Open QR in Sonu App Window",
             command=lambda: (__import__("connected_apps").telegram_open_browser(), _close_qr()),
             bg="#2AABEE", fg="#071620", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,

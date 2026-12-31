@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -108,7 +109,12 @@ class _PiperEngine:
             return self._voice
 
     def available(self) -> bool:
-        return self._load() is not None
+        # Asset-existence check ONLY. (Loading the ONNX voice here made every
+        # status check pay full engine init for every language.)
+        try:
+            return find_voice_asset(*self.patterns) is not None
+        except Exception:
+            return False
 
     def synthesize(self, text, params: dict, extra_pitch_pct: float):
         voice = self._load()
@@ -186,7 +192,18 @@ class _TinySwaraEngine:
             return self._session is not None
 
     def available(self) -> bool:
-        return self._load()
+        # Asset-existence check ONLY (no ONNX session / phonemizer load).
+        if self._session is not None:
+            return True
+        try:
+            if find_voice_asset(
+                "tiny-swara-int8.onnx", "*tiny-swara*int8*.onnx", "*tiny-swara*.onnx"
+            ) is None:
+                return False
+            vpath = Path(__file__).resolve().parent / "tiny_swara_vocab.json"
+            return vpath.is_file()
+        except Exception:
+            return False
 
     # -- phonemization ---------------------------------------------------
     def _tokenize(self, sentence: str) -> list[int]:
@@ -308,6 +325,15 @@ class OfflineTTS:
         self._swara = _TinySwaraEngine()
 
     def available_languages(self) -> dict[str, bool]:
+        # 60s memo: status UI calls this on refresh; asset globs are cheap
+        # but not free, and availability cannot change minute-to-minute.
+        try:
+            now = time.monotonic()
+        except Exception:
+            now = 0.0
+        cache = getattr(self, "_avail_cache", None)
+        if cache is not None and now - float(getattr(self, "_avail_ts", 0.0) or 0.0) < 60.0:
+            return dict(cache)
         out: dict[str, bool] = {}
         try:
             out["bn"] = self._swara.available()
@@ -318,6 +344,8 @@ class OfflineTTS:
                 out[lang] = eng.available()
             except Exception:
                 out[lang] = False
+        self._avail_cache = dict(out)
+        self._avail_ts = now
         return out
 
     def synthesize(

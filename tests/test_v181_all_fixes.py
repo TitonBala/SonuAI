@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
 class TestV181HearingAndMic(unittest.TestCase):
     def test_app_version_is_181(self):
         import main
-        self.assertEqual(main.APP_VERSION, "2.7.9")
+        self.assertEqual(main.APP_VERSION, "2.7.10")
 
     def test_stop_playback_resets_echo_gate_immediately(self):
         import main
@@ -142,9 +142,15 @@ class TestV181ConnectedAppsIconsAndDeleteEdit(unittest.TestCase):
         import connected_apps as ca
         from actions.send_message import send_message
 
-        # Ensure background helpers contain zero unconditional Page.bringToFront
+        # Native windows (v2.7.10, CDP retired): background agent work creates
+        # the window hidden and NEVER focuses it — focus happens only inside
+        # the explicit `if not background:` branch of _ensure_connected_browser.
         src = (ROOT / "connected_apps.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count('cdp.call("Page.bringToFront")'), 2)  # ONLY inside `if not background:`!
+        self.assertNotIn('cdp.call("Page.bringToFront")', src)
+        self.assertIn("hidden=background", src)
+        ensure_src = src[src.index("def _ensure_connected_browser"):]
+        branch = ensure_src.index("if not background:")
+        self.assertIn("mgr.focus(name)", ensure_src[branch:branch + 300])
 
         with patch.object(ca, "delete_social_message", return_value="Deleted WhatsApp message for everyone") as m_del:
             res = send_message({"action": "delete_message", "platform": "whatsapp", "receiver": "Pakhi"})

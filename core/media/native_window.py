@@ -1,10 +1,20 @@
-"""Sonu's OWN native media windows (pywebview + WebView2) — no system browser.
+"""Sonu's OWN native windows (pywebview + WebView2) — no system browser.
 
-Hosts the local 127.0.0.1 player pages from ``actions/youtube_video.py`` and
-``actions/sonu_video_player.py`` inside a dedicated SonuAI-owned OS window
-with our own look and controls. One reusable window (the players are
-single-track by design). Every failure is returned as ``(False, message)``
-— nothing here raises into agent/tool callers.
+One shared pywebview GUI loop (``webview.start()`` may run only once per
+process) hosts every Sonu-owned window:
+
+* the media players (legacy ``NativeMediaWindow`` API, window "__player__"), and
+* one named window per agent app (WhatsApp, Telegram, Facebook, Messenger,
+  Instagram, Gmail, Google Home, LinkedIn, X, Discord, generic web pages)
+  used by ``connected_apps.py``.
+
+A hidden 1x1 "master" window keeps the loop alive while app windows come
+and go. Windows may be created after the loop started (pywebview marshals
+creation to the UI thread when called from a non-main thread); calls made
+from the Tk main thread are transparently re-dispatched to a worker thread.
+
+Every failure is returned as ``(False, message)`` / ``False`` — nothing here
+raises into agent/tool callers.
 """
 
 from __future__ import annotations
@@ -12,9 +22,10 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 
-_LOCK = threading.Lock()
-_INSTANCE: "NativeMediaWindow | None" = None
+PLAYER_WINDOW = "__player__"
+_MASTER_WINDOW = "__master__"
 
 
 def _preload_netfx_clr() -> None:
@@ -35,122 +46,318 @@ def _preload_netfx_clr() -> None:
         pass
 
 
-class NativeMediaWindow:
-    """Thread-safe singleton wrapper around a single pywebview window."""
+def _storage_path() -> str:
+    """Persistent WebView2 profile dir (logins/cookies survive restarts)."""
+    try:
+        from core.storage.paths import get_state_dir
+
+        return str(get_state_dir("webview_profile", create=True))
+    except Exception:
+        return ""
+
+
+class _WindowEntry:
+    __slots__ = ("name", "win", "ready", "closed", "hidden")
+
+    def __init__(self, name: str):
+        self.name = name
+        self.win = None
+        self.ready = threading.Event()
+        self.closed = threading.Event()
+        self.closed.set()
+        self.hidden = False
+
+
+class NativeWindowManager:
+    """Thread-safe manager for all Sonu-owned pywebview windows."""
 
     def __init__(self):
-        self._win = None
-        self._thread: threading.Thread | None = None
-        self._want_open = threading.Event()
-        self._ready = threading.Event()
-        self._closed = threading.Event()
-        self._closed.set()
-        self._request: dict = {}
+        self._cond = threading.Condition()
+        self._entries: dict[str, _WindowEntry] = {}
+        self._pending: dict[str, dict] = {}
+        self._state = "idle"  # idle | starting | running
+        self._webview = None
+        self._loop_thread: threading.Thread | None = None
         self.last_error = ""
 
-    # -- worker --------------------------------------------------------
-    def _run(self):
+    # -- internal helpers ---------------------------------------------
+    def _entry(self, name: str) -> _WindowEntry:
+        with self._cond:
+            entry = self._entries.get(name)
+            if entry is None:
+                entry = _WindowEntry(name)
+                self._entries[name] = entry
+            return entry
+
+    def _on_closed(self, entry: _WindowEntry) -> None:
+        entry.win = None
+        entry.closed.set()
+        entry.ready.set()
+
+    def _create_window_on_gui(self, entry: _WindowEntry, req: dict) -> bool:
+        """Create the pywebview window (must not run on the MainThread once
+        the loop is running — upstream only auto-creates off-main-thread)."""
+        webview = self._webview
+        if webview is None:
+            return False
+        try:
+            win = webview.create_window(
+                str(req.get("title") or "Sonu AI"),
+                url=str(req.get("url") or ""),
+                width=int(req.get("width") or 1220),
+                height=int(req.get("height") or 820),
+                resizable=True,
+                confirm_close=False,
+                hidden=bool(req.get("hidden")),
+            )
+        except Exception as e:
+            self.last_error = f"Native window could not be created: {e}"
+            entry.ready.set()
+            return False
+        entry.win = win
+        entry.closed.clear()
+        entry.hidden = bool(req.get("hidden"))
+        try:
+            win.events.loaded += lambda: entry.ready.set()
+        except Exception:
+            entry.ready.set()
+        try:
+            win.events.closed += lambda: self._on_closed(entry)
+        except Exception:
+            pass
+        return True
+
+    def _create_window(self, entry: _WindowEntry, req: dict, timeout: float = 15.0) -> bool:
+        if threading.current_thread() is threading.main_thread():
+            done = threading.Event()
+            result: dict = {}
+
+            def _target():
+                try:
+                    result["ok"] = self._create_window_on_gui(entry, req)
+                except Exception:
+                    result["ok"] = False
+                finally:
+                    done.set()
+
+            threading.Thread(target=_target, name="SonuWinCreate", daemon=True).start()
+            done.wait(timeout)
+            return bool(result.get("ok"))
+        return self._create_window_on_gui(entry, req)
+
+    def _run_loop(self) -> None:
         _preload_netfx_clr()
         try:
             import webview
-        except Exception as e:  # pragma: no cover - exercised on real devices
+
+            self._webview = webview
+        except Exception as e:
             self.last_error = f"pywebview is not available: {e}"
-            self._ready.set()
+            with self._cond:
+                self._state = "idle"
+                pending = list(self._pending.values())
+                self._pending.clear()
+                self._cond.notify_all()
+            for entry in self._entries.values():
+                entry.ready.set()
             return
-        while True:
-            self._want_open.wait()
-            req = dict(self._request)
-            url = str(req.get("url") or "")
-            if not url:
-                self._want_open.clear()
-                continue
-            self._closed.clear()
-            self._ready.clear()
-            try:
-                win = webview.create_window(
-                    str(req.get("title") or "Sonu AI Player"),
-                    url=url,
-                    width=int(req.get("width") or 900),
-                    height=int(req.get("height") or 560),
-                    resizable=True,
-                    confirm_close=False,
+
+        # Create the hidden master + all pending windows BEFORE start()
+        # (pre-start creation simply registers them with pywebview).
+        with self._cond:
+            master = self._entry(_MASTER_WINDOW)
+            if master.win is None:
+                self._create_window_on_gui(
+                    master,
+                    {"title": "Sonu AI", "url": "about:blank",
+                     "width": 1, "height": 1, "hidden": True},
                 )
-                self._win = win
-                try:
-                    win.events.loaded += lambda: self._ready.set()
-                except Exception:
-                    self._ready.set()
-                if sys.platform == "win32":
-                    webview.start(gui="edgechromium", debug=False)
-                else:
-                    webview.start(debug=False)
-            except Exception as e:
-                self.last_error = f"Native player window could not start: {e}"
-            finally:
-                self._win = None
-                self._closed.set()
-                self._ready.set()
-                self._request = {}
-                self._want_open.clear()
+            for name, req in list(self._pending.items()):
+                entry = self._entry(name)
+                if entry.win is None:
+                    self._create_window_on_gui(entry, req)
+            self._pending.clear()
 
-    def _ensure_thread(self):
-        if self._thread is None or not self._thread.is_alive():
-            self._thread = threading.Thread(
-                target=self._run, name="SonuNativeWindow", daemon=True
+        def _started():
+            with self._cond:
+                self._state = "running"
+                self._cond.notify_all()
+
+        try:
+            if sys.platform == "win32":
+                webview.start(
+                    func=_started,
+                    gui="edgechromium",
+                    debug=False,
+                    private_mode=False,
+                    storage_path=_storage_path() or None,
+                )
+            else:
+                webview.start(
+                    func=_started,
+                    debug=False,
+                    private_mode=False,
+                    storage_path=_storage_path() or None,
+                )
+        except Exception as e:
+            self.last_error = f"Native window loop could not start: {e}"
+        # Loop exited (every window incl. master destroyed) — reset so the
+        # next request can start a fresh loop.
+        with self._cond:
+            self._state = "idle"
+            self._webview = None
+            self._loop_thread = None
+            self._cond.notify_all()
+        for entry in list(self._entries.values()):
+            entry.win = None
+            entry.closed.set()
+            entry.ready.set()
+
+    def _ensure_loop_thread_locked(self) -> None:
+        if self._state == "idle":
+            self._state = "starting"
+            self._loop_thread = threading.Thread(
+                target=self._run_loop, name="SonuNativeWindow", daemon=True
             )
-            self._thread.start()
+            self._loop_thread.start()
 
-    # -- public API ----------------------------------------------------
-    def show(
+    # -- public API -----------------------------------------------------
+    def open_window(
         self,
+        name: str,
         url: str,
-        title: str = "Sonu AI Player",
-        width: int = 900,
-        height: int = 560,
-        timeout: float = 20.0,
+        title: str = "Sonu AI",
+        width: int = 1220,
+        height: int = 820,
+        hidden: bool = False,
+        timeout: float = 25.0,
     ) -> tuple[bool, str]:
-        """Open (or reuse) the native window on ``url``. Returns (ok, error)."""
-        with _LOCK:
-            if self._win is not None and not self._closed.is_set():
+        """Open (or reuse/focus) the named native window on ``url``."""
+        entry = self._entry(name)
+        req = {
+            "url": url, "title": title, "width": width,
+            "height": height, "hidden": hidden,
+        }
+        deadline = time.monotonic() + timeout
+        loop_failures = 0
+        while True:
+            with self._cond:
+                if entry.win is not None and not entry.closed.is_set():
+                    mode = "reuse"
+                elif self._state == "running":
+                    mode = "create_now"
+                else:
+                    # idle → start the loop; starting → loop thread drains
+                    # _pending, so make sure our request is queued there.
+                    if entry.win is None:
+                        self._pending[name] = req
+                        entry.ready.clear()
+                    if self._state == "idle":
+                        self._ensure_loop_thread_locked()
+                    mode = "wait_ready"
+            if mode == "reuse":
                 try:
-                    self._win.load_url(url)
-                    return True, ""
+                    if str(url or "") and self.current_url(name) != url:
+                        entry.win.load_url(url)
                 except Exception as e:
-                    return False, f"Native player window could not load the page: {e}"
-            self.last_error = ""
-            self._request = {
-                "url": url,
-                "title": title,
-                "width": width,
-                "height": height,
-            }
-            self._ready.clear()
-            self._ensure_thread()
-            self._want_open.set()
-        # Wait (outside the lock) for the window to come up or fail.
-        self._ready.wait(timeout)
-        if self._win is not None:
-            return True, ""
-        if self.last_error:
-            return False, self.last_error
-        return False, (
-            "Native player window timed out while starting "
-            "(Microsoft Edge WebView2 runtime may be missing)."
+                    return False, f"Native window could not load the page: {e}"
+                if not hidden:
+                    self.focus(name)
+                return True, ""
+            if mode == "create_now":
+                entry.ready.clear()
+                if not self._create_window(entry, req):
+                    return False, self.last_error or "Native window could not be created"
+                break
+            # wait_ready: loop thread is creating our window (or failed).
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            entry.ready.wait(min(remaining, 2.0))
+            if entry.win is not None and not entry.closed.is_set():
+                break
+            if entry.win is None and self._state == "idle":
+                # The loop thread died before creating our window (e.g.
+                # pywebview missing). Don't spin restarting it until the
+                # deadline — two quick attempts, then report the error.
+                loop_failures += 1
+                if loop_failures >= 2:
+                    return False, self.last_error or (
+                        "Native window could not be created "
+                        "(pywebview/WebView2 unavailable)."
+                    )
+            if entry.win is None and self._state == "running":
+                continue  # loop is up; create directly next iteration
+            if time.monotonic() >= deadline:
+                break
+            # Loop failed/was reset (or window closed mid-open): re-evaluate.
+        # Final wait for page load (advisory — a live window counts as open).
+        remaining = max(0.1, deadline - time.monotonic())
+        if not entry.ready.wait(remaining):
+            if entry.win is not None and not entry.closed.is_set():
+                return True, ""
+            return False, self.last_error or (
+                "Native window timed out while starting "
+                "(Microsoft Edge WebView2 runtime may be missing)."
+            )
+        if entry.win is None or entry.closed.is_set():
+            return False, self.last_error or "Native window could not be opened"
+        return True, ""
+
+    def get_window(self, name: str):
+        entry = self._entries.get(name)
+        if entry is None or entry.win is None or entry.closed.is_set():
+            return None
+        return entry.win
+
+    def is_open(self, name: str) -> bool:
+        entry = self._entries.get(name)
+        return bool(
+            entry is not None and entry.win is not None and not entry.closed.is_set()
         )
 
-    def evaluate(self, script: str) -> bool:
-        """Run JavaScript in the native window. False when unavailable."""
-        win = self._win
-        if win is None or self._closed.is_set():
+    def list_open(self) -> list[str]:
+        return [
+            name
+            for name, entry in list(self._entries.items())
+            if name != _MASTER_WINDOW and self.is_open(name)
+        ]
+
+    def current_url(self, name: str) -> str:
+        win = self.get_window(name)
+        if win is None:
+            return ""
+        try:
+            return str(win.get_current_url() or "")
+        except Exception:
+            return ""
+
+    def focus(self, name: str) -> bool:
+        win = self.get_window(name)
+        if win is None:
             return False
         try:
-            win.evaluate_js(script)
-            return True
+            win.show()
         except Exception:
-            return False
+            pass
+        try:
+            win.restore()
+        except Exception:
+            pass
+        _bring_to_front(win)
+        return True
 
-    def close(self) -> bool:
-        win = self._win
+    def evaluate(self, name: str, script: str) -> tuple[bool, object]:
+        win = self.get_window(name)
+        if win is None:
+            return False, None
+        try:
+            return True, win.evaluate_js(script)
+        except Exception:
+            return False, None
+
+    def close_window(self, name: str) -> bool:
+        win = self.get_window(name)
         if win is None:
             return False
         try:
@@ -159,14 +366,78 @@ class NativeMediaWindow:
         except Exception:
             return False
 
+
+def _bring_to_front(win) -> None:
+    """Best-effort Win32 foreground raise (pywebview has no activate())."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        native = getattr(win, "native", None)
+        handle = getattr(native, "Handle", None)
+        if handle:
+            ctypes.windll.user32.SetForegroundWindow(int(handle))
+    except Exception:
+        pass
+
+
+_MANAGER: NativeWindowManager | None = None
+# RLock, NOT Lock: get_native_window() holds this lock while constructing
+# NativeMediaWindow, whose __init__ calls get_window_manager() and takes
+# the same lock again — a plain Lock self-deadlocks there.
+_MANAGER_LOCK = threading.RLock()
+
+
+def get_window_manager() -> NativeWindowManager:
+    global _MANAGER
+    if _MANAGER is None:
+        with _MANAGER_LOCK:
+            if _MANAGER is None:
+                _MANAGER = NativeWindowManager()
+    return _MANAGER
+
+
+class NativeMediaWindow:
+    """Legacy single-window API used by the Sonu media players."""
+
+    def __init__(self):
+        self._mgr = get_window_manager()
+        self.last_error = ""
+
+    def show(
+        self,
+        url: str,
+        title: str = "Sonu AI Player",
+        width: int = 900,
+        height: int = 560,
+        timeout: float = 20.0,
+    ) -> tuple[bool, str]:
+        ok, err = self._mgr.open_window(
+            PLAYER_WINDOW, url, title=title, width=width, height=height,
+            hidden=False, timeout=timeout,
+        )
+        self.last_error = err
+        return ok, err
+
+    def evaluate(self, script: str) -> bool:
+        ok, _res = self._mgr.evaluate(PLAYER_WINDOW, script)
+        return bool(ok)
+
+    def close(self) -> bool:
+        return self._mgr.close_window(PLAYER_WINDOW)
+
     def is_open(self) -> bool:
-        return self._win is not None and not self._closed.is_set()
+        return self._mgr.is_open(PLAYER_WINDOW)
+
+
+_INSTANCE: NativeMediaWindow | None = None
 
 
 def get_native_window() -> NativeMediaWindow:
     global _INSTANCE
     if _INSTANCE is None:
-        with _LOCK:
+        with _MANAGER_LOCK:
             if _INSTANCE is None:
                 _INSTANCE = NativeMediaWindow()
     return _INSTANCE

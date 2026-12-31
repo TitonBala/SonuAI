@@ -699,6 +699,18 @@ def _scroll_active_os_window(
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
+def _is_dedicated_app_url(url: str) -> bool:
+    """True when `url` belongs to one of Sonu's dedicated native apps."""
+    try:
+        import connected_apps as _ca
+
+        low = (url or "").strip().lower()
+        return any(spec.get("host") and spec["host"] in low
+                   for spec in _ca.DEDICATED_APPS.values())
+    except Exception:
+        return False
+
+
 def browser_control(
     parameters:     dict,
     response=None,
@@ -869,7 +881,7 @@ def browser_control(
             import connected_apps as _ca
             res = _ca.open_in_chrome_or_default(s_url)
             return f"Searched '{q}' in {res.get('browser', 'browser')}." if res.get("ok") else f"Browser error: {res.get('error')}"
-        return "Browser DOM automation requires Playwright or Connected Apps Chrome."
+        return "Browser DOM automation requires Playwright or Connected Apps."
 
     _ensure_started()
 
@@ -895,6 +907,20 @@ def browser_control(
                           "YouTube browser. Call youtube_video "
                           "(action=play, query=...) instead of "
                           "browser_control.")
+            elif _is_dedicated_app_url(_url):
+                # Routing rule (user directive): Sonu's apps (WhatsApp,
+                # Telegram, Facebook, Messenger, Instagram, Gmail, Google
+                # Home, LinkedIn, X, Discord) ALWAYS open in Sonu's own
+                # native app windows — never in Chrome/Playwright.
+                import connected_apps as _ca
+
+                _full = _url if _u.startswith(("http://", "https://")) else f"https://{_url}"
+                _res = _ca.open_in_chrome_or_default(_full)
+                result = (
+                    f"Opened in Sonu app window: {_full}"
+                    if _res.get("ok")
+                    else f"App window error: {_res.get('error')}"
+                )
             else:
                 result = _bt.run(_bt._go_to(_url, incognito=incognito))
 

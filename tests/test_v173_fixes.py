@@ -114,7 +114,7 @@ class UniversalMessagingAndAppControlV173Test(unittest.TestCase):
                 self.assertIn("Sent to মিলন মামা", out)
                 self.assertIn("Sent to Subroto Mama", out)
 
-    def test_read_messages_and_zero_config_gmail_cdp_fallback(self):
+    def test_read_messages_and_zero_config_gmail_native_fallback(self):
         import connected_apps as ca
         from actions import gmail as gm
         from actions import send_message as sm
@@ -123,11 +123,9 @@ class UniversalMessagingAndAppControlV173Test(unittest.TestCase):
             res = sm.send_message({"action": "read", "platform": "whatsapp", "receiver": "Milan Mama"})
             self.assertIn("কেমন আছো?", res)
 
-        # Gmail falls through to signed-in Chrome CDP when App Password & OAuth are absent
+        # Gmail falls through to Sonu's native Gmail app window when App Password & OAuth are absent
         with mock.patch.object(gm, "_load_config", return_value={}), \
-             mock.patch("connected_apps._get_live_cdp_port", return_value=9222), \
-             mock.patch("connected_apps.preferred_browser_label", return_value=("Google Chrome", "/usr/bin/google-chrome")), \
-             mock.patch("connected_apps.gmail_cdp_action", return_value="Gmail Inbox (2 emails): 1. boss@company.com — Project Update"):
+             mock.patch("connected_apps.gmail_native_action", return_value="Gmail Inbox (2 emails): 1. boss@company.com — Project Update"):
             g_res = gm.gmail_action({"action": "read", "limit": 5})
             self.assertIn("Gmail Inbox", g_res)
 

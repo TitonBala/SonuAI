@@ -58,12 +58,42 @@ class OfflineVoiceManager:
 
     # -- ear -------------------------------------------------------------
     def ear_available(self, lang: str = "bn") -> bool:
+        code = normalize_lang(lang)
+        cache = getattr(self, "_ear_cache", None)
+        if cache is None:
+            cache = self._ear_cache = {}
+        if code in cache:
+            return cache[code]
         try:
             from . import tinyasr_bridge
 
-            return tinyasr_bridge.available(normalize_lang(lang))
+            cache[code] = bool(tinyasr_bridge.available(code))
         except Exception:
-            return False
+            cache[code] = False
+        return cache[code]
+
+    def status(self) -> dict:
+        """Offline voice capability snapshot (cheap asset checks only).
+
+        ``ears_wired`` is False today: the tinyasr bridge exists, but the
+        microphone listen path does not feed it yet --- hearing still runs
+        through the Live session. Reported honestly so status surfaces
+        never claim offline hearing that is not happening.
+        """
+        try:
+            mouth = self.available_speak_languages()
+        except Exception:
+            mouth = {}
+        ears_ready = False
+        try:
+            ears_ready = bool(self.ear_available("bn") or self.ear_available("en"))
+        except Exception:
+            ears_ready = False
+        return {
+            "mouth": mouth,
+            "ears_model_ready": ears_ready,
+            "ears_wired": False,
+        }
 
     def hear(self, samples, lang: str = "bn") -> str | None:
         """Transcribe mono 16 kHz samples (float32/int16) offline."""
@@ -73,6 +103,18 @@ class OfflineVoiceManager:
             return tinyasr_bridge.transcribe(samples, normalize_lang(lang))
         except Exception:
             return None
+
+
+def offline_voice_summary() -> str:
+    """One-line offline-voice capability summary for logs/status surfaces."""
+    try:
+        mouth = get_offline_voice_manager().available_speak_languages()
+    except Exception:
+        return "Offline voice unavailable"
+    langs = [str(k).upper() for k, v in (mouth or {}).items() if v]
+    if langs:
+        return "Offline voice ready (" + "/".join(langs) + " mouth)"
+    return "Offline voice not ready"
 
 
 def get_offline_voice_manager() -> OfflineVoiceManager:

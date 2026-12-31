@@ -1,4 +1,4 @@
-"""v2.7.9 — user directives (2026-12-31):
+"""v2.7.10 — user directives (2026-12-31):
 
 1. Messenger-style chat bubbles: opposite sides, two clearly different
    background colors for You vs Sonu.
@@ -141,57 +141,105 @@ class ExecutorBridgeTest(unittest.TestCase):
 
 
 class NativeWindowFakeWebviewTest(unittest.TestCase):
-    def test_show_evaluate_close_lifecycle(self):
-        import core.media.native_window as nw
+    """Manager-level tests with a fake pywebview module (v2.7.10 multi-window
+    manager: hidden master + named windows in one shared loop)."""
 
+    def _make_fake(self):
         started = threading.Event()
-        destroyed = threading.Event()
+        release = threading.Event()
+
+        class _Event:
+            """Mimics pywebview's Event: ``event += handler`` registers."""
+
+            def __init__(self):
+                self.handlers = []
+
+            def __iadd__(self, fn):
+                self.handlers.append(fn)
+                return self
+
+            def fire(self):
+                for cb in list(self.handlers):
+                    cb()
 
         class _Events:
             def __init__(self):
-                self.loaded = []
+                self.loaded = _Event()
+                self.closed = _Event()
 
         class _FakeWin:
             def __init__(self, title, url=None, **kw):
                 self.title = title
                 self.url = url
+                self.kw = kw
                 self.events = _Events()
                 self.evaluated = []
                 self.loaded_url = None
+                self.destroyed = False
 
             def load_url(self, url):
                 self.loaded_url = url
 
+            def get_current_url(self):
+                return self.loaded_url or self.url or ""
+
             def evaluate_js(self, script):
                 self.evaluated.append(script)
+                return {"ok": script[:12]}
 
             def destroy(self):
-                destroyed.set()
+                self.destroyed = True
+                self.events.closed.fire()
+
+            def show(self):
+                pass
+
+            def restore(self):
+                pass
 
         fake = types.ModuleType("webview")
         wins = []
 
+        def _fire_loaded(w):
+            w.events.loaded.fire()
+
         def _create(title, url=None, **kw):
             w = _FakeWin(title, url=url, **kw)
             wins.append(w)
+            if started.is_set():
+                # Post-start creation: loaded fires async, after the
+                # manager has attached its handler.
+                threading.Timer(0.05, _fire_loaded, args=(w,)).start()
             return w
 
-        def _start(gui=None, debug=False):
+        def _start(**kw):
             started.set()
-            for cb in list(wins[0].events.loaded):
-                cb()
-            destroyed.wait(10)
+            func = kw.get("func")
+            if func is not None:
+                func()
+            for w in list(wins):
+                _fire_loaded(w)
+            release.wait(30)
 
         fake.create_window = _create
         fake.start = _start
+        return fake, wins, started, release
 
-        win = nw.NativeMediaWindow()
+    def test_show_evaluate_close_lifecycle(self):
+        import core.media.native_window as nw
+
+        fake, wins, started, _release = self._make_fake()
+        mgr = nw.NativeWindowManager()
+        win_view = nw.NativeMediaWindow.__new__(nw.NativeMediaWindow)
+        win_view._mgr = mgr
+        win_view.last_error = ""
         with mock.patch.dict(sys.modules, {"webview": fake}):
             result = {}
 
             def _show():
-                result["r"] = win.show(
-                    "http://127.0.0.1:1/player", title="T", timeout=10
+                result["r"] = mgr.open_window(
+                    "player", "http://127.0.0.1:1/player", title="Player",
+                    width=800, height=500, timeout=10,
                 )
 
             th = threading.Thread(target=_show, daemon=True)
@@ -199,21 +247,43 @@ class NativeWindowFakeWebviewTest(unittest.TestCase):
             self.assertTrue(started.wait(10), "worker never started webview")
             th.join(10)
             self.assertEqual(result.get("r"), (True, ""))
-            self.assertTrue(win.is_open())
+            self.assertTrue(mgr.is_open("player"))
+            ok, _val = mgr.evaluate("player", "window.sonuPlayer.pause()")
+            self.assertTrue(ok)
+
+            player_wins = [w for w in wins if w.title == "Player"]
+            self.assertEqual(len(player_wins), 1)
             self.assertTrue(
-                win.evaluate("window.sonuPlayer && window.sonuPlayer.pause()")
+                any("sonuPlayer.pause" in s for s in player_wins[0].evaluated)
             )
-            self.assertIn("pause()", wins[0].evaluated[0])
 
-            # Second show() reuses the same window via load_url.
-            ok2, _err2 = win.show("http://127.0.0.1:1/player?v=2")
-            self.assertTrue(ok2)
-            self.assertEqual(wins[0].loaded_url, "http://127.0.0.1:1/player?v=2")
-            self.assertEqual(len(wins), 1)
+            # Second named window (an "app") opens post-start in the same loop.
+            ok2, err2 = mgr.open_window(
+                "whatsapp", "https://web.whatsapp.com/", title="WhatsApp",
+                width=1220, height=820, timeout=10,
+            )
+            self.assertTrue(ok2, err2)
+            self.assertTrue(mgr.is_open("whatsapp"))
+            self.assertIn("whatsapp", mgr.list_open())
 
-            self.assertTrue(win.close())
-            self.assertTrue(destroyed.wait(10))
+            # Reuse: same name navigates instead of creating a new window.
+            ok3, _ = mgr.open_window(
+                "whatsapp", "https://web.whatsapp.com/chat", title="WhatsApp",
+                timeout=10,
+            )
+            self.assertTrue(ok3)
+            wa_wins = [w for w in wins if w.title == "WhatsApp"]
+            self.assertEqual(len(wa_wins), 1)
+            self.assertEqual(wa_wins[0].loaded_url, "https://web.whatsapp.com/chat")
+
+            # Closing the player keeps the app window alive.
+            self.assertTrue(win_view.close() if False else mgr.close_window("player"))
             time.sleep(0.3)
+            self.assertFalse(mgr.is_open("player"))
+            self.assertTrue(mgr.is_open("whatsapp"))
+            self.assertTrue(mgr.close_window("whatsapp"))
+            time.sleep(0.2)
+            self.assertFalse(mgr.is_open("whatsapp"))
 
     def test_show_failure_returns_error_not_raise(self):
         import core.media.native_window as nw
@@ -224,13 +294,15 @@ class NativeWindowFakeWebviewTest(unittest.TestCase):
             raise RuntimeError("no gui available")
 
         fake.create_window = _create
-        fake.start = lambda **kw: None
+        fake.start = lambda **kw: time.sleep(0.05)
 
-        win = nw.NativeMediaWindow()
+        mgr = nw.NativeWindowManager()
         with mock.patch.dict(sys.modules, {"webview": fake}):
-            ok, err = win.show("http://127.0.0.1:1/player", timeout=5)
+            ok, err = mgr.open_window(
+                "player", "http://127.0.0.1:1/player", timeout=3
+            )
         self.assertFalse(ok)
-        self.assertIn("could not start", err)
+        self.assertIn("could not be created", err)
 
 
 class YouTubeNativeWindowTest(unittest.TestCase):

@@ -144,6 +144,32 @@ def _top_processes(n: int = 5) -> str:
         return "unavailable"
 
 
+def _voice_line() -> str:
+    """Offline voice engine capability (mouth + ears), honestly worded."""
+    try:
+        from core.voice.voice_manager import get_offline_voice_manager
+
+        st = get_offline_voice_manager().status()
+        mouth = [str(k).upper() for k, v in (st.get("mouth") or {}).items() if v]
+    except Exception:
+        return "Offline voice engine: unavailable"
+    parts = []
+    if mouth:
+        parts.append(
+            "Offline voice (mouth) ready for " + "/".join(mouth)
+            + " — Sonu speaks with it automatically whenever the Live voice connection is down"
+        )
+    else:
+        parts.append("Offline voice (mouth) is not ready/bundled")
+    if st.get("ears_wired"):
+        parts.append("offline hearing is active")
+    elif st.get("ears_model_ready"):
+        parts.append("offline hearing model bundled but not active yet (hearing currently runs online via Live)")
+    else:
+        parts.append("hearing runs online via Live")
+    return "; ".join(parts)
+
+
 def system_status(
     parameters: dict,
     response=None,
@@ -171,11 +197,13 @@ def system_status(
         return f"Top processes: {_top_processes()}."
     if "uptime" in focus or "on since" in focus or "how long" in focus:
         return f"System uptime: {_boot_time()}."
+    if "voice" in focus or "offline" in focus or "speak" in focus or "tts" in focus or "asr" in focus:
+        return f"Voice engine: {_voice_line()}."
 
     report = (
         f"System status, sir. Battery: {_battery()}. "
         f"CPU: {_cpu()}. Memory: {_memory()}. "
         f"Disk: {_disk()}. Network: {_network()}. "
-        f"Uptime: {_boot_time()}. Top processes: {_top_processes()}."
+        f"Uptime: {_boot_time()}. Voice: {_voice_line()}. Top processes: {_top_processes()}."
     )
     return report

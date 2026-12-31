@@ -181,7 +181,7 @@ def gmail_action(
     player=None,
     session_memory=None,
 ) -> str:
-    """Gmail operations: send | read | unread | search (supports OAuth, IMAP/SMTP, AND zero-config Chrome CDP!)"""
+    """Gmail operations: send | read | unread | search (supports OAuth, IMAP/SMTP, AND zero-config Sonu native Gmail app!)"""
     params = parameters or {}
     action = str(params.get("action", "send")).lower().strip()
     to = str(params.get("to") or params.get("receiver") or params.get("recipient") or "").strip()
@@ -261,23 +261,22 @@ def gmail_action(
         except Exception as e:
             print(f"[gmail] IMAP/SMTP notice, trying Chrome CDP Gmail: {e}")
 
-    # 3. Zero-config Signed-In Google Chrome CDP Gmail Engine!
+    # 3. Zero-config Gmail in Sonu's own native Gmail app window!
     try:
-        from connected_apps import gmail_cdp_action, _get_live_cdp_port, preferred_browser_label
-        b_lbl, b_exe = preferred_browser_label()
-        if _get_live_cdp_port() > 0 or b_exe:
-            cdp_res = gmail_cdp_action(
-                action=action,
-                to=to,
-                subject=subject,
-                body=body,
-                query=query or (to if action == "search" else ""),
-                limit=limit,
-            )
-            if cdp_res and not cdp_res.startswith("Could not connect to Chrome/Edge"):
-                return cdp_res
-    except Exception as _cdp_err:
-        print(f"[gmail] CDP Gmail notice: {_cdp_err}")
+        from connected_apps import gmail_native_action
+
+        native_res = gmail_native_action(
+            action=action,
+            to=to,
+            subject=subject,
+            body=body,
+            query=query or (to if action == "search" else ""),
+            limit=limit,
+        )
+        if native_res and not native_res.startswith("Could not connect to the Sonu Gmail app"):
+            return native_res
+    except Exception as _native_err:
+        print(f"[gmail] Native Gmail notice: {_native_err}")
 
     if err:
         return err
