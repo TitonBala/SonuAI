@@ -704,9 +704,7 @@ def _is_dedicated_app_url(url: str) -> bool:
     try:
         import connected_apps as _ca
 
-        low = (url or "").strip().lower()
-        return any(spec.get("host") and spec["host"] in low
-                   for spec in _ca.DEDICATED_APPS.values())
+        return _ca._native_window_name_for_url(url or "") in _ca.DEDICATED_APPS
     except Exception:
         return False
 

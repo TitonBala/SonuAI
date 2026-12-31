@@ -14,9 +14,8 @@ Tkinter without breaking any existing UI workflows or automated tests:
      and instant bidirectional controls (Mute, Stop Speech, PC Agent ON/OFF,
      Companion Switch, Open Projects, Open Settings).
 3. Native Host Window:
-   - Uses `pywebview` (Microsoft Edge WebView2 native Windows GPU control) when
-     installed in Python, OR launches an isolated GPU-accelerated Edge / Chrome
-     App window (`--app=... --enable-gpu-rasterization --enable-zero-copy`).
+   - Opens in Sonu's OWN native window (pywebview + WebView2 via
+     ``core.media.native_window``) — never Chrome/Edge (user directive).
 """
 from __future__ import annotations
 
@@ -469,35 +468,9 @@ def _encode_face_uri(path_str: str) -> str:
     return ""
 
 
-import webbrowser
-
-
-def _discover_app_browser() -> tuple[str | None, str]:
-    """Locate Chrome or Edge for chromeless `--app` GPU Studio window."""
-    try:
-        import connected_apps as _ca
-        exe = _ca.find_chrome_exe()
-        if exe:
-            return str(exe), "Chrome App"
-    except Exception:
-        pass
-    pf = os.environ.get("ProgramFiles") or r"C:\Program Files"
-    pf86 = os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)"
-    for cand, lbl in (
-        (os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"), "Edge App"),
-        (os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"), "Edge App"),
-        (shutil.which("msedge"), "Edge App"),
-        (shutil.which("google-chrome"), "Chrome App"),
-        (shutil.which("chromium"), "Chromium App"),
-    ):
-        if cand and Path(cand).exists():
-            return str(cand), lbl
-    return None, "Default Browser"
-
-
 class GPUStudioEngine:
-    """Manages the localhost 60–120 FPS GPU Studio server and native WebView2 /
-    Chromium `--app` window bridged live to `SonuAIUI`."""
+    """Manages the localhost 60–120 FPS GPU Studio server and Sonu's native
+    studio window (pywebview/WebView2) bridged live to `SonuAIUI`."""
 
     def __init__(self, ui: Any):
         self.ui = ui
@@ -690,58 +663,50 @@ class GPUStudioEngine:
         return self.port
 
     def launch_window(self) -> tuple[bool, str]:
-        """Open the GPU-Accelerated Studio in WebView2 / Edge / Chrome `--app`."""
+        """Open the GPU-Accelerated Studio in Sonu's own native window."""
         res = self.launch()
         return bool(res.get("ok")), str(res.get("engine") or res.get("error") or "")
 
     def launch(self) -> dict:
-        """Start the GPU Studio server and launch a hardware-matched `--app` window
-        (or default browser fallback)."""
+        """Start the GPU Studio server and open it in Sonu's OWN native
+        window (pywebview/WebView2 via the shared window manager) — never
+        Chrome/Edge or the default browser (user directive, v2.8.0)."""
         url = self.ensure_server()
         try:
-            from core.device.hardware import browser_gpu_flags, mode_label
-            g_flags = browser_gpu_flags()
+            from core.device.hardware import mode_label
+
             hw_lbl = mode_label()
         except Exception:
-            g_flags = ["--enable-gpu-rasterization", "--enable-zero-copy", "--ignore-gpu-blocklist"]
             hw_lbl = "GPU"
 
         if self._proc is not None and self._proc.poll() is None:
             return {"ok": True, "url": url, "port": self.port, "engine": f"Active · {hw_lbl}"}
 
-        exe, label = _discover_app_browser()
-        if exe:
-            from core.storage.paths import get_user_data_dir
-            prof_dir = str(get_user_data_dir("gpu_studio_profile", create=True))
-            args = [
-                exe,
-                f"--app={url}",
-                f"--user-data-dir={prof_dir}",
-                "--window-size=1060,680",
-                "--no-first-run",
-                "--no-default-browser-check",
-                *g_flags,
-            ]
-            try:
-                self._proc = subprocess.Popen(
-                    args,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                return {"ok": True, "url": url, "port": self.port, "engine": f"{label} · {hw_lbl}"}
-            except Exception as e:
-                return {"ok": False, "url": url, "port": self.port, "error": str(e)}
-
         try:
-            webbrowser.open(url)
-            return {"ok": True, "url": url, "port": self.port, "engine": f"Browser · {hw_lbl}"}
+            from core.media.native_window import get_window_manager
+
+            ok, err = get_window_manager().open_window(
+                "gpu_studio", url, title="Sonu GPU Studio",
+                width=1060, height=680, timeout=20,
+            )
         except Exception as e:
-            return {"ok": False, "url": url, "port": self.port, "error": str(e)}
+            ok, err = False, str(e)
+        if ok:
+            return {"ok": True, "url": url, "port": self.port,
+                    "engine": f"Sonu Native App · {hw_lbl}"}
+        return {"ok": False, "url": url, "port": self.port,
+                "error": err or "Native studio window could not be opened"}
 
     def stop(self) -> None:
         self.shutdown()
 
     def shutdown(self) -> None:
+        try:
+            from core.media.native_window import get_window_manager
+
+            get_window_manager().close_window("gpu_studio")
+        except Exception:
+            pass
         proc = self._proc
         self._proc = None
         if proc is not None and proc.poll() is None:

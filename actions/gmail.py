@@ -259,7 +259,7 @@ def gmail_action(
         except smtplib.SMTPAuthenticationError:
             pass
         except Exception as e:
-            print(f"[gmail] IMAP/SMTP notice, trying Chrome CDP Gmail: {e}")
+            print(f"[gmail] IMAP/SMTP notice, trying native Gmail app window: {e}")
 
     # 3. Zero-config Gmail in Sonu's own native Gmail app window!
     try:

@@ -1294,7 +1294,11 @@ class SonuAIUI:
             from core.studio.mcp_manager import get_mcp_manager
             mgr = get_mcp_manager()
         except Exception as exc:
-            messagebox.showerror("MCP unavailable", f"{type(exc).__name__}: {exc}", parent=parent)
+            try:
+                from tkinter import messagebox
+                messagebox.showerror("MCP unavailable", f"{type(exc).__name__}: {exc}", parent=parent)
+            except Exception:
+                pass
             return
         win = tk.Toplevel(parent)
         win.title("MCP Servers — Project Studio")
@@ -3019,8 +3023,9 @@ class SonuAIUI:
                     if not _vs.is_running and self._preview_label is not None:
                         self._safe_ui(lambda: self._preview_label and self._preview_label.configure(text=msg))
             except Exception as exc:
+                _cam_err = f"Camera error: {exc}"
                 self._safe_ui(lambda: self._preview_label and self._preview_label.configure(
-                    text=f"Camera error: {exc}"))
+                    text=_cam_err))
 
         threading.Thread(target=_ensure_cam, daemon=True, name="SonuPreviewCamInit").start()
 
@@ -6313,7 +6318,7 @@ class SonuAIUI:
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=3,
         ).pack(side="left", padx=(6, 0))
 
-        # ── RIGHT CARD 1: WhatsApp Connect (QR Code · Browser Login Only) ──
+        # ── RIGHT CARD 1: WhatsApp Connect (QR Code · Sonu App Login Only) ──
         wa_info = apps_map.get("whatsapp", {})
         wa_conn = bool(wa_info.get("connected"))
         wa_phone = str(wa_info.get("phone") or "").strip().lstrip("+")
@@ -6337,7 +6342,7 @@ class SonuAIUI:
 
         tk.Label(
             c_wa,
-            text="Connect WhatsApp via Live QR Code scan or direct Browser Login:",
+            text="Connect WhatsApp via Live QR Code scan or direct Sonu App Login:",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 6))
@@ -6352,7 +6357,7 @@ class SonuAIUI:
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
         ).pack(side="left")
         tk.Button(
-            wa_btn_row, text="\U0001f310 Browser Login",
+            wa_btn_row, text="\U0001f310 Sonu App Login",
             command=lambda: _ca and (_ca.whatsapp_open_browser(), _set_app_feedback(f"\u2713 Opened WhatsApp Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
             bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
             activeforeground="#120b14", relief="flat", borderwidth=0,
@@ -6366,7 +6371,7 @@ class SonuAIUI:
                 font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=4,
             ).pack(side="right")
 
-        # ── RIGHT CARD 2: Telegram Connect (Directly Below WhatsApp — QR Code · Browser Login) ──
+        # ── RIGHT CARD 2: Telegram Connect (Directly Below WhatsApp — QR Code · Sonu App Login) ──
         tg_info = apps_map.get("telegram", {})
         tg_conn = bool(tg_info.get("connected"))
 
@@ -6389,7 +6394,7 @@ class SonuAIUI:
 
         tk.Label(
             c_tg,
-            text="Connect Telegram via Live QR Code scan or direct Browser Login:",
+            text="Connect Telegram via Live QR Code scan or direct Sonu App Login:",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 6))
@@ -6404,7 +6409,7 @@ class SonuAIUI:
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
         ).pack(side="left")
         tk.Button(
-            tg_btn_row, text="\U0001f310 Browser Login",
+            tg_btn_row, text="\U0001f310 Sonu App Login",
             command=lambda: _ca and (_ca.telegram_open_browser(), _set_app_feedback(f"\u2713 Opened Telegram Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
             bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
             activeforeground="#120b14", relief="flat", borderwidth=0,
@@ -6670,7 +6675,7 @@ class SonuAIUI:
 
     def _open_whatsapp_qr_modal(self):
         """Live WhatsApp QR pairing modal: renders the QR code streamed from
-        Sonu's own WhatsApp app window, with one-click Browser Login fallback."""
+        Sonu's own WhatsApp app window, with one-click Sonu App Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_whatsapp_qr_modal)
             return
@@ -6788,7 +6793,7 @@ class SonuAIUI:
 
     def _open_telegram_qr_modal(self):
         """Live Telegram QR pairing modal: streams the QR code from Sonu's own
-        Telegram app window, with one-click Browser Login fallback."""
+        Telegram app window, with one-click Sonu App Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_telegram_qr_modal)
             return

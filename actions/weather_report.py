@@ -1,6 +1,5 @@
 # actions/weather_report.py
 
-import webbrowser
 from urllib.parse import quote_plus
 
 
@@ -33,9 +32,14 @@ def weather_action(
     url = f"https://www.google.com/search?q={encoded_query}"
 
     try:
-        webbrowser.open(url)
+        # Sonu's own native window — never the system browser (v2.8.0).
+        import connected_apps as _ca
+
+        res = _ca.open_in_chrome_or_default(url)
+        if not res.get("ok"):
+            raise RuntimeError(res.get("error") or "native window unavailable")
     except Exception:
-        msg = "Sir, I couldn't open the browser for the weather report."
+        msg = "Sir, I couldn't open Sonu's weather window."
         _speak_and_log(msg, player)
         return msg
 

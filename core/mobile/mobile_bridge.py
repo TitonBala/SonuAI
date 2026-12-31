@@ -19,8 +19,10 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import struct
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse

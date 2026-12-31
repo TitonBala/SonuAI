@@ -729,17 +729,16 @@ def clean_temp_and_junk() -> str:
                     removed_files += 1
                     freed_bytes += sz
                 elif entry.is_dir(follow_symlinks=False):
-                    dir_sz = 0
-                    for root_w, _, files_w in os.walk(ep):
-                        for fn in files_w:
-                            try:
-                                dir_sz += os.path.getsize(os.path.join(root_w, fn))
-                            except Exception:
-                                pass
-                    shutil.rmtree(ep, ignore_errors=True)
-                    if not os.path.exists(ep):
+                    # NEVER recursively delete other apps' temp directories:
+                    # shared temp roots (%TEMP%, /tmp) hold active app data,
+                    # editor state, and test basetemps. Only prune EMPTY
+                    # stale dirs (v2.8.0 CI fix: rmtree here deleted pytest's
+                    # basetemp mid-suite → 126 setup errors).
+                    try:
+                        os.rmdir(ep)  # fails harmlessly when non-empty
                         removed_files += 1
-                        freed_bytes += dir_sz
+                    except OSError:
+                        pass
             except Exception:
                 continue
 

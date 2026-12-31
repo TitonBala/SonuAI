@@ -1,4 +1,4 @@
-"""v2.7.10 — user directives (2026-12-31/2027-01-01):
+"""v2.8.0 — user directives (2026-12-31/2027-01-01):
 
 1. Every apps-section app (WhatsApp, Telegram, Facebook, Messenger,
    Instagram, Gmail, Google Home, LinkedIn, X, Discord) runs in Sonu's OWN
@@ -40,6 +40,29 @@ class NativeWindowNamingTest(unittest.TestCase):
         }
         for url, expected in cases.items():
             self.assertEqual(ca._native_window_name_for_url(url), expected, url)
+
+    def test_lookalike_hosts_do_not_match_dedicated_apps(self):
+        # Regression (v2.8.0 audit): raw substring host matching routed
+        # phoenix.com into the X/Twitter window and notfacebook.com into
+        # the Facebook window. Matching must respect domain boundaries.
+        import connected_apps as ca
+
+        self.assertEqual(
+            ca._native_window_name_for_url("https://phoenix.com/"),
+            "web_phoenix_com",
+        )
+        self.assertEqual(
+            ca._native_window_name_for_url("https://notfacebook.com/"),
+            "web_notfacebook_com",
+        )
+        self.assertEqual(ca.resolve_connected_app_page_label("https://phoenix.com/"), "Phoenix")
+        # Subdomains of real app hosts still match.
+        self.assertEqual(
+            ca._native_window_name_for_url("https://m.facebook.com/"), "facebook"
+        )
+        self.assertEqual(
+            ca._native_window_name_for_url("https://www.x.com/home"), "twitter"
+        )
 
     def test_generic_host_gets_web_window_name(self):
         import connected_apps as ca
@@ -325,6 +348,10 @@ class NoChromeInAppsSourceTest(unittest.TestCase):
         self.assertTrue(_is_dedicated_app_url("https://mail.google.com/mail/u/0/"))
         self.assertFalse(_is_dedicated_app_url("https://example.com/"))
         self.assertFalse(_is_dedicated_app_url("https://www.youtube.com/watch?v=x"))
+        # Lookalike domains are NOT dedicated apps (boundary matching).
+        self.assertFalse(_is_dedicated_app_url("https://phoenix.com/"))
+        self.assertFalse(_is_dedicated_app_url("https://notfacebook.com/"))
+        self.assertTrue(_is_dedicated_app_url("https://www.x.com/home"))
 
 
 # ── verify_live_sessions on native windows ─────────────────────────────

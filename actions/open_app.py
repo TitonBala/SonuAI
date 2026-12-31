@@ -518,7 +518,7 @@ def open_app(
 
         return (
             f"Verified Check: '{app_name}' is not installed as a desktop application on this PC "
-            "(refused to open a random/wrong app). Ask me to open its website in Chrome if you want the web version."
+            "(refused to open a random/wrong app). Ask me to open its website in Sonu's own app window if you want the web version."
         )
     except Exception as e:
         print(f"[open_app] ❌ {e}")

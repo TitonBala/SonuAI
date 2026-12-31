@@ -40,7 +40,7 @@ from core.security import keyring, prompt_guard
 
 
 def test_v192_version_and_zero_offline_tts():
-    assert main.APP_VERSION == "2.7.10"
+    assert main.APP_VERSION == "2.8.0"
     media_src = (Path(__file__).resolve().parent.parent / "core" / "studio" / "media_apk_engine.py").read_text("utf-8")
     tg_src = (Path(__file__).resolve().parent.parent / "telegram_bot.py").read_text("utf-8")
     assert "import pyttsx3" not in media_src

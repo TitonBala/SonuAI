@@ -10,6 +10,7 @@ filtering onto the exact surface background color for razor-sharp edges.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Dict, Tuple
 
 try:
@@ -234,16 +235,16 @@ def _draw_vector_glyph(draw: "ImageDraw.ImageDraw", glyph: str, W: int, color: T
             radius=int(round(cap_w)), fill=color,
         )
         cr = W * 0.25
-        draw.arc([cx - cr, W * 0.27, cx + cr, W * 0.73], start=0, end=180, fill=color, width=stroke)
-        draw.line([(cx, W * 0.73), (cx, W * 0.86)], fill=color, width=stroke)
-        draw.line([(cx - W * 0.16, W * 0.86), (cx + W * 0.16, W * 0.86)], fill=color, width=stroke)
+        draw.arc([cx - cr, W * 0.27, cx + cr, W * 0.73], start=0, end=180, fill=color, width=sw)
+        draw.line([(cx, W * 0.73), (cx, W * 0.86)], fill=color, width=sw)
+        draw.line([(cx - W * 0.16, W * 0.86), (cx + W * 0.16, W * 0.86)], fill=color, width=sw)
         return True
 
     # 11. Smooth Role Badges for Conversation ("ai_badge", "user_badge", "sys_badge")
     if glyph == "ai_badge":
         r_bg = W * 0.44
         draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], fill=(236, 72, 153, 55))
-        draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], outline=color, width=max(6, stroke // 2))
+        draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], outline=color, width=max(6, sw // 2))
         def _st4(sx: float, sy: float, ro: float, ri: float):
             pts = []
             for k in range(8):
@@ -257,7 +258,7 @@ def _draw_vector_glyph(draw: "ImageDraw.ImageDraw", glyph: str, W: int, color: T
     if glyph == "user_badge":
         r_bg = W * 0.44
         draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], fill=(56, 189, 248, 45))
-        draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], outline=color, width=max(6, stroke // 2))
+        draw.ellipse([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg], outline=color, width=max(6, sw // 2))
         hr = W * 0.125
         draw.ellipse([cx - hr, cy - W * 0.21, cx + hr, cy + W * 0.04], fill=color)
         draw.pieslice([cx - W * 0.24, cy + W * 0.07, cx + W * 0.24, cy + W * 0.45],
@@ -268,7 +269,7 @@ def _draw_vector_glyph(draw: "ImageDraw.ImageDraw", glyph: str, W: int, color: T
         r_bg = W * 0.42
         draw.rounded_rectangle([cx - r_bg, cy - r_bg, cx + r_bg, cy + r_bg],
                                radius=int(round(W * 0.14)),
-                               fill=(216, 180, 254, 38), outline=color, width=max(6, stroke // 2))
+                               fill=(216, 180, 254, 38), outline=color, width=max(6, sw // 2))
         draw.ellipse([cx - W * 0.06, cy - W * 0.24, cx + W * 0.06, cy - W * 0.12], fill=color)
         draw.rounded_rectangle([cx - W * 0.055, cy - W * 0.04, cx + W * 0.055, cy + W * 0.24],
                                radius=int(round(W * 0.04)), fill=color)
