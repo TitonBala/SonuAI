@@ -82,8 +82,12 @@ def test_tiny_swara_tokenize_shape():
         )
     )
     eng._phonemizer = EspeakPhonemizer()
-    ids = eng._tokenize("আমি তোমাকে ভালোবাসি")
+    ids, stress = eng._tokenize("আমি তোমাকে ভালোবাসি")
     assert ids[0] == 1 and ids[-1] == 2  # bos/eos
+    # v2.9.3: REAL lexical stress (not the old all-zero feed that made
+    # Bengali speech flat/robotic) — parallel to ids, same length.
+    assert len(stress) == len(ids)
+    assert any(s > 0 for s in stress)
     assert len(ids) > 5
     valid = set(eng._vocab.values())
     assert all(i in valid for i in ids)

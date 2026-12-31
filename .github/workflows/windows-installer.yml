@@ -74,6 +74,37 @@ jobs:
               else { Write-Warning "hi piper config json not found next to onnx" }
             } else { $failed += "hi-piper-extract"; Write-Warning "ASSET-FAIL hi-piper-extract: no .onnx inside tar" }
           }
+          # English mouth: piper en_US-amy int8 voice (sherpa-onnx release)
+          Get-Asset "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium-int8.tar.bz2" "$env:RUNNER_TEMP\en.tar.bz2" "en-piper-tar"
+          if (Test-Path "$env:RUNNER_TEMP\en.tar.bz2") {
+            New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\en-extract" | Out-Null
+            tar -xf "$env:RUNNER_TEMP\en.tar.bz2" -C "$env:RUNNER_TEMP\en-extract"
+            $onnx = Get-ChildItem -Recurse "$env:RUNNER_TEMP\en-extract" -Filter "*.onnx" | Select-Object -First 1
+            if ($onnx) {
+              Copy-Item $onnx.FullName "assets\voice\en_US-amy-medium.onnx" -Force
+              Write-Host "ASSET-OK en-piper-onnx $([math]::Round($onnx.Length/1MB,1)) MB ($($onnx.Name))"
+              $cfg = "$($onnx.FullName).json"
+              if (Test-Path $cfg) { Copy-Item $cfg "assets\voice\en_US-amy-medium.onnx.json" -Force; Write-Host "ASSET-OK en-piper-json" }
+              else { Write-Warning "en piper config json not found next to onnx" }
+            } else { $failed += "en-piper-extract"; Write-Warning "ASSET-FAIL en-piper-extract: no .onnx inside tar" }
+          }
+          # Bengali mouth: piper bn_IN rasa_female (natural female voice).
+          # HF ships fp32 only — quantize to int8 here (onnxruntime is in
+          # requirements); fp32 is staged untouched if quantization fails.
+          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx" "$env:RUNNER_TEMP\bn-rasa-fp32.onnx" "bn-piper-onnx"
+          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx.json" "$env:RUNNER_TEMP\bn-rasa.json" "bn-piper-json"
+          if (Test-Path "$env:RUNNER_TEMP\bn-rasa-fp32.onnx") {
+            try {
+              python -c "from onnxruntime.quantization import quantize_dynamic, QuantType; quantize_dynamic(r'$env:RUNNER_TEMP\bn-rasa-fp32.onnx', r'assets\voice\bn_IN-rasa_female-medium-int8.onnx', weight_type=QuantType.QUInt8)"
+              if ($LASTEXITCODE -ne 0) { throw "quantize exit $LASTEXITCODE" }
+              if (Test-Path "$env:RUNNER_TEMP\bn-rasa.json") { Copy-Item "$env:RUNNER_TEMP\bn-rasa.json" "assets\voice\bn_IN-rasa_female-medium-int8.onnx.json" -Force }
+              Write-Host "ASSET-OK bn-piper-int8 (quantized from fp32)"
+            } catch {
+              Write-Warning "bn piper int8 quantization failed ($($_.Exception.Message)); staging fp32 voice instead"
+              Copy-Item "$env:RUNNER_TEMP\bn-rasa-fp32.onnx" "assets\voice\bn_IN-rasa_female-medium.onnx" -Force
+              if (Test-Path "$env:RUNNER_TEMP\bn-rasa.json") { Copy-Item "$env:RUNNER_TEMP\bn-rasa.json" "assets\voice\bn_IN-rasa_female-medium.onnx.json" -Force }
+            }
+          }
           # Bengali mouth: tiny-swara INT8 ONNX (Apache-2.0, BF/BM voices)
           Get-Asset "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" "assets\voice\tiny-swara-int8.onnx" "tiny-swara-bn"
           # Bengali ear: tinyasr bn model (Apache-2.0) - gunzip .tzf.gz to .tzf
@@ -88,20 +119,34 @@ jobs:
           # Silero VAD required by the tinyasr loader (repo default branch is master)
           Get-Asset "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx" "assets\voice\silero_vad.onnx" "silero-vad"
           Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
-          $mouth = (Test-Path "assets\voice\hi_IN-priyamvada-medium.onnx") -or (Test-Path "assets\voice\tiny-swara-int8.onnx")
+          $mouth = (Test-Path "assets\voice\hi_IN-priyamvada-medium.onnx") -or (Test-Path "assets\voice\bn_IN-rasa_female-medium-int8.onnx") -or (Test-Path "assets\voice\bn_IN-rasa_female-medium.onnx") -or (Test-Path "assets\voice\tiny-swara-int8.onnx")
           if (-not $mouth) { throw "All offline mouth assets failed: $($failed -join ', ')" }
           if ($failed.Count -gt 0) { Write-Warning "Some voice assets missing (offline engine degrades gracefully): $($failed -join ', ')" }
 
-      - name: Build tinyasr DLL (offline ear, best effort)
-        continue-on-error: true
+      - name: Build tinyasr DLL (offline ear)
         shell: pwsh
         run: |
           rustup default stable
           git clone --depth 1 https://github.com/dkaraush/tinyasr.git "$env:RUNNER_TEMP\tinyasr"
           Push-Location "$env:RUNNER_TEMP\tinyasr"
+          # Upstream Cargo.toml declares crate-type rlib+staticlib ONLY,
+          # so cargo never emits a .dll — previous builds silently copied
+          # a nonexistent tinyasr.dll (best-effort) and shipped a dead
+          # offline ear. Add cdylib so the C API actually links as a DLL.
+          (Get-Content Cargo.toml -Raw) -replace '"staticlib"', '"staticlib", "cdylib"' | Set-Content Cargo.toml
           cargo build --release --features c-api
+          if (!(Test-Path "target\release\tinyasr.dll")) { throw "tinyasr.dll was not produced by cargo build" }
           Copy-Item "target\release\tinyasr.dll" "$env:GITHUB_WORKSPACE\assets\voice\tinyasr.dll"
+          Write-Host "ASSET-OK tinyasr-dll $([math]::Round((Get-Item "$env:GITHUB_WORKSPACE\assets\voice\tinyasr.dll").Length/1MB,2)) MB"
           Pop-Location
+
+      - name: Verify offline voice assets (ear + mouth)
+        shell: pwsh
+        run: |
+          $required = @("assets\voice\tinyasr.dll", "assets\voice\bn.tzf", "assets\voice\silero_vad.onnx")
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) { throw "Offline ear assets missing: $($missing -join ', ') - refusing to ship a dead offline ear" }
+          Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
 
       - name: Build the onedir desktop application
         shell: pwsh
@@ -244,7 +289,7 @@ jobs:
             if ($tagCommit -ne $head) { throw "Release tag $tag already points to $tagCommit, not current main $head" }
           }
 
-      # Single canonical artifact (v2.9.2): exactly ONE exe upload per build —
+      # Single canonical artifact (v2.9.3): exactly ONE exe upload per build —
       # the duplicate legacy "SonuAI-Setup-offline-voice" upload was removed.
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

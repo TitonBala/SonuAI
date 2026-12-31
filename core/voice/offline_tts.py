@@ -152,6 +152,7 @@ class _TinySwaraEngine:
         self._session = None
         self._vocab: dict[str, int] | None = None
         self._vocab_keys: list[str] = []
+        self._lexicon: dict[str, str] = {}
         self._phonemizer = None
         self._tried = False
         self._lock = threading.Lock()
@@ -179,6 +180,12 @@ class _TinySwaraEngine:
                 )
                 vpath = Path(__file__).resolve().parent / "tiny_swara_vocab.json"
                 self._vocab = json.loads(vpath.read_text(encoding="utf-8"))
+                try:
+                    lpath = Path(__file__).resolve().parent / "tiny_swara_lexicon.json"
+                    if lpath.is_file():
+                        self._lexicon = json.loads(lpath.read_text(encoding="utf-8"))
+                except Exception:
+                    self._lexicon = {}
                 self._vocab_keys = sorted(
                     (k for k in self._vocab if k and not k.startswith("<")),
                     key=len,
@@ -206,46 +213,113 @@ class _TinySwaraEngine:
             return False
 
     # -- phonemization ---------------------------------------------------
-    def _tokenize(self, sentence: str) -> list[int]:
-        """espeak bn phonemes → tiny-swara token ids (BOS + tokens + EOS)."""
+    def _phoneme_chars(self, sentence: str):
+        """Flatten phonemizer output to [(char, stress)] with REAL lexical
+        stress. espeak emits \u02c8 (primary) / \u02cc (secondary) as
+        standalone entries right before the stressed phoneme; feeding the
+        model all-zero stress (the old behaviour) made Bengali speech flat
+        and robotic. Latin runs route through the bundled lexicon (known
+        English words get their Bengali spelling) or en-us phonemes,
+        mirroring the upstream reference frontend."""
+        phonemizer = self._phonemizer
+        lexicon = getattr(self, "_lexicon", {}) or {}
+        chars: list[tuple[str, int]] = []
+
+        def _emit(groups, lead_space=False):
+            pending = 0
+            flat = []
+            for group in groups or []:
+                for entry in group or []:
+                    flat.append(str(entry))
+            if lead_space and flat and flat[0] != " ":
+                chars.append((" ", 0))
+            for entry in flat:
+                if entry == "\u02c8":
+                    pending = 1
+                    continue
+                if entry == "\u02cc":
+                    pending = 2
+                    continue
+                # Marks may also be prefixed inside a multi-char entry.
+                buf = entry
+                lvl = pending
+                if "\u02c8" in buf:
+                    lvl = 1
+                    buf = buf.replace("\u02c8", "")
+                if "\u02cc" in buf:
+                    lvl = max(lvl, 2) if lvl else 2
+                    buf = buf.replace("\u02cc", "")
+                for ch in buf:
+                    chars.append((ch, lvl))
+                    lvl = 0  # stress belongs to the phoneme's first char
+                pending = 0
+
+        def _groups_for(text, voice):
+            try:
+                return phonemizer.phonemize(voice, text)
+            except Exception:
+                return []
+
+        latin_re = re.compile(r"[A-Za-z][A-Za-z']*")
+        pos = 0
+        for m in latin_re.finditer(sentence):
+            if m.start() > pos:
+                _emit(_groups_for(sentence[pos:m.start()], "bn"))
+            word = m.group(0)
+            bn_spelling = lexicon.get(word.casefold())
+            if bn_spelling:
+                _emit(_groups_for(bn_spelling, "bn"), lead_space=True)
+            else:
+                _emit(_groups_for(word, "en-us"), lead_space=True)
+            pos = m.end()
+        if pos < len(sentence):
+            _emit(_groups_for(sentence[pos:], "bn"))
+        # Collapse duplicate spaces.
+        out: list[tuple[str, int]] = []
+        for ch, st in chars:
+            if ch == " " and out and out[-1][0] == " ":
+                continue
+            out.append((ch, st))
+        return out
+
+    def _tokenize(self, sentence: str):
+        """espeak bn phonemes → (tiny-swara token ids, parallel stress ids)."""
         vocab = self._vocab or {}
-        try:
-            groups = self._phonemizer.phonemize("bn", sentence)
-        except Exception:
-            return []
-        phonemes: list[str] = []
-        for group in groups or []:
-            phonemes.extend(group)
-        cleaned = [p for p in phonemes if p not in _STRESS_MARKS]
-        joined = "".join(cleaned)
-        # Longest-match segmentation against the model vocab (multi-char
-        # tokens such as "kʰ"/"tʃʰ" merge naturally from split phonemes).
+        chars = self._phoneme_chars(sentence)
         keys = self._vocab_keys or sorted(
             (k for k in vocab if k and not k.startswith("<")), key=len, reverse=True
         )
+        max_key = max((len(k) for k in keys), default=1)
         ids: list[int] = [1]  # <bos>
+        stress: list[int] = [0]
         i = 0
-        while i < len(joined):
-            ch = joined[i]
+        while i < len(chars):
+            ch, st = chars[i]
             if ch == " ":
                 ids.append(3)  # <sp>
+                stress.append(0)
                 i += 1
                 continue
+            window = "".join(c for c, _s in chars[i:i + max_key])
             matched = None
             for k in keys:
-                if joined.startswith(k, i):
+                if window.startswith(k):
                     matched = k
                     break
             if matched is not None:
                 ids.append(int(vocab[matched]))
+                stress.append(max(s for _c, s in chars[i:i + len(matched)]))
                 i += len(matched)
             else:
                 ids.append(4)  # <unk>
+                stress.append(st)
                 i += 1
         ids.append(2)  # <eos>
+        stress.append(0)
         if len(ids) > 512:
-            ids = ids[:511] + [2]  # keep EOS last even when truncated
-        return ids
+            ids = ids[:511] + [2]
+            stress = stress[:511] + [0]
+        return ids, stress
 
     # -- synthesis --------------------------------------------------------
     def synthesize(self, text, params: dict, character_id: str = ""):
@@ -269,7 +343,7 @@ class _TinySwaraEngine:
             silence = np.zeros(int(self.SR * pause_s), dtype=np.float32)
             pieces: list[np.ndarray] = []
             for sent in sentences:
-                ids = self._tokenize(sent)
+                ids, stress_ids = self._tokenize(sent)
                 if len(ids) <= 2:
                     continue
                 feeds = {
@@ -277,7 +351,7 @@ class _TinySwaraEngine:
                         np.asarray([ids], dtype=np.int64)
                     ),
                     "stress": ort.OrtValue.ortvalue_from_numpy(
-                        np.zeros((1, len(ids)), dtype=np.int64)
+                        np.asarray([stress_ids], dtype=np.int64)
                     ),
                     "voice": ort.OrtValue.ortvalue_from_numpy(
                         np.asarray([voice_id], dtype=np.int64)
@@ -320,6 +394,12 @@ class OfflineTTS:
             "hi": _PiperEngine(
                 "hi", "hi_IN-priyamvada-medium.onnx", "*priyamvada*.onnx"
             ),
+            "bn": _PiperEngine(
+                "bn",
+                "bn_IN-rasa_female-medium-int8.onnx",
+                "bn_IN-rasa_female-medium.onnx",
+                "*rasa_female*.onnx",
+            ),
             "en": _PiperEngine("en", "en_US-amy-medium.onnx", "*amy*.onnx"),
         }
         self._swara = _TinySwaraEngine()
@@ -336,10 +416,14 @@ class OfflineTTS:
             return dict(cache)
         out: dict[str, bool] = {}
         try:
-            out["bn"] = self._swara.available()
+            # Bengali mouth: natural piper (rasa_female) preferred; the
+            # tiny-swara engine is the fallback voice.
+            out["bn"] = bool(self._piper["bn"].available() or self._swara.available())
         except Exception:
             out["bn"] = False
         for lang, eng in self._piper.items():
+            if lang == "bn":
+                continue  # already resolved above (piper OR tiny-swara)
             try:
                 out[lang] = eng.available()
             except Exception:
@@ -369,6 +453,19 @@ class OfflineTTS:
                 prof_name = "sulky"  # অভিমান: soft-sulk for girlfriend/sister
             params = _ep.profile_params(prof_name)
             if code == "bn":
+                # Natural piper female voice first (user directive: the
+                # offline voice must sound human, sweet and female);
+                # tiny-swara only when the piper voice is not bundled.
+                bn_eng = self._piper.get("bn")
+                if bn_eng is not None and bn_eng.available():
+                    bn_adj = dict(params)
+                    bn_adj["speed"] = float(bn_adj.get("speed", 1.0)) * float(
+                        _ep.CHARACTER_SPEED.get(cid, 1.0)
+                    )
+                    bn_pitch = float(_ep.CHARACTER_PITCH_PCT.get(cid, 0.0))
+                    res = bn_eng.synthesize(clean, bn_adj, bn_pitch)
+                    if res is not None:
+                        return res
                 return self._swara.synthesize(clean, params, cid)
             eng = self._piper.get(code)
             if eng is None:

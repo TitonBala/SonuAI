@@ -75,10 +75,11 @@ class OfflineVoiceManager:
     def status(self) -> dict:
         """Offline voice capability snapshot (cheap asset checks only).
 
-        ``ears_wired`` is False today: the tinyasr bridge exists, but the
-        microphone listen path does not feed it yet --- hearing still runs
-        through the Live session. Reported honestly so status surfaces
-        never claim offline hearing that is not happening.
+        ``ears_wired`` is True: while Live is down, ``_offline_mic_loop``
+        in main.py owns the microphone and feeds the tinyasr ear (plus
+        the ``_safe_put_mic`` tap whenever mic frames flow during a
+        session outage). Hearing genuinely works offline when the ear
+        assets (dll + model + VAD) are bundled.
         """
         try:
             mouth = self.available_speak_languages()
@@ -92,7 +93,7 @@ class OfflineVoiceManager:
         return {
             "mouth": mouth,
             "ears_model_ready": ears_ready,
-            "ears_wired": False,
+            "ears_wired": True,
         }
 
     def hear(self, samples, lang: str = "bn") -> str | None:

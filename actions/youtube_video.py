@@ -576,18 +576,75 @@ def _search_candidates(query: str, limit: int = 6) -> list[tuple[str, str]]:
     return out
 
 
+_EMBED_CACHE: dict[str, tuple[bool, float]] = {}
+
+
+def _is_embeddable(vid: str):
+    """True/False = embeddable per YouTube oEmbed; None = unknown (network).
+
+    oEmbed answers 200 for embeddable videos and 401/403 for videos whose
+    owner disabled embedding — a cheap, reliable probe that lets the
+    player pick a playable upload BEFORE hitting the blocked overlay.
+    """
+    vid = str(vid or "").strip()
+    if not vid:
+        return None
+    hit = _EMBED_CACHE.get(vid)
+    if hit is not None and (time.monotonic() - hit[1]) < 600:
+        return hit[0]
+    verdict = None
+    if not _REQUESTS_OK:
+        return None
+    try:
+        r = requests.get(
+            "https://www.youtube.com/oembed?url="
+            + quote(f"https://www.youtube.com/watch?v={vid}")
+            + "&format=json",
+            headers=HEADERS, timeout=6,
+        )
+        if r.status_code == 200:
+            verdict = True
+        elif r.status_code in (401, 403):
+            verdict = False
+    except Exception:
+        verdict = None
+    if verdict is not None:
+        _EMBED_CACHE[vid] = (verdict, time.monotonic())
+    return verdict
+
+
 def _find_embeddable_alternative(blocked_vid: str) -> str | None:
     """Another upload of the same title that allows embedding (the owner
     of the blocked video disabled /embed). None → the player shows a
-    clean in-shell notice instead of dumping into the watch page."""
+    clean in-shell notice instead of dumping into the watch page.
+
+    v2.9.3: tries several query spellings and VERIFIES embeddability via
+    oEmbed — the old blind first-result pick often named another blocked
+    upload (or the scrape came back empty and gave up instantly)."""
     blocked = str(blocked_vid or "").strip()
-    query = str(_PLAYER_STATE.get("title") or "").strip()
-    if not query:
+    title = str(_PLAYER_STATE.get("title") or "").strip()
+    if not title:
         return None
-    for vid, _ttl in _search_candidates(query, limit=6):
-        if vid and vid != blocked:
-            return vid
-    return None
+    variants: list[str] = []
+    clean = re.split(r"\s*[|\u2013\u2014\-]\s*", title)[0].strip()
+    for cand in (clean, title):
+        if cand and cand not in variants:
+            variants.append(cand)
+    unknown_first: str | None = None
+    seen: set[str] = set()
+    for query in variants:
+        for vid, _ttl in _search_candidates(query, limit=8):
+            if not vid or vid == blocked or vid in seen:
+                continue
+            seen.add(vid)
+            verdict = _is_embeddable(vid)
+            if verdict is True:
+                return vid
+            if verdict is None and unknown_first is None:
+                unknown_first = vid
+    # Nothing verified embeddable: an unverified candidate (network hiccup
+    # during the probe) still beats the dead overlay.
+    return unknown_first
 
 
 def _resolve_search(query: str) -> tuple[str | None, str | None]:
@@ -651,7 +708,15 @@ def _resolve_search(query: str) -> tuple[str | None, str | None]:
 
         if candidates:
             candidates.sort(reverse=True)
-            _, _, best_vid, best_title = candidates[0]
+            # Prefer the best-ranked EMBEDDABLE upload (oEmbed probe) so
+            # label-blocked videos are skipped up front instead of dying
+            # on the in-shell blocked overlay (v2.9.3).
+            picked = candidates[0]
+            for cand in candidates[:4]:
+                if _is_embeddable(cand[2]) is True:
+                    picked = cand
+                    break
+            _, _, best_vid, best_title = picked
             _PLAYER_STATE["last_query"] = query
             return best_vid, best_title
 

@@ -3583,6 +3583,90 @@ class SonuAILive:
             target=_run, daemon=True, name="SonuOfflineEarTx"
         ).start()
 
+    def _offline_mic_put(self, data: bytes) -> None:
+        """Normalize one raw mic block and feed the offline ear."""
+        try:
+            if not data:
+                return
+            hw_sr = int(getattr(self, "_mic_hw_rate", SEND_SAMPLE_RATE) or SEND_SAMPLE_RATE)
+            norm = self._normalize_and_resample_mic(data, hw_sr)
+            if norm:
+                self._feed_offline_ears(norm)
+        except Exception:
+            pass
+
+    async def _offline_mic_loop(self) -> None:
+        """Standalone offline microphone capture (v2.9.3).
+
+        The session-owned ``_listen_audio`` task only exists while a
+        Gemini Live session is up, so with no internet the microphone
+        never opened and the offline ear heard nothing at all. This
+        supervisor owns the mic ONLY while Live is down (consent on,
+        agent on) and feeds the same normalized 16 kHz PCM into the
+        tinyASR offline ear, so Sonu hears and answers offline.
+        """
+        loop = asyncio.get_running_loop()
+        stream = None
+
+        def _live_up() -> bool:
+            return (getattr(self, "session", None) is not None
+                    and getattr(self, "_ready", False))
+
+        def _consent() -> bool:
+            try:
+                from core.privacy import is_enabled
+
+                return is_enabled("microphone")
+            except Exception:
+                return False
+
+        def _cb(indata, frames, time_info, status):
+            try:
+                if getattr(self, "_agent_off", False):
+                    return
+                data = indata.tobytes()
+                if getattr(self.ui, "muted", False):
+                    data = bytes(len(data))  # muted: silence keeps endpoint timing sane
+                loop.call_soon_threadsafe(self._offline_mic_put, data)
+            except Exception:
+                pass
+
+        def _close_stream(s) -> None:
+            for fn in (getattr(s, "stop", None), getattr(s, "close", None)):
+                try:
+                    if fn is not None:
+                        fn()
+                except Exception:
+                    pass
+
+        while not getattr(self, "_agent_off", False):
+            try:
+                if _live_up() or not _consent():
+                    if stream is not None:
+                        cur, stream = stream, None
+                        await asyncio.to_thread(_close_stream, cur)
+                    await asyncio.sleep(0.5)
+                    continue
+                if sd is None:
+                    await asyncio.sleep(1.0)
+                    continue
+                if stream is None:
+                    stream = await asyncio.to_thread(
+                        self._open_smart_mic_stream, _cb)
+                    if stream is None:
+                        await asyncio.sleep(1.0)
+                        continue
+                    print("[OfflineMic] 🎤 Offline microphone open "
+                          "(hearing without internet)")
+                await asyncio.sleep(0.25)
+            except Exception:
+                await asyncio.sleep(1.0)
+        if stream is not None:
+            try:
+                _close_stream(stream)
+            except Exception:
+                pass
+
     def _offline_speak(self, text: str, force: bool = False) -> bool:
         """Speak via the bundled offline voice when Live is fully down.
 
@@ -7658,6 +7742,9 @@ class SonuAILive:
         # they were session tasks before and died with every session).
         sched_task = asyncio.create_task(self._scheduler_loop())
         mon_task   = asyncio.create_task(self._monitor_loop())
+        # Offline ears mic supervisor: owns the mic ONLY while Live is
+        # down so hearing works with no internet (v2.9.3).
+        self._offline_mic_task = asyncio.create_task(self._offline_mic_loop())
 
         client = None
         client_key = ""

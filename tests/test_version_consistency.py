@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class VersionConsistencyTests(unittest.TestCase):
     def test_desktop_and_pyproject_use_the_shared_version(self):
-        self.assertEqual(__version__, "2.9.2")
-        self.assertEqual(VERSION_CODE, 20902)
+        self.assertEqual(__version__, "2.9.3")
+        self.assertEqual(VERSION_CODE, 20903)
         self.assertIn("from core.version import __version__ as APP_VERSION", (ROOT / "main.py").read_text(encoding="utf-8"))
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('version = { attr = "core.version.__version__" }', project)
