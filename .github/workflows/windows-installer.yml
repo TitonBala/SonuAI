@@ -244,7 +244,7 @@ jobs:
             if ($tagCommit -ne $head) { throw "Release tag $tag already points to $tagCommit, not current main $head" }
           }
 
-      # Single canonical artifact (v2.9.1): exactly ONE exe upload per build —
+      # Single canonical artifact (v2.9.2): exactly ONE exe upload per build —
       # the duplicate legacy "SonuAI-Setup-offline-voice" upload was removed.
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

@@ -355,7 +355,7 @@ class PureIframeYouTubePlayerV170Test(unittest.TestCase):
         self.assertIn('id="yt-iframe"', html)
         self.assertIn("width: 100vw", html)
         self.assertIn("height: 100vh", html)
-        self.assertIn("https://www.youtube.com/embed/", html)
+        self.assertIn("https://www.youtube-nocookie.com/embed/", html)
         self.assertNotIn("iv_load_policy", html)
 
         # Verify /state endpoint reflects _PLAYER_STATE for in-place track switching
@@ -371,7 +371,7 @@ class PureIframeYouTubePlayerV170Test(unittest.TestCase):
 # ── 6. Persistent Connected Apps CDP & Unicode Messaging ────────────────────
 
 class _FakeNativeClient:
-    """Duck-typed stand-in for connected_apps._NativeAppClient (v2.9.1:
+    """Duck-typed stand-in for connected_apps._NativeAppClient (v2.9.2:
     the CDP websocket transport was replaced by Sonu's native windows)."""
 
     def __init__(self, responder):

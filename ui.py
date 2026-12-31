@@ -743,10 +743,8 @@ class SonuAIUI:
         self.bg.configure(bg=self.col["bg"])
         self.log_frame.configure(bg=self.col["panel"],
                                  highlightbackground=self.col["mid"])
-        self.log_text.configure(fg=self.col["text"], bg=self.col["panel"])
-        self.log_text.tag_config("ai", foreground=self.col["pri"])
-        self.log_text.tag_config("sys", foreground=self.col["acc2"])
-        self.log_text.tag_config("err", foreground=self.col["red"])
+        if hasattr(self, "_chat_restyle_all"):
+            self._chat_restyle_all()
         self._draw_mute_button()
         self._refresh_input_style()
         self._apply_deck_theme()
@@ -4098,32 +4096,31 @@ class SonuAIUI:
                                      font=("Segoe UI", 8, "italic"))
         self._action_text.insert(tk.END, "No PC actions yet — actions Sonu takes on this computer will appear here.", "act_dim")
         self._action_text.configure(state="disabled")
-        self.log_text = tk.Text(self.log_frame, fg=col["text"],
-                                bg=chat_panel,
-                                insertbackground=col["text"], borderwidth=0,
-                                wrap="word", font=("Segoe UI", 10), padx=10, pady=6)
-        self.log_text.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.log_text.configure(state="disabled")
-        self.log_text.tag_config("you_hdr", foreground=col["pri"],
-                                 font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
-        self.log_text.tag_config("you", foreground=col["text"],
-                                 font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
-        self.log_text.tag_config("ai_hdr", foreground=col["acc"],
-                                 font=("Segoe UI", 8, "bold"), spacing1=10, spacing3=3)
-        self.log_text.tag_config("ai", foreground=col["text"],
-                                 font=("Segoe UI", 10), lmargin1=22, lmargin2=22, rmargin=8, spacing3=8)
-        self.log_text.tag_config("sys", foreground=col["acc"],
-                                 font=("Segoe UI", 8), lmargin1=8, lmargin2=20, spacing1=5, spacing3=5)
-        self.log_text.tag_config("err", foreground=col["red"],
-                                 font=("Segoe UI", 9), lmargin1=6, lmargin2=20, spacing1=4, spacing3=4)
-        self.log_text.tag_config("day", justify="center",
-                                 foreground=col["dim"], font=("Consolas", 7), spacing1=2, spacing3=6)
-        self.log_text.tag_config("meta", foreground=col["pri"],
-                                 font=("Segoe UI", 9, "bold"), spacing1=4, spacing3=2)
-        self.log_text.tag_config("msg", foreground=col["text"],
-                                 font=("Segoe UI", 9), lmargin1=22, lmargin2=22, spacing3=6)
-        self.log_text.tag_config("sugg", foreground=col["pri"],
-                                 font=("Segoe UI", 8), lmargin1=22, spacing1=2, spacing3=3)
+        # ── Conversation: frame-based message bubbles (advanced layout) ──
+        # Each message is a real widget column (header row + a bubble whose
+        # Text is measured and sized to hug its text) inside a scrolling
+        # canvas. The old single tk.Text could only paint tag backgrounds
+        # across the full margin band — bubbles spanned the pane and left
+        # huge empty colour blocks despite repeated fix attempts.
+        self._chat_canvas = tk.Canvas(self.log_frame, bg=chat_panel,
+                                      highlightthickness=0, borderwidth=0)
+        self._chat_scroll = tk.Scrollbar(self.log_frame, orient="vertical",
+                                         command=self._chat_canvas.yview)
+        self._chat_canvas.configure(yscrollcommand=self._chat_scroll.set)
+        self._chat_body = tk.Frame(self._chat_canvas, bg=chat_panel)
+        self._chat_win = self._chat_canvas.create_window(
+            (0, 0), window=self._chat_body, anchor="nw"
+        )
+        self._chat_scroll.pack(side="right", fill="y", padx=(0, 6), pady=(0, 8))
+        self._chat_canvas.pack(side="left", fill="both", expand=True,
+                               padx=(8, 2), pady=(0, 8))
+        self._chat_body.bind("<Configure>", self._chat_on_body_configure)
+        self._chat_canvas.bind("<Configure>", self._chat_on_canvas_configure)
+        self._chat_canvas.bind_all("<MouseWheel>", self._chat_on_wheel)
+        self._chat_canvas.bind_all("<Button-4>", self._chat_on_wheel)
+        self._chat_canvas.bind_all("<Button-5>", self._chat_on_wheel)
+        self._chat_records = []
+        self._chat_stream_rec = None
         self._apply_chat_appearance()
         self._refresh_chat_status()
         self._seed_conversation()
@@ -4178,110 +4175,14 @@ class SonuAIUI:
             style_button = getattr(self, "_chat_style_button", None)
             if style_button is not None:
                 style_button.configure(fg=self.col["pri"], activeforeground=self.col["text"])
-            self.log_text.configure(
-                bg=panel, fg=self.col["text"], insertbackground=self.col["pri"],
-                selectbackground=self.col["mid"], selectforeground=self.col["text"],
-                font=body_font,
-            )
-            margin = metrics["margin"]
-            width = palette["borderwidth"]
-            relief = palette["relief"]
-            # Messenger layout (2026-12-30): YOUR messages are right-side
-            # bubbles, SONU AI's are left-side bubbles — like two people in
-            # a normal chat app. Long text wraps inside its own bubble band.
-            self.log_text.tag_config(
-                "you_hdr", foreground=self.col["pri"], background=palette["user_bg"],
-                font=header_font, justify="right",
-                lmargin1=110, lmargin2=110, rmargin=10,
-                spacing1=metrics["spacing1"], spacing3=2,
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "you", foreground=self.col["text"], background=palette["user_bg"],
-                font=body_font, justify="right",
-                lmargin1=110, lmargin2=110, rmargin=10,
-                spacing1=0, spacing3=metrics["spacing3"],
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "ai_hdr", foreground=self.col["acc"], background=palette["ai_bg"],
-                font=header_font, justify="left",
-                lmargin1=12, lmargin2=12, rmargin=110,
-                spacing1=metrics["spacing1"], spacing3=2,
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "ai", foreground=self.col["text"], background=palette["ai_bg"],
-                font=body_font, justify="left",
-                lmargin1=26, lmargin2=26, rmargin=110,
-                spacing1=0, spacing3=metrics["spacing3"],
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "sys", foreground=self.col["acc"], background=palette["system_bg"],
-                font=(family, max(8, size - 1)), lmargin1=margin, lmargin2=margin, rmargin=12,
-                spacing1=metrics["spacing1"], spacing3=metrics["spacing3"],
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "err", foreground=self.col["red"], background=palette["error_bg"],
-                font=(family, max(8, size - 1)), lmargin1=12, lmargin2=20, rmargin=12,
-                spacing1=metrics["spacing1"], spacing3=metrics["spacing3"],
-                borderwidth=width, relief=relief,
-            )
-            self.log_text.tag_config(
-                "day", justify="center", foreground=self.col["dim"],
-                font=(family, max(7, size - 3)), spacing1=2, spacing3=6,
-            )
-            self.log_text.tag_config(
-                "meta", foreground=self.col["pri"], background=panel,
-                font=(family, max(9, size), "bold"), spacing1=4, spacing3=2,
-            )
-            self.log_text.tag_config(
-                "msg", foreground=self.col["text"], background=panel,
-                font=(family, max(8, size - 1)), lmargin1=margin, lmargin2=margin,
-                spacing3=metrics["spacing3"],
-            )
-            self.log_text.tag_config(
-                "sugg", foreground=self.col["pri"], background=panel,
-                font=(family, max(8, size - 2)), lmargin1=margin, spacing1=2, spacing3=3,
-            )
-            # Text-hugging bubble buckets (user directive): one tk.Text can
-            # only paint a tag's background across its margin band, so a
-            # short message picks a tighter band tag by measured width
-            # (see _bubble_bucket_tag) instead of spanning the full pane.
-            _bw = self.log_text.winfo_width()
-            _bw = (_bw - 28) if _bw > 300 else 900
-            for _pct in (30, 45, 60, 75, 88):
-                _rm = int(_bw * (100 - _pct) / 100)
-                self.log_text.tag_config(
-                    f"ai_b{_pct}", foreground=self.col["text"], background=palette["ai_bg"],
-                    font=body_font, justify="left",
-                    lmargin1=26, lmargin2=26, rmargin=_rm,
-                    spacing1=0, spacing3=metrics["spacing3"],
-                    borderwidth=width, relief=relief,
-                )
-                self.log_text.tag_config(
-                    f"ai_hdr_b{_pct}", foreground=self.col["acc"], background=palette["ai_bg"],
-                    font=header_font, justify="left",
-                    lmargin1=12, lmargin2=12, rmargin=_rm,
-                    spacing1=metrics["spacing1"], spacing3=2,
-                    borderwidth=width, relief=relief,
-                )
-                self.log_text.tag_config(
-                    f"you_b{_pct}", foreground=self.col["text"], background=palette["user_bg"],
-                    font=body_font, justify="right",
-                    lmargin1=_rm, lmargin2=_rm, rmargin=10,
-                    spacing1=0, spacing3=metrics["spacing3"],
-                    borderwidth=width, relief=relief,
-                )
-                self.log_text.tag_config(
-                    f"you_hdr_b{_pct}", foreground=self.col["pri"], background=palette["user_bg"],
-                    font=header_font, justify="right",
-                    lmargin1=_rm, lmargin2=_rm, rmargin=10,
-                    spacing1=metrics["spacing1"], spacing3=2,
-                    borderwidth=width, relief=relief,
-                )
+            # Frame-based bubbles: tint the canvas/body, drop cached
+            # fonts, then rebuild every message with current styling.
+            for _w in (getattr(self, "_chat_canvas", None),
+                       getattr(self, "_chat_body", None)):
+                if _w is not None:
+                    _w.configure(bg=panel)
+            self._chat_font_cache = {}
+            self._chat_restyle_all()
         except Exception:
             pass
 
@@ -4384,24 +4285,12 @@ class SonuAIUI:
     # ── chat seeding / new chat / clean transcript (v2.5.4) ──
 
     def _seed_conversation(self):
-        t = self.log_text
         try:
-            self._stream_active = False
-            t.configure(state="normal")
-            t.delete("1.0", "end")
-            _ai_ic = getattr(self, "_chat_ui_icons", {}).get("ai_badge")
-            if _ai_ic is not None:
-                t.image_create("end", image=_ai_ic, padx=3)
-            t.insert("end", " SONU AI\n", ("meta",))
-            _wl = self._welcome_line()
-            t.insert("end", _wl + "\n\n", ("msg",))
+            self._chat_clear_all()
+            self._chat_add_record("ai", "SONU AI", self._welcome_line())
             self._seed_btn_icons = []
-            t.configure(state="disabled")
         except Exception:
-            try:
-                t.configure(state="disabled")
-            except Exception:
-                pass
+            pass
 
     def _on_new_chat(self):
         try:
@@ -8176,9 +8065,8 @@ class SonuAIUI:
 
     def _clear_log(self):
         self.typing_queue.clear()
-        self.log_text.configure(state="normal")
-        self.log_text.delete("1.0", tk.END)
-        self.log_text.configure(state="disabled")
+        self._chat_clear_all()
+        self._seed_conversation()
         _at = getattr(self, "_action_text", None)
         if _at is not None:
             try:
@@ -9436,18 +9324,31 @@ class SonuAIUI:
             self._start_typing()
 
     def _trim_log_if_needed(self):
-        """Bound `log_text` line count during multi-hour sessions so Win32 GDI/Tk memory never grows unbounded."""
+        """Bound the number of message widgets in long sessions."""
+        self._chat_trim_records()
+
+    # ── Conversation bubbles (frame-based, advanced layout) ─────────────
+    # Every message is a real widget column (header row + bubble) packed
+    # into a scrolling canvas. Bubble Text widgets are measured and sized
+    # to hug their text. The old single-tk.Text tag-band painting made
+    # bubbles span the pane / leave huge empty colour blocks no matter
+    # how margins were tuned (repeated user report) — this replaces it.
+
+    def _chat_fonts(self):
+        cfg = getattr(self, "_chat_style_cfg", None) or {}
         try:
-            end_idx = self.log_text.index("end-1c")
-            line_cnt = int(str(end_idx).split(".")[0])
-            if line_cnt > 720:
-                self.log_text.delete("1.0", f"{line_cnt - 520}.0")
+            cfg = normalize_chat_style(cfg)
+            self._chat_style_cfg = cfg
         except Exception:
             pass
+        family = cfg.get("font_family", "Segoe UI")
+        try:
+            size = int(cfg.get("font_size", 11) or 11)
+        except Exception:
+            size = 11
+        return (family, size), (family, max(7, size - 2), "bold")
 
-    _BUBBLE_BUCKETS = (30, 45, 60, 75, 88)
-
-    def _measure_chat_px(self, text: str, font_tuple) -> float:
+    def _chat_font_obj(self, font_tuple):
         try:
             cache = getattr(self, "_chat_font_cache", None)
             if cache is None:
@@ -9455,111 +9356,376 @@ class SonuAIUI:
             fnt = cache.get(font_tuple)
             if fnt is None:
                 import tkinter.font as _tkf
+
                 fnt = _tkf.Font(root=self.root, font=font_tuple)
                 cache[font_tuple] = fnt
-            return float(fnt.measure(text or ""))
+            return fnt
         except Exception:
-            return float(len(text or "")) * 8.0
+            return None
 
-    def _bubble_bucket_tag(self, base: str, text: str) -> str:
-        """Pick a margin-bucket tag so a bubble's coloured band hugs its
-        text width instead of spanning the full conversation pane."""
-        if base not in ("ai", "you", "ai_hdr", "you_hdr"):
-            return base
+    def _measure_chat_px(self, text, font_tuple):
+        fnt = self._chat_font_obj(font_tuple)
+        if fnt is not None:
+            try:
+                return float(fnt.measure(text or ""))
+            except Exception:
+                pass
+        return float(len(text or "")) * 8.0
+
+    def _chat_pane_width(self):
         try:
-            cfg = getattr(self, "_chat_style_cfg", None) or {}
-            family = cfg.get("font_family", "Segoe UI")
-            size = int(cfg.get("font_size", 11) or 11)
-            if base.endswith("_hdr"):
-                font_tuple = (family, max(7, size - 2), "bold")
+            w = int(self._chat_canvas.winfo_width())
+        except Exception:
+            w = 0
+        return max(280, w - 20) if w > 80 else 640
+
+    def _wrap_chat_lines(self, text, font_tuple, width_px):
+        """Simulate word-wrap at width_px; returns (lines, widest_px)."""
+        width_px = max(30, int(width_px or 300))
+        lines: list[str] = []
+        widest = 0.0
+        for para in str(text or "").split("\n"):
+            words = para.split(" ")
+            cur = ""
+            for w in words:
+                trial = f"{cur} {w}".strip() if cur else w
+                tw = self._measure_chat_px(trial, font_tuple)
+                if tw <= width_px or not cur:
+                    cur = trial
+                    widest = max(widest, tw)
+                else:
+                    lines.append(cur)
+                    cur = w
+                    widest = max(widest, self._measure_chat_px(cur, font_tuple))
+            lines.append(cur)
+        fixed: list[str] = []
+        for ln in lines:
+            lw = self._measure_chat_px(ln, font_tuple)
+            if lw > width_px and len(ln) > 1:
+                n = int(lw // width_px) + 1
+                per = max(1, len(ln) // n)
+                for i in range(0, len(ln), per):
+                    fixed.append(ln[i:i + per])
             else:
-                font_tuple = (family, size)
-            usable = max(300, int(self.log_text.winfo_width()) - 28)
-            # Emoji render as ~font-sized badge images the raw-text measure
-            # misses; the +34px slack keeps the band from clipping them.
-            px = self._measure_chat_px(text, font_tuple) + 34
-            frac = px / usable
-            for pct in self._BUBBLE_BUCKETS:
-                if frac <= pct / 100.0:
-                    return f"{base}_b{pct}"
+                fixed.append(ln)
+        return fixed or [""], widest
+
+    def _chat_bubble_geometry(self, text, font_tuple, pane_w):
+        """(chars, lines) so the bubble hugs its text within 68% of pane."""
+        max_px = max(130, int(pane_w * 0.68))
+        _lines, widest = self._wrap_chat_lines(text, font_tuple, max_px)
+        astral = sum(1 for ch in str(text or "") if ord(ch) > 0xFFFF)
+        target_px = min(max_px, widest + 18 + astral * 4)
+        fnt = self._chat_font_obj(font_tuple)
+        char_px = 7.0
+        if fnt is not None:
+            try:
+                char_px = max(3.0, fnt.measure("x" * 10) / 10.0)
+            except Exception:
+                pass
+        chars = max(4, int(target_px / char_px) + 1)
+        real_lines, _w = self._wrap_chat_lines(
+            text, font_tuple, max(40, int(chars * char_px) - 16))
+        lines = max(1, len(real_lines) + (1 if astral else 0))
+        return chars, lines
+
+    def _chat_at_bottom(self):
+        try:
+            return float(self._chat_canvas.yview()[1]) >= 0.999
+        except Exception:
+            return True
+
+    def _chat_scroll_bottom(self):
+        try:
+            self._chat_canvas.update_idletasks()
+            self._chat_canvas.yview_moveto(1.0)
         except Exception:
             pass
-        return base
 
-    def _retag_stream_body(self) -> str:
-        """Swap a finished streamed AI body from the wide base tag to a
-        text-hugging bucket tag. Returns the tag for trailing blanks."""
+    def _chat_on_body_configure(self, _event=None):
         try:
-            if not getattr(self, "_stream_active", False):
-                return "ai"
-            start = self.log_text.index("active_ai_turn_start")
-            body_start = self.log_text.index(f"{start} +1line linestart")
-            body = self.log_text.get(body_start, "end-1c")
-            bucket = self._bubble_bucket_tag("ai", body)
-            if bucket != "ai":
-                self.log_text.tag_remove("ai", body_start, "end-1c")
-                self.log_text.tag_add(bucket, body_start, "end-1c")
-            return bucket
+            self._chat_canvas.configure(
+                scrollregion=self._chat_canvas.bbox("all"))
         except Exception:
-            return "ai"
+            pass
 
-    def _insert_rich_segments(self, text_str: str, tag: str, bucket: bool = True):
-        """Insert text into `self.log_text` while rendering astral emojis as smooth 8x Pillow
-        `PhotoImage` badges — completely eliminating Windows Tcl/Tk 8.6 broken 'Y' glyphs!"""
+    def _chat_on_canvas_configure(self, event=None):
+        try:
+            if event is not None and getattr(event, "widget", None) is self._chat_canvas:
+                self._chat_canvas.itemconfigure(self._chat_win, width=event.width)
+            aid = getattr(self, "_chat_resize_after", None)
+            if aid is not None:
+                try:
+                    self.root.after_cancel(aid)
+                except Exception:
+                    pass
+            self._chat_resize_after = self.root.after(160, self._chat_rewrap_all)
+        except Exception:
+            pass
+
+    def _chat_on_wheel(self, event):
+        try:
+            x0 = self._chat_canvas.winfo_rootx()
+            y0 = self._chat_canvas.winfo_rooty()
+            x1 = x0 + self._chat_canvas.winfo_width()
+            y1 = y0 + self._chat_canvas.winfo_height()
+            if not (x0 <= event.x_root < x1 and y0 <= event.y_root < y1):
+                return
+            delta = getattr(event, "delta", 0) or 0
+            if delta > 0:
+                self._chat_canvas.yview_scroll(-3, "units")
+            elif delta < 0:
+                self._chat_canvas.yview_scroll(3, "units")
+            elif str(getattr(event, "num", "")) == "4":
+                self._chat_canvas.yview_scroll(-3, "units")
+            elif str(getattr(event, "num", "")) == "5":
+                self._chat_canvas.yview_scroll(3, "units")
+        except Exception:
+            pass
+
+    def _chat_insert_rich(self, widget, text_str, bg_hex):
+        """Insert text (+ astral-emoji badge images) into a bubble Text."""
         if not text_str:
             return
-        use_tag = self._bubble_bucket_tag(tag, str(text_str)) if bucket else tag
-        _bg_base = use_tag.rsplit("_b", 1)[0] if "_b" in use_tag else use_tag
-        segs = _icons.split_tk_safe_segments(str(text_str))
-        palette = self._chat_palette()
-        bg_hex = {
-            "you": palette["user_bg"], "you_hdr": palette["user_bg"],
-            "ai": palette["ai_bg"], "ai_hdr": palette["ai_bg"],
-            "sys": palette["system_bg"], "err": palette["error_bg"],
-        }.get(_bg_base, palette["panel"])
-        emj_sz = max(12, min(22, self._chat_style_cfg["font_size"] + 6))
-        for kind, val in segs:
+        try:
+            emj_sz = max(12, min(22, int((getattr(self, "_chat_style_cfg", {}) or {}).get("font_size", 11) or 11) + 6))
+        except Exception:
+            emj_sz = 16
+        for kind, val in _icons.split_tk_safe_segments(str(text_str)):
             if kind == "emoji":
                 ph = _icons.inline_emoji_photo(val, size=emj_sz, bg=bg_hex, master=self.root)
                 if ph is not None:
                     self._inline_chat_imgs.append(ph)
-                    self.log_text.image_create(tk.END, image=ph, padx=2)
+                    widget.image_create(tk.END, image=ph, padx=2)
+                else:
+                    widget.insert(tk.END, val)
             elif val:
-                self.log_text.insert(tk.END, val, use_tag)
+                widget.insert(tk.END, val)
 
-    def _ensure_clean_turn_break(self):
-        """Guarantee any active streamed AI paragraph is cleanly newline-terminated before a new turn."""
-        if getattr(self, "_stream_active", False):
-            _bt = self._retag_stream_body()
-            self.log_text.insert(tk.END, "\n\n", _bt)
-            self._stream_active = False
+    def _chat_add_record(self, role, header, text, *, before_frame=None, before_rec=None):
+        """Create one message bubble (or sys line / chips row); return record."""
+        rec = {"role": role, "header": header or "", "text": text if text is not None else "",
+               "frame": None, "body": None}
+        if not hasattr(self, "_chat_records"):
+            self._chat_records = []
+        body = getattr(self, "_chat_body", None)
+        if body is None or tk is None:
+            if isinstance(before_rec, dict):
+                try:
+                    self._chat_records.insert(self._chat_records.index(before_rec), rec)
+                    return rec
+                except Exception:
+                    pass
+            self._chat_records.append(rec)
+            return rec
+        was_bottom = self._chat_at_bottom()
+        palette = self._chat_palette()
+        panel = palette.get("panel", "#000000")
+        body_font, header_font = self._chat_fonts()
+        outer = tk.Frame(body, bg=panel)
+        rec["frame"] = outer
+        if role == "chips":
+            row = tk.Frame(outer, bg=panel)
+            row.pack(side="left", anchor="w", padx=(8, 8), pady=(2, 6))
+            for label in (text or []):
+                tk.Button(
+                    row, text=str(label),
+                    command=(lambda v=str(label): self._use_suggestion(v)),
+                    bg=self.col.get("input", panel), fg=self.col.get("text", "#ffffff"),
+                    activebackground=self.col.get("mid", panel),
+                    activeforeground=self.col.get("text", "#ffffff"),
+                    relief="flat", borderwidth=0, cursor="hand2",
+                    font=("Segoe UI", 8, "bold"), padx=9, pady=3,
+                    highlightthickness=1,
+                    highlightbackground=palette.get("border", panel),
+                ).pack(side="left", padx=(0, 6), pady=2)
+            rec["body"] = row
+        elif role == "sys":
+            lab = tk.Label(
+                outer, text=f"{header} {text}".strip(), bg=panel,
+                fg=self.col.get("acc", "#ffffff"), font=header_font,
+                wraplength=max(200, int(self._chat_pane_width() * 0.9)),
+                justify="left", anchor="w",
+            )
+            lab.pack(side="left", anchor="w", padx=(10, 10), pady=(4, 2))
+            rec["body"] = lab
+        else:
+            is_you = role == "you"
+            bubble_bg = palette.get("user_bg" if is_you else "ai_bg", panel)
+            hdr_fg = self.col.get("pri" if is_you else "acc", "#ffffff")
+            row = tk.Frame(outer, bg=panel)
+            if is_you:
+                row.pack(side="right", anchor="e", padx=(70, 8), pady=(7, 1))
+            else:
+                row.pack(side="left", anchor="w", padx=(8, 70), pady=(7, 1))
+            hdr = tk.Frame(row, bg=panel)
+            hdr.pack(fill="x")
+            ic = self._chat_icon("user_badge" if is_you else "ai_badge")
+            hlab = tk.Label(hdr, text=header, bg=panel, fg=hdr_fg, font=header_font)
+            if is_you:
+                hlab.pack(side="right")
+                if ic is not None:
+                    tk.Label(hdr, image=ic, bg=panel).pack(side="right", padx=(4, 0))
+            else:
+                if ic is not None:
+                    tk.Label(hdr, image=ic, bg=panel).pack(side="left", padx=(0, 4))
+                hlab.pack(side="left")
+            bubble = tk.Frame(
+                row, bg=bubble_bg, highlightthickness=1,
+                highlightbackground=palette.get("border", bubble_bg),
+            )
+            bubble.pack(pady=(2, 2), anchor="e" if is_you else "w")
+            txt = tk.Text(
+                bubble, bg=bubble_bg, fg=self.col.get("text", "#ffffff"),
+                font=body_font, wrap="word", borderwidth=0, highlightthickness=0,
+                padx=8, pady=5, insertbackground=self.col.get("pri", "#ffffff"),
+                selectbackground=self.col.get("mid", bubble_bg),
+                selectforeground=self.col.get("text", "#ffffff"),
+            )
+            txt.pack(padx=1, pady=1)
+            rec["body"] = txt
+            rec["bubble"] = bubble
+            self._chat_fill_bubble(rec)
+        if isinstance(before_rec, dict) and before_frame is None:
+            before_frame = before_rec.get("frame")
+        if before_frame is not None:
             try:
-                self.log_text.mark_unset("active_ai_turn_start")
+                outer.pack(fill="x", before=before_frame)
+            except Exception:
+                outer.pack(fill="x")
+        else:
+            outer.pack(fill="x")
+        # Keep record order == visual order (matters for restyles).
+        _inserted = False
+        if isinstance(before_rec, dict):
+            try:
+                _idx = self._chat_records.index(before_rec)
+                self._chat_records.insert(_idx, rec)
+                _inserted = True
             except Exception:
                 pass
+        if not _inserted:
+            self._chat_records.append(rec)
+        self._chat_trim_records()
+        if was_bottom:
+            self._chat_scroll_bottom()
+        return rec
+
+    def _chat_fill_bubble(self, rec):
+        """(Re)fill a bubble Text from rec['text'] and resize it to hug."""
+        txt = rec.get("body") if isinstance(rec, dict) else None
+        if txt is None:
             return
         try:
-            content_now = self.log_text.get("1.0", "end-1c")
-            if content_now and not content_now.endswith("\n"):
-                self.log_text.insert(tk.END, "\n\n")
-            elif content_now and not content_now.endswith("\n\n"):
-                self.log_text.insert(tk.END, "\n")
+            palette = self._chat_palette()
+            bg = palette.get("user_bg" if rec.get("role") == "you" else "ai_bg", "#000000")
+            txt.configure(state="normal")
+            txt.delete("1.0", tk.END)
+            self._chat_insert_rich(txt, rec.get("text", "") or "", bg)
+            txt.configure(state="disabled")
+        except Exception:
+            pass
+        self._chat_resize_bubble(rec)
+
+    def _chat_resize_bubble(self, rec):
+        txt = rec.get("body") if isinstance(rec, dict) else None
+        if txt is None:
+            return
+        try:
+            body_font, _hf = self._chat_fonts()
+            chars, lines = self._chat_bubble_geometry(
+                rec.get("text", "") or "", body_font, self._chat_pane_width())
+            txt.configure(width=chars, height=lines)
         except Exception:
             pass
 
-    def _insert_rich_segments_at(self, index_pos, text: str, tag: str):
-        tag = self._bubble_bucket_tag(tag, str(text or ""))
-        for seg_kind, val in self._split_inline_icons(str(text or "")):
-            if seg_kind == "icon":
-                ph = self._get_inline_glyph(val, tag)
-                if ph is not None:
-                    self._inline_chat_imgs.append(ph)
-                    self.log_text.image_create(index_pos, image=ph, padx=2)
-            elif val:
-                self.log_text.insert(index_pos, val, tag)
+    def _chat_trim_records(self, keep=180):
+        try:
+            recs = getattr(self, "_chat_records", []) or []
+            while len(recs) > keep:
+                victim = None
+                for r in recs:
+                    if r is not getattr(self, "_chat_stream_rec", None):
+                        victim = r
+                        break
+                if victim is None:
+                    break
+                recs.remove(victim)
+                fr = victim.get("frame") if isinstance(victim, dict) else None
+                if fr is not None:
+                    try:
+                        fr.destroy()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _chat_destroy_record(self, rec):
+        try:
+            self._chat_records.remove(rec)
+        except Exception:
+            pass
+        fr = rec.get("frame") if isinstance(rec, dict) else None
+        if fr is not None:
+            try:
+                fr.destroy()
+            except Exception:
+                pass
+
+    def _chat_clear_all(self):
+        for rec in list(getattr(self, "_chat_records", []) or []):
+            fr = rec.get("frame") if isinstance(rec, dict) else None
+            if fr is not None:
+                try:
+                    fr.destroy()
+                except Exception:
+                    pass
+        self._chat_records = []
+        self._chat_stream_rec = None
+        self._stream_active = False
+
+    def _chat_rewrap_all(self):
+        for rec in list(getattr(self, "_chat_records", []) or []):
+            if isinstance(rec, dict) and rec.get("role") in ("you", "ai"):
+                self._chat_resize_bubble(rec)
+
+    def _chat_restyle_all(self):
+        """Rebuild every bubble with current palette/fonts (theme/style)."""
+        recs = list(getattr(self, "_chat_records", []) or [])
+        if not recs or getattr(self, "_chat_body", None) is None:
+            return
+        stream_rec = getattr(self, "_chat_stream_rec", None)
+        was_bottom = self._chat_at_bottom()
+        for rec in recs:
+            fr = rec.get("frame") if isinstance(rec, dict) else None
+            if fr is not None:
+                try:
+                    fr.destroy()
+                except Exception:
+                    pass
+        self._chat_records = []
+        self._chat_stream_rec = None
+        for rec in recs:
+            if not isinstance(rec, dict):
+                continue
+            new_rec = self._chat_add_record(
+                rec.get("role", "ai"), rec.get("header", ""), rec.get("text", ""))
+            if rec is stream_rec:
+                self._chat_stream_rec = new_rec
+        if was_bottom:
+            self._chat_scroll_bottom()
+
+    def _finish_stream(self):
+        self._chat_stream_rec = None
+        self._stream_active = False
+
+    def _ensure_clean_turn_break(self):
+        """Compatibility: streamed bubbles finalize themselves."""
+        self._finish_stream()
 
     def _emit_turn_entry(self, raw_text: str):
-        """Render a cleanly organized Conversation turn with zero inline concatenation or order inversion."""
+        """Render one turn as a measured bubble; route system/tool/error
+        notices to the PC actions feed (never into the conversation)."""
         s = str(raw_text or "").strip()
         if not s:
             return
@@ -9568,40 +9734,19 @@ class SonuAIUI:
 
         if tl.startswith("you:"):
             body = s[4:].strip()
-            # If SONU AI already began streaming this turn's voice reply before input_transcription arrived,
-            # insert the user's spoken question ABOVE the active AI reply in true chronological order!
-            if getattr(self, "_stream_active", False):
-                try:
-                    anchor = self.log_text.index("active_ai_turn_start")
-                    if anchor:
-                        u_ic = self._chat_icon("user_badge")
-                        if u_ic is not None:
-                            self.log_text.image_create(anchor, image=u_ic, padx=3)
-                        self.log_text.insert(anchor, f" YOU{ts_suffix}\n", self._bubble_bucket_tag("you_hdr", f" YOU{ts_suffix}"))
-                        self._insert_rich_segments_at(anchor, body, "you")
-                        self.log_text.insert(anchor, "\n\n", self._bubble_bucket_tag("you", body))
-                        return
-                except Exception:
-                    pass
-            self._ensure_clean_turn_break()
-            u_ic = self._chat_icon("user_badge")
-            if u_ic is not None:
-                self.log_text.image_create(tk.END, image=u_ic, padx=3)
-            self.log_text.insert(tk.END, f" YOU{ts_suffix}\n", self._bubble_bucket_tag("you_hdr", f" YOU{ts_suffix}"))
-            self._insert_rich_segments(body, "you")
-            self.log_text.insert(tk.END, "\n\n", self._bubble_bucket_tag("you", body))
+            stream_rec = getattr(self, "_chat_stream_rec", None)
+            if getattr(self, "_stream_active", False) and isinstance(stream_rec, dict):
+                self._chat_add_record("you", f"YOU{ts_suffix}", body, before_rec=stream_rec)
+            else:
+                self._chat_add_record("you", f"YOU{ts_suffix}", body)
             return
 
         for ai_pref in ("sonu ai:", "sonuai:", "ai:"):
             if tl.startswith(ai_pref):
-                self._ensure_clean_turn_break()
                 body = s[len(ai_pref):].strip()
-                a_ic = self._chat_icon("ai_badge")
-                if a_ic is not None:
-                    self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                self.log_text.insert(tk.END, f" SONU AI{ts_suffix}\n", self._bubble_bucket_tag("ai_hdr", f" SONU AI{ts_suffix}"))
-                self._insert_rich_segments(body, "ai")
-                self.log_text.insert(tk.END, "\n\n", self._bubble_bucket_tag("ai", body))
+                # A queued AI reply ends any in-flight stream bubble first.
+                self._finish_stream()
+                self._chat_add_record("ai", f"SONU AI{ts_suffix}", body)
                 return
 
         # PC actions go to their own feed above the conversation — never
@@ -9612,8 +9757,7 @@ class SonuAIUI:
 
         # System/tool/error notices likewise live in the actions feed,
         # NOT the conversation stream: the chat shows only YOU and
-        # SONU AI bubbles (user directive; screenshots showed SYS: and
-        # error dumps cluttering the conversation).
+        # SONU AI bubbles (user directive).
         if (tl.startswith(("sys:", "[", "err:"))
                 or "error" in tl or "failed" in tl):
             clean_note = s[4:].strip() if tl.startswith(("sys:", "err:")) else s
@@ -9622,13 +9766,7 @@ class SonuAIUI:
             self._emit_action_entry(clean_note)
             return
 
-        self._ensure_clean_turn_break()
-
-        clean_sys = s
-        s_ic = self._chat_icon("sys_badge")
-        if s_ic is not None:
-            self.log_text.image_create(tk.END, image=s_ic, padx=2)
-        self._insert_rich_segments(" " + clean_sys + "\n\n", "sys")
+        self._chat_add_record("sys", "", s)
 
     def _start_typing(self):
         if not self.typing_queue:
@@ -9639,16 +9777,9 @@ class SonuAIUI:
         self.is_typing = True
         text = self.typing_queue.popleft()
         try:
-            self.log_text.configure(state="normal")
-            self._trim_log_if_needed()
             self._emit_turn_entry(text)
-            self.log_text.see(tk.END)
-            self.log_text.configure(state="disabled")
         except Exception:
-            try:
-                self.log_text.configure(state="disabled")
-            except Exception:
-                pass
+            pass
         self._type_state = None
         self._type_after = self.root.after(18, self._start_typing)
 
@@ -9668,18 +9799,10 @@ class SonuAIUI:
 
     def _clear_active_ai_turn(self):
         try:
-            if getattr(self, "_stream_active", False):
-                self.log_text.configure(state="normal")
-                try:
-                    self.log_text.delete("active_ai_turn_start", tk.END)
-                except Exception:
-                    pass
-                try:
-                    self.log_text.mark_unset("active_ai_turn_start")
-                except Exception:
-                    pass
-                self.log_text.configure(state="disabled")
-                self._stream_active = False
+            rec = getattr(self, "_chat_stream_rec", None)
+            if rec is not None:
+                self._chat_destroy_record(rec)
+            self._finish_stream()
         except Exception:
             pass
 
@@ -9697,56 +9820,43 @@ class SonuAIUI:
         q = getattr(self, "typing_queue", None)
         if q:
             try:
-                self.log_text.configure(state="normal")
-                self._trim_log_if_needed()
                 while q:
                     self._emit_turn_entry(str(q.popleft()))
-                self.log_text.see(tk.END)
-                self.log_text.configure(state="disabled")
             except Exception:
-                try:
-                    self.log_text.configure(state="disabled")
-                except Exception:
-                    pass
+                pass
 
     def _write_log_stream(self, chunk: str):
         if not chunk:
             return
         try:
             self._flush_typing_now()
-            self.log_text.configure(state="normal")
-            if not self._stream_active:
-                self._trim_log_if_needed()
-                self._ensure_clean_turn_break()
-                self.log_text.mark_set("active_ai_turn_start", "end-1c")
-                self.log_text.mark_gravity("active_ai_turn_start", tk.LEFT)
-                a_ic = self._chat_icon("ai_badge")
-                if a_ic is not None:
-                    self.log_text.image_create(tk.END, image=a_ic, padx=3)
-                _hdr_txt = f" SONU AI{self._chat_timestamp()}"
-                self.log_text.insert(tk.END, _hdr_txt + "\n", self._bubble_bucket_tag("ai_hdr", _hdr_txt))
+            rec = getattr(self, "_chat_stream_rec", None)
+            if not getattr(self, "_stream_active", False) or rec is None:
+                rec = self._chat_add_record(
+                    "ai", f"SONU AI{self._chat_timestamp()}", "")
+                self._chat_stream_rec = rec
                 self._stream_active = True
-            self._insert_rich_segments(str(chunk), "ai", bucket=False)
-            self.log_text.see(tk.END)
-            self.log_text.configure(state="disabled")
+            rec["text"] = (rec.get("text") or "") + str(chunk)
+            txt = rec.get("body")
+            if txt is not None:
+                was_bottom = self._chat_at_bottom()
+                try:
+                    palette = self._chat_palette()
+                    txt.configure(state="normal")
+                    self._chat_insert_rich(
+                        txt, str(chunk), palette.get("ai_bg", "#000000"))
+                    txt.configure(state="disabled")
+                except Exception:
+                    pass
+                self._chat_resize_bubble(rec)
+                if was_bottom:
+                    self._chat_scroll_bottom()
         except Exception:
-            try:
-                self.log_text.configure(state="disabled")
-            except Exception:
-                pass
+            pass
 
     def _write_log_stream_end(self):
         try:
-            if getattr(self, "_stream_active", False):
-                self.log_text.configure(state="normal")
-                _bt = self._retag_stream_body()
-                self.log_text.insert(tk.END, "\n\n", _bt)
-                try:
-                    self.log_text.mark_unset("active_ai_turn_start")
-                except Exception:
-                    pass
-                self.log_text.configure(state="disabled")
-                self._stream_active = False
+            self._finish_stream()
         except Exception:
             pass
 

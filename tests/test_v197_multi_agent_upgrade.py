@@ -25,10 +25,10 @@ from core.studio import asset_bridge, domain_agents, media_apk_engine, social_ag
 
 def test_v197_version_alignment():
     root = Path(main.__file__).resolve().parent
-    assert main.APP_VERSION == "2.9.1"
+    assert main.APP_VERSION == "2.9.2"
     iss_txt = (root / "SonuAI.iss").read_text(encoding="utf-8")
     ui_txt = (root / "ui.py").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.9.1"' in iss_txt
+    assert '#define MyAppVersion "2.9.2"' in iss_txt
     assert 'text=f"{APP_VERSION} / TITON"' in ui_txt
     assert "SONU AI" in ui_txt
 

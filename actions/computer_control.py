@@ -439,6 +439,104 @@ def _list_windows() -> str:
         return f"Could not list windows: {e}"
 
 
+def _close_window(title: str = "") -> str:
+    """Close a window by title, or the foreground window when no title is
+    given (Windows WM_CLOSE; Linux wmctrl/xdotool best-effort). Never
+    closes Sonu's own windows."""
+    import os as _os
+
+    want = str(title or "").strip()
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            my_pid = _os.getpid()
+            WM_CLOSE = 0x0010
+            found = []  # (hwnd, title)
+
+            EnumWindowsProc = ctypes.WINFUNCTYPE(
+                ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p
+            )
+
+            @EnumWindowsProc
+            def _enum(hwnd, _):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                pid = ctypes.c_ulong(0)
+                try:
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if pid.value == my_pid:
+                        return True  # never close Sonu's own windows
+                except Exception:
+                    pass
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length == 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                ttl = buf.value.strip()
+                if ttl:
+                    found.append((hwnd, ttl))
+                return True
+
+            user32.EnumWindows(_enum, None)
+            target = None
+            if want:
+                wl = want.lower()
+                for hwnd, ttl in found:
+                    if ttl.lower() == wl:
+                        target = (hwnd, ttl)
+                        break
+                if target is None:
+                    for hwnd, ttl in found:
+                        if wl in ttl.lower():
+                            target = (hwnd, ttl)
+                            break
+                if target is None:
+                    return f"No open window matches '{want}'. Open windows: " + (
+                        " | ".join(ttl for _h, ttl in found[:10]) or "none"
+                    )
+            else:
+                fg = user32.GetForegroundWindow()
+                pid = ctypes.c_ulong(0)
+                try:
+                    user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+                except Exception:
+                    pid.value = 0
+                if not fg or pid.value == my_pid:
+                    return ("No window title given and the foreground window is "
+                            "Sonu itself — tell me which window to close.")
+                length = user32.GetWindowTextLengthW(fg)
+                buf = ctypes.create_unicode_buffer(length + 1) if length else None
+                ttl = buf.value if buf and user32.GetWindowTextW(fg, buf, length + 1) else ""
+                target = (fg, ttl.strip() or "foreground window")
+            user32.PostMessageW(target[0], WM_CLOSE, 0, 0)
+            return f"Close requested for window: {target[1]}"
+        except Exception as e:
+            return f"Could not close window: {e}"
+    if platform.system() == "Linux":
+        import shutil as _sh
+        import subprocess as _sp
+
+        try:
+            if want and _sh.which("wmctrl"):
+                r = _sp.run(["wmctrl", "-c", want], capture_output=True, timeout=5)
+                if r.returncode == 0:
+                    return f"Close requested for window: {want}"
+            if want and _sh.which("xdotool"):
+                r = _sp.run(
+                    ["xdotool", "search", "--name", want, "windowclose"],
+                    capture_output=True, timeout=5,
+                )
+                if r.returncode == 0:
+                    return f"Close requested for window: {want}"
+            return "window close by title needs wmctrl or xdotool on Linux."
+        except Exception as e:
+            return f"Could not close window: {e}"
+    return "Closing a window by title is supported on Windows/Linux."
+
+
 def _select_all() -> str:
     return _hotkey("ctrl", "a")
 
@@ -690,6 +788,11 @@ def computer_control(
 
         elif action in ("list_windows", "windows", "what_is_open"):
             return _list_windows()
+
+        elif action in ("close_window", "window_close", "close_app_window"):
+            return _close_window(
+                str(parameters.get("title", "") or parameters.get("text", "") or "")
+            )
 
         elif action == "screen_size":
             return _get_screen_size()

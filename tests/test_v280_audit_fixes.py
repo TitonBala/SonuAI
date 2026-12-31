@@ -1,4 +1,4 @@
-"""v2.9.1 deep-audit regression tests.
+"""v2.9.2 deep-audit regression tests.
 
 Found by repo-wide pyflakes/undefined-name audit + host-matching review
 after v2.7.10 (PR #11 merged to main):
@@ -106,7 +106,7 @@ class WeatherNativeWindowTest(unittest.TestCase):
 
 class CleanTempSafetyTest(unittest.TestCase):
     def test_stale_nonempty_temp_dir_survives_cleanup(self):
-        # Regression (v2.9.1 CI): clean_temp_and_junk recursively deleted
+        # Regression (v2.9.2 CI): clean_temp_and_junk recursively deleted
         # every stale subdirectory of the SHARED temp root — including
         # pytest's basetemp mid-suite (126 setup errors) and, on user PCs,
         # other apps' temp workspaces. Only stale FILES and EMPTY dirs

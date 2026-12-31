@@ -1162,7 +1162,7 @@ TOOL_DECLARATIONS = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey (or hotkeys) | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | screen_find | screen_click | random_data | user_data"},
+                "action":      {"type": "STRING", "description": "type | smart_type | click | double_click | right_click | hotkey (or hotkeys) | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | list_windows | close_window | screen_find | screen_click | random_data | user_data"},
                 "text":        {"type": "STRING", "description": "Text to type or paste"},
                 "x":           {"type": "INTEGER", "description": "X coordinate"},
                 "y":           {"type": "INTEGER", "description": "Y coordinate"},
@@ -3040,15 +3040,31 @@ class SonuAILive:
 
         if not sent_live and not getattr(self, "_agent_off", False):
             reply = ""
-            try:
-                self.ui.set_state("THINKING")
-                # Hard cap: with the internet OFF, provider calls can hang
-                # on DNS/connect retries — never leave the user in silence.
-                reply = await asyncio.wait_for(
-                    self._telegram_run_command(text), timeout=15.0
-                )
-            except Exception as fe:
-                print(f"[SONUAI] ⚠️ fallback text reply failed ({fe})")
+            # Offline brain first when Live is fully down: instant,
+            # memory-grounded answers (works in airplane mode).
+            if self.session is None or not self._ready:
+                try:
+                    from core.voice.offline_brain import offline_reply as _off_reply
+
+                    _rolling = "".join(getattr(self, "_rolling_parts", []) or [])[-3000:]
+                    reply = _off_reply(
+                        text,
+                        lang=self._current_live_language(),
+                        memory=load_memory(),
+                        rolling=_rolling,
+                    ) or ""
+                except Exception:
+                    reply = ""
+            if not reply:
+                try:
+                    self.ui.set_state("THINKING")
+                    # Hard cap: with the internet OFF, provider calls can hang
+                    # on DNS/connect retries — never leave the user in silence.
+                    reply = await asyncio.wait_for(
+                        self._telegram_run_command(text), timeout=15.0
+                    )
+                except Exception as fe:
+                    print(f"[SONUAI] ⚠️ fallback text reply failed ({fe})")
             if not getattr(self, "_agent_off", False):
                 if reply:
                     self.ui.write_log(f"Sonu AI: {reply}")
@@ -3464,6 +3480,109 @@ class SonuAILive:
                     q_ann.append(text)
         asyncio.run_coroutine_threadsafe(_send(), self._loop)
 
+    def _feed_offline_ears(self, data: bytes) -> None:
+        """Tap normalized 16 kHz PCM into the offline ear while Live is down."""
+        try:
+            if getattr(self, "_agent_off", False) or not data:
+                return
+            if getattr(self, "_offline_speaking", False):
+                return  # never transcribe Sonu's own offline voice (echo)
+            buf = getattr(self, "_offline_ear_buf", None)
+            if buf is None:
+                buf = self._offline_ear_buf = bytearray()
+                self._offline_ear_speech = False
+                self._offline_ear_silence = 0.0
+            if not getattr(self, "_offline_ears_started", False):
+                self._offline_ears_started = True
+                threading.Thread(
+                    target=self._offline_ears_loop, daemon=True,
+                    name="SonuOfflineEars",
+                ).start()
+            buf.extend(data)
+            cap = 16000 * 2 * 20  # ~20 s of PCM16
+            if len(buf) > cap:
+                del buf[: len(buf) - cap]
+        except Exception:
+            pass
+
+    def _offline_ears_loop(self) -> None:
+        """Energy-endpoint the offline-ear buffer and transcribe utterances
+        with tinyASR while Gemini Live is unavailable (airplane mode)."""
+        import numpy as np
+
+        while not getattr(self, "_agent_off", False):
+            time.sleep(0.25)
+            try:
+                buf = getattr(self, "_offline_ear_buf", None)
+                if buf is None:
+                    continue
+                if (getattr(self, "session", None) is not None and getattr(self, "_ready", False)) or \
+                        getattr(self, "_offline_speaking", False):
+                    # Live owns the mic again (or Sonu is speaking):
+                    # drop buffered audio instead of transcribing it.
+                    if buf:
+                        buf.clear()
+                    self._offline_ear_speech = False
+                    self._offline_ear_silence = 0.0
+                    continue
+                if len(buf) < 3200:  # < 0.1 s
+                    continue
+                tail = np.frombuffer(bytes(buf[-3200:]), dtype=np.int16)
+                tail_rms = float(
+                    np.sqrt(np.mean(tail.astype(np.float32) ** 2))
+                ) if tail.size else 0.0
+                if tail_rms > 400.0:
+                    self._offline_ear_speech = True
+                    self._offline_ear_silence = 0.0
+                elif getattr(self, "_offline_ear_speech", False):
+                    self._offline_ear_silence = float(
+                        getattr(self, "_offline_ear_silence", 0.0) or 0.0
+                    ) + 0.25
+                    if self._offline_ear_silence >= 0.9:
+                        segment = bytes(buf)
+                        buf.clear()
+                        self._offline_ear_speech = False
+                        self._offline_ear_silence = 0.0
+                        self._transcribe_offline_segment(segment)
+            except Exception:
+                pass
+
+    def _transcribe_offline_segment(self, pcm_bytes: bytes) -> None:
+        def _run() -> None:
+            try:
+                import numpy as np
+
+                from core.voice import tinyasr_bridge
+
+                lang = "bn"
+                try:
+                    lang = str(self._current_live_language() or "bn").lower()[:2]
+                except Exception:
+                    pass
+                if not tinyasr_bridge.available(lang):
+                    return
+                samples = np.frombuffer(pcm_bytes, dtype=np.int16)
+                if samples.size < 8000:  # < 0.5 s — not a real utterance
+                    return
+                text = (tinyasr_bridge.transcribe(samples, lang=lang) or "").strip()
+                if len(text) < 2:
+                    return
+                print(f"[OfflineEar] 🎧 heard: {text!r}")
+                try:
+                    self.ui.write_log(f"You: {text}")
+                except Exception:
+                    pass
+                threading.Thread(
+                    target=self._on_text_command, args=(text,),
+                    kwargs={"source": "pc"}, daemon=True,
+                ).start()
+            except Exception:
+                pass
+
+        threading.Thread(
+            target=_run, daemon=True, name="SonuOfflineEarTx"
+        ).start()
+
     def _offline_speak(self, text: str, force: bool = False) -> bool:
         """Speak via the bundled offline voice when Live is fully down.
 
@@ -3508,6 +3627,7 @@ class SonuAILive:
                 return False
             cid = str(prof.get("active_character") or "")
             def _run_offline() -> None:
+                self._offline_speaking = True
                 try:
                     spoken = mgr.speak(
                         text=text,
@@ -3535,6 +3655,11 @@ class SonuAILive:
                             q.append(text)
                     except Exception:
                         pass
+                try:
+                    time.sleep(0.4)  # let speaker tail/room echo die out
+                except Exception:
+                    pass
+                self._offline_speaking = False
 
             threading.Thread(target=_run_offline, daemon=True).start()
             return True
@@ -6061,14 +6186,24 @@ class SonuAILive:
                 sess = getattr(self, "session", None)
                 if sess is None or getattr(self, "_reconnecting", False):
                     continue
-                # Voice always wins the shared Live connection.
-                if (time.monotonic() - getattr(self, "_last_user_voice_ts", 0.0)) < 1.45:
-                    continue
-                if getattr(self, "_is_speaking", False):
+                # Voice has priority on the shared Live connection, but
+                # the old hard gates (no frames while Sonu speaks, 1.45s
+                # after every user utterance, any queued mic chunk)
+                # starved the feed during normal conversation — the
+                # reported "sometimes sees, sometimes not". The send
+                # lock already serializes frames behind audio; only skip
+                # when audio is genuinely backlogged or the user just
+                # started a fresh utterance (half-second grace).
+                if (time.monotonic() - getattr(self, "_last_user_voice_ts", 0.0)) < 0.5:
                     continue
                 out_q = getattr(self, "out_queue", None)
-                if out_q is not None and not out_q.empty():
-                    continue
+                if out_q is not None:
+                    try:
+                        if out_q.qsize() > 8:
+                            continue
+                    except Exception:
+                        if not out_q.empty():
+                            continue
 
                 profile = up.get_profile()
                 live_kind = str(profile.get("vision_live_source") or "off").strip().lower()
@@ -6767,6 +6902,10 @@ class SonuAILive:
                 return
             hw_sr = int(getattr(self, "_mic_hw_rate", SEND_SAMPLE_RATE) or SEND_SAMPLE_RATE)
             data = self._normalize_and_resample_mic(data, hw_sr)
+            # Offline ears tap: while Live is down the same 16 kHz PCM
+            # feeds the local tinyASR ear so voice keeps working offline.
+            if getattr(self, "session", None) is None or not getattr(self, "_ready", False):
+                self._feed_offline_ears(data)
             now_m = time.monotonic()
             # v2.5.0: Yield 16kHz input channel to Mobile Mic while user is actively speaking on Mobile
             # (or while Mobile Mic is actively streaming and PC room has no speech) so PC silence NEVER

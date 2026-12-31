@@ -45,63 +45,64 @@ def test_native_loop_guards_signal_during_start():
 # ── 2/3) Conversation routing + bubble buckets ──────────────────────────
 
 def _bare_ui():
+    # v2.9.2: conversation is frame-based bubbles (records), not tk.Text.
     import ui as ui_mod
     from ui import SonuAIUI
 
     if getattr(ui_mod, "tk", None) is None:
         ui_mod.tk = types.SimpleNamespace(END="end")
     ui = SonuAIUI.__new__(SonuAIUI)
-    ui.log_text = mock.MagicMock()
-    ui.log_text.winfo_width.return_value = 1028
     ui._chat_style_cfg = {"font_family": "Segoe UI", "font_size": 11}
+    ui._chat_records = []
+    ui._chat_stream_rec = None
+    ui._chat_body = None
+    ui._stream_active = False
     ui._chat_timestamp = lambda: ""
-    ui._chat_icon = lambda *a, **k: None
-    ui._ensure_clean_turn_break = lambda: None
-    rich = []
-    ui._insert_rich_segments = lambda text, tag, bucket=True: rich.append((text, tag))
     actions = []
     ui._emit_action_entry = lambda text: actions.append(text)
-    return ui, rich, actions
+    return ui, actions
 
 
 def test_sys_lines_leave_the_conversation():
-    ui, rich, actions = _bare_ui()
+    ui, actions = _bare_ui()
     ui._emit_turn_entry("SYS: Microphone muted.")
     assert actions == ["Microphone muted."]
-    assert rich == []
+    assert ui._chat_records == []
 
 
 def test_tool_and_error_lines_leave_the_conversation():
-    ui, rich, actions = _bare_ui()
+    ui, actions = _bare_ui()
     ui._emit_turn_entry("[browser] Opened: https://www.youtube.com/")
     ui._emit_turn_entry("ERR: Reply failed — boom")
     assert actions[0] == "[browser] Opened: https://www.youtube.com/"
     assert actions[1].startswith("⚠")
-    assert rich == []
+    assert ui._chat_records == []
 
 
 def test_ai_and_you_lines_still_render_in_conversation():
-    ui, rich, actions = _bare_ui()
+    ui, actions = _bare_ui()
     ui._emit_turn_entry("Sonu AI: hello there")
     ui._emit_turn_entry("You: play a song")
-    bodies = [text for text, _tag in rich]
-    assert "hello there" in bodies
-    assert "play a song" in bodies
+    got = [(r["role"], r["text"]) for r in ui._chat_records]
+    assert ("ai", "hello there") in got
+    assert ("you", "play a song") in got
     assert actions == []
 
 
-def test_short_text_gets_tight_bubble_bucket():
-    ui, _rich, _actions = _bare_ui()
-    assert ui._bubble_bucket_tag("ai", "hi") == "ai_b30"
-    assert ui._bubble_bucket_tag("you", "hi") == "you_b30"
-    assert ui._bubble_bucket_tag("ai_hdr", " SONU AI") == "ai_hdr_b30"
+def test_short_text_gets_tight_bubble_geometry():
+    ui, _actions = _bare_ui()
+    chars, lines = ui._chat_bubble_geometry("hi", ("Segoe UI", 11), 1000)
+    assert chars <= 8
+    assert lines == 1
 
 
-def test_long_text_falls_back_to_wide_bubble():
-    ui, _rich, _actions = _bare_ui()
-    assert ui._bubble_bucket_tag("ai", "x" * 400) == "ai"
-    # Non-bubble tags are never bucketed.
-    assert ui._bubble_bucket_tag("sys", "hi") == "sys"
+def test_long_text_wraps_inside_bubble():
+    ui, _actions = _bare_ui()
+    chars, lines = ui._chat_bubble_geometry("word " * 200, ("Segoe UI", 11), 1000)
+    assert chars <= 100
+    assert lines >= 5
+    _c2, lines2 = ui._chat_bubble_geometry("x" * 400, ("Segoe UI", 11), 1000)
+    assert lines2 >= 2
 
 
 # ── 4) Offline typed-message path ───────────────────────────────────────
