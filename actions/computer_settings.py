@@ -732,7 +732,7 @@ def clean_temp_and_junk() -> str:
                     # NEVER recursively delete other apps' temp directories:
                     # shared temp roots (%TEMP%, /tmp) hold active app data,
                     # editor state, and test basetemps. Only prune EMPTY
-                    # stale dirs (v2.9.1 CI fix: rmtree here deleted pytest's
+                    # stale dirs (v2.9.2 CI fix: rmtree here deleted pytest's
                     # basetemp mid-suite → 126 setup errors).
                     try:
                         os.rmdir(ep)  # fails harmlessly when non-empty
@@ -1533,11 +1533,8 @@ def computer_settings(
         try:
             from actions.vision_gesture import _service as _vs
             _vs.configure(player=player)
-            if player is not None and hasattr(player, "open_vision_preview"):
-                if hasattr(player, "_safe_ui"):
-                    player._safe_ui(player.open_vision_preview)
-                else:
-                    player.open_vision_preview()
+            # Camera ON is silent (user directive): the preview window
+            # opens only on an explicit "show/open camera preview" ask.
             return _vs.start("preview")
         except Exception as e:
             return f"Could not start camera: {e}"

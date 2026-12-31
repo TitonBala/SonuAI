@@ -910,7 +910,21 @@ def _is_non_visual_chat(user_text: str, explicit_angle: str) -> bool:
         )
     ):
         return True
-    return not any(tok in t for tok in _VISUAL_INTENT_TOKENS)
+    if any(tok in t for tok in _VISUAL_INTENT_TOKENS):
+        return False
+    # Only skip capture for CLEAR greetings/small-talk. The old rule
+    # (skip whenever no visual token matched) misfired on phrasings the
+    # token list missed — the model was told not to look and guessed,
+    # which is exactly the reported "sometimes sees, sometimes not".
+    _SMALLTALK = (
+        "hello", "how are you", "good morning", "good afternoon",
+        "good evening", "thanks", "thank you", "bye", "good night",
+        "কেমন আছো", "কেমন আছেন", "হ্যালো", "সালাম", "নমস্কার", "ধন্যবাদ",
+        "धन्यवाद", "नमस्ते", "कैसे हो", "कैसे हैं", "शुक्रिया",
+    )
+    if t in ("hi", "hii", "hi.", "hello", "hey") or t.startswith(("hi ", "hello ", "hey ")):
+        return True
+    return any(tok in t for tok in _SMALLTALK)
 
 
 _MOBILE_DEVICE_PATTERN = (

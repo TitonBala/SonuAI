@@ -1,4 +1,4 @@
-"""v2.9.1 deep-audit regression tests (second full-project pass).
+"""v2.9.2 deep-audit regression tests (second full-project pass).
 
 Areas re-verified per user direction: conversation chat, long-term
 memory, offline voice, screen vision, camera, project agents — with

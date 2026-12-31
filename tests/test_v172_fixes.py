@@ -89,7 +89,7 @@ class GPULauncherAndHardwareV172Test(unittest.TestCase):
         fui = FakeUI()
         eng = GPUStudioEngine(fui)
         try:
-            # v2.9.1: GPU Studio opens in Sonu's OWN native window —
+            # v2.9.2: GPU Studio opens in Sonu's OWN native window —
             # the Chrome/Edge --app + webbrowser fallback is retired.
             mgr = mock.MagicMock()
             mgr.open_window.return_value = (True, "")

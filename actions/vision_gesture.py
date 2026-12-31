@@ -994,7 +994,10 @@ def vision_gesture(
             if (action in ("start_camera", "camera_on", "open_camera", "enable_camera", "turn_on_camera", "preview") and "mode" not in params)
             else mode
         )
-        if action in ("start_camera", "camera_on", "open_camera", "enable_camera", "turn_on_camera", "preview") and player is not None and hasattr(player, "open_vision_preview"):
+        # Preview WINDOW only when the user explicitly asks to SEE the
+        # preview (user directive): merely turning the camera on / looking
+        # captures silently — no window pops up.
+        if action in ("preview", "open_preview", "show_preview", "camera_preview", "show_camera") and player is not None and hasattr(player, "open_vision_preview"):
             try:
                 player.open_vision_preview()
             except Exception:

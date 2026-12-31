@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
 class TestV181HearingAndMic(unittest.TestCase):
     def test_app_version_is_181(self):
         import main
-        self.assertEqual(main.APP_VERSION, "2.9.1")
+        self.assertEqual(main.APP_VERSION, "2.9.2")
 
     def test_stop_playback_resets_echo_gate_immediately(self):
         import main
@@ -142,7 +142,7 @@ class TestV181ConnectedAppsIconsAndDeleteEdit(unittest.TestCase):
         import connected_apps as ca
         from actions.send_message import send_message
 
-        # Native windows (v2.9.1, CDP retired): background agent work creates
+        # Native windows (v2.9.2, CDP retired): background agent work creates
         # the window hidden and NEVER focuses it — focus happens only inside
         # the explicit `if not background:` branch of _ensure_connected_browser.
         src = (ROOT / "connected_apps.py").read_text(encoding="utf-8")

@@ -97,7 +97,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000000; font-family: "Segoe UI", sans-serif; }
   #yt-iframe { position: fixed; left: 0; right: 0; top: 0; bottom: 52px; width: 100vw; height: calc(100vh - 52px); border: 0; display: block; background: #000000; }
   #sonu-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: rgba(12, 10, 18, 0.94); border-top: 1px solid rgba(244, 114, 182, 0.35); color: #f8fafc; z-index: 10; }
-  #sonu-bar .ttl { font-size: 12px; font-weight: 700; color: #f472b6; letter-spacing: 0.4px; white-space: nowrap; }
+  #sonu-bar .ttl { font-size: 12px; font-weight: 700; color: #f472b6; letter-spacing: 0.4px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
   #sonu-bar button { background: #2a2438; color: #f8fafc; border: 1px solid rgba(244, 114, 182, 0.4); border-radius: 8px; min-width: 36px; height: 34px; padding: 0 10px; font-size: 15px; cursor: pointer; }
   #sonu-bar button:hover { background: #3b2f52; }
   #sonu-bar input[type=range] { accent-color: #f472b6; cursor: pointer; }
@@ -114,7 +114,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   referrerpolicy="strict-origin-when-cross-origin"
 ></iframe>
 <div id="sonu-bar">
-  <span class="ttl">SONU&nbsp;AI</span>
+  <span class="ttl" id="sonu-title">SONU&nbsp;AI</span>
   <button id="btn-play" title="Play / Pause">▶</button>
   <input id="seek" type="range" min="0" max="1000" value="0">
   <span id="times">0:00 / 0:00</span>
@@ -133,6 +133,8 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   let curVol = 100;
   let curMuted = false;
   let lastState = -1, curTime = 0, durTime = 0, endedSent = false, seeking = false;
+  let firstDur = 0, adSkipArmed = false, adSkipDone = false;
+  const triedVids = new Set();
   const originParam = encodeURIComponent(location.origin);
   const $ = (id) => document.getElementById(id);
 
@@ -141,7 +143,8 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     curVid = vid;
     endedSent = false;
     lastState = -1; curTime = 0; durTime = 0;
-    frame.src = "https://www.youtube.com/embed/" + encodeURIComponent(vid)
+    firstDur = 0; adSkipArmed = false; adSkipDone = false;
+    frame.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(vid)
       + "?autoplay=1&controls=1&rel=0&modestbranding=1"
       + "&fs=1&playsinline=1&disablekb=0&enablejsapi=1&origin=" + originParam;
   }
@@ -175,6 +178,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   }
 
   async function handleTrackEnded() {
+    if (adSkipArmed) { adSkipArmed = false; return; }  // an ad ending is not the track ending
     if (endedSent) return;
     endedSent = true;
     try { ytCmd("stopVideo"); } catch (_) {}
@@ -182,6 +186,38 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     document.body.innerHTML = "<div style='display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#07080d;color:#f8fafc;font-family:Segoe UI,sans-serif;gap:10px;'><div style='font-size:20px;font-weight:700;'>✓ Playback Completed</div><div style='font-size:13px;color:#94a3b8;'>Single-Track Mode — Stopped cleanly (No Auto-Next)</div></div>";
     try { await fetch("/ended", { method: "POST" }); } catch (_) {}
     setTimeout(() => { window.close(); }, 900);
+  }
+
+  async function handleEmbedBlocked(vid) {
+    if (triedVids.has(vid)) { showBlockedOverlay(vid); return; }
+    triedVids.add(vid);
+    try {
+      const r = await fetch("/embed_blocked?vid=" + encodeURIComponent(vid), { cache: "no-store" });
+      const st = await r.json();
+      if (st && st.video_id && st.video_id !== vid && !triedVids.has(st.video_id)) {
+        loadIframe(st.video_id);
+        return;
+      }
+    } catch (_) {}
+    showBlockedOverlay(vid);
+  }
+
+  function showBlockedOverlay(vid) {
+    const w = "https://www.youtube.com/watch?v=" + encodeURIComponent(vid);
+    frame.style.display = "none";
+    const ov = document.createElement("div");
+    ov.id = "sonu-blocked";
+    ov.innerHTML = "<div style='display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;height:100%;background:#07080d;color:#f8fafc;font-family:Segoe UI,sans-serif;gap:12px;text-align:center;padding:20px;'>"
+      + "<div style='font-size:19px;font-weight:700;'>This video blocks playback inside apps</div>"
+      + "<div style='font-size:13px;color:#94a3b8;max-width:520px;'>The owner disabled embedding, so Sonu cannot play it in the clean player. No other upload matched either.</div>"
+      + "<div style='display:flex;gap:10px;'>"
+      + "<a href='" + w + "' target='_self' style='background:#e5094f;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:9px;'>▶ Play on YouTube</a>"
+      + "<button id='sonu-blocked-close' style='background:#2a2438;color:#f8fafc;border:1px solid rgba(244,114,182,0.4);font-weight:700;font-size:13px;padding:10px 18px;border-radius:9px;cursor:pointer;'>✕ Close player</button>"
+      + "</div></div>";
+    ov.style.cssText = "position:fixed;left:0;right:0;top:0;bottom:52px;z-index:9;background:#000;";
+    document.body.appendChild(ov);
+    const cb = document.getElementById("sonu-blocked-close");
+    if (cb) cb.addEventListener("click", () => { try { fetch("/close", { method: "POST" }); } catch (_) {} });
   }
 
   window.sonuPlayer = {
@@ -212,7 +248,21 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
         if (lastState === 0) { handleTrackEnded(); return; }
       }
       if (typeof info.currentTime === "number") curTime = info.currentTime;
-      if (typeof info.duration === "number" && info.duration > 0) durTime = info.duration;
+      if (typeof info.duration === "number" && info.duration > 0) {
+        durTime = info.duration;
+        if (!firstDur) firstDur = info.duration;
+        // Best-effort pre-roll ad skip: on a long video, a sudden short
+        // "duration" is an ad rather than the track — seek past it once.
+        if (!adSkipDone && firstDur > 180 && info.duration >= 5 && info.duration <= 60 && info.duration < firstDur * 0.5) {
+          adSkipArmed = true;
+        } else if (info.duration === firstDur) {
+          adSkipArmed = false;
+        }
+        if (adSkipArmed && info.duration > 0 && (info.currentTime || 0) >= 3) {
+          adSkipArmed = false; adSkipDone = true;
+          ytCmd("seekTo", [Math.max(0, info.duration - 0.1), true]);
+        }
+      }
       paint();
     } else if (msg.event === "onStateChange") {
       lastState = msg.info;
@@ -221,7 +271,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     } else if (msg.event === "onError" || (msg.info && typeof msg.info === "number")) {
       const code = typeof msg.info === "number" ? msg.info : msg.data;
       if ([100, 101, 150, 153].includes(code) && curVid) {
-        location.replace("https://www.youtube.com/watch?v=" + encodeURIComponent(curVid) + "&sonu_iframe=1");
+        handleEmbedBlocked(curVid);
       }
     }
   });
@@ -268,6 +318,29 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     paint();
   });
 
+  document.addEventListener("keydown", (e) => {
+    try {
+      if (e.target && e.target.tagName === "INPUT" && e.target.type !== "range") return;
+      const k = (e.key || "").toLowerCase();
+      if (k === " " || k === "k") {
+        e.preventDefault();
+        if (lastState === 1) ytCmd("pauseVideo"); else { ytCmd("playVideo"); ytCmd("unMute"); }
+      } else if (k === "arrowright") {
+        ytCmd("seekTo", [curTime + 10, true]);
+      } else if (k === "arrowleft") {
+        ytCmd("seekTo", [Math.max(0, curTime - 10), true]);
+      } else if (k === "arrowup") {
+        e.preventDefault(); curVol = Math.min(100, curVol + 10); ytCmd("setVolume", [curVol]); paint();
+      } else if (k === "arrowdown") {
+        e.preventDefault(); curVol = Math.max(0, curVol - 10); ytCmd("setVolume", [curVol]); paint();
+      } else if (k === "m") {
+        curMuted = !curMuted; ytCmd(curMuted ? "mute" : "unMute"); paint();
+      } else if (k === "f") {
+        $("btn-fs").click();
+      }
+    } catch (_) {}
+  });
+
   if (curVid) loadIframe(curVid);
   paint();
 
@@ -276,6 +349,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
       const r = await fetch("/state", { cache: "no-store" });
       if (!r.ok) return;
       const st = await r.json();
+      try { if (st.title) $("sonu-title").textContent = st.title; } catch (_) {}
       if (typeof st.volume === "number" && st.volume !== curVol) {
         curVol = Math.max(0, Math.min(100, Math.round(st.volume)));
         ytCmd("setVolume", [curVol]);
@@ -345,6 +419,18 @@ def _ensure_iframe_server() -> int:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
+                    return
+                if parsed.path == "/embed_blocked":
+                    _qs = parse_qs(parsed.query)
+                    _vid = (_qs.get("vid") or [""])[0]
+                    _alt = _find_embeddable_alternative(_vid)
+                    payload = json.dumps({"video_id": _alt or ""}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
                     return
                 if parsed.path == "/state":
                     payload = json.dumps({
@@ -431,7 +517,7 @@ def _open_player_window(url: str, seq: int = 0) -> str:
     from core.media.native_window import get_native_window
 
     ok, err = get_native_window().show(
-        url, title="Sonu AI • YouTube", width=880, height=560
+        url, title="Sonu AI • YouTube", width=1100, height=680
     )
     if not ok:
         raise RuntimeError(err or "Native YouTube player window could not start")
@@ -460,6 +546,48 @@ def _parse_yt_duration_sec(dur_str: str) -> int:
     if len(parts) == 2:
         return parts[0] * 60 + parts[1]
     return parts[0] if len(parts) == 1 else 0
+
+
+def _search_candidates(query: str, limit: int = 6) -> list[tuple[str, str]]:
+    """Ordered (video_id, title) candidates from a YouTube search scrape."""
+    if not _REQUESTS_OK or not (query or "").strip():
+        return []
+    try:
+        r = requests.get(
+            "https://www.youtube.com/results?search_query=" + quote(query),
+            headers=HEADERS, timeout=12,
+        )
+        html = r.text
+    except Exception:
+        return []
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for m in re.finditer(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"', html):
+        vid = m.group(1)
+        if vid in seen:
+            continue
+        seen.add(vid)
+        block = html[m.start(): m.start() + 9500]
+        tm = re.search(r'"title":\{"runs":\[\{"text":"' + _YT_STR_PAT + r'"', block)
+        title = _unescape_yt_json_str(tm.group(1)) if tm else ""
+        out.append((vid, title))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _find_embeddable_alternative(blocked_vid: str) -> str | None:
+    """Another upload of the same title that allows embedding (the owner
+    of the blocked video disabled /embed). None → the player shows a
+    clean in-shell notice instead of dumping into the watch page."""
+    blocked = str(blocked_vid or "").strip()
+    query = str(_PLAYER_STATE.get("title") or "").strip()
+    if not query:
+        return None
+    for vid, _ttl in _search_candidates(query, limit=6):
+        if vid and vid != blocked:
+            return vid
+    return None
 
 
 def _resolve_search(query: str) -> tuple[str | None, str | None]:

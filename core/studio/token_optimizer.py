@@ -133,7 +133,7 @@ class FrameDiffVisionGate:
         self,
         global_threshold: float = 0.011,
         quadrant_threshold: float = 0.030,
-        heartbeat_sec: float = 25.0,
+        heartbeat_sec: float = 10.0,
         voice_freshness_sec: float = 2.5,
     ) -> None:
         self._lock = threading.Lock()
