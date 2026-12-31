@@ -52,8 +52,15 @@ def age_from_dob(day, month, year, _today=None):
 def finalize_setup(lang: str = DEFAULT_LANG, cid: str = "",
                    name: str = "", age: str = "",
                    api_key: str = "", dob: str = "",
-                   timezone: str = "") -> dict:
-    """Persist wizard choices + seed every character memory. Returns profile."""
+                   timezone: str = "",
+                   setup_voice_guidance=None,
+                   pc_calibration_opt_in=None) -> dict:
+    """Persist wizard choices + seed every character memory. Returns profile.
+
+    v2.9.8: ``setup_voice_guidance`` (spoken step guidance, default ON,
+    fully offline) and ``pc_calibration_opt_in`` (run the one-time PC
+    calibration right after setup) persist when the GUI passes them;
+    None leaves the stored values untouched (headless/unit defaults)."""
     lang = normalize_lang(lang) or DEFAULT_LANG          # fallback: Hindi
     if cid not in CHARACTER_IDS:
         cid = CHARACTER_IDS[0]
@@ -74,17 +81,98 @@ def finalize_setup(lang: str = DEFAULT_LANG, cid: str = "",
             print(f"[Wizard] ⚠️ API key save failed: {e}")
 
     ensure_characters()
-    profile = save_profile({
+    _patch = {
         "wizard_completed": True,
         "language": lang,
         "active_character": cid,
         "user": {"name": name, "age": age, "dob": dob,
                  "timezone": str(timezone or DEFAULT_TIMEZONE)},
-    })
+    }
+    if setup_voice_guidance is not None:
+        _patch["setup_voice_guidance"] = bool(setup_voice_guidance)
+    _flow_done = False
+    try:
+        _flow_done = bool(get_profile().get("pc_calibration_flow_done"))
+    except Exception:
+        _flow_done = False
+    if pc_calibration_opt_in is not None and not _flow_done:
+        # One-time calibration consent (wizard Confirm step, default ON):
+        # opting in enables the local inventory; opting out declines it
+        # AND latches the once-only flow so it never appears again.
+        if bool(pc_calibration_opt_in):
+            _patch["privacy_pc_inventory_enabled"] = True
+            _patch["pc_inventory_declined"] = False
+            _patch["pc_calibration_flow_done"] = False
+        else:
+            _patch["pc_inventory_declined"] = True
+            _patch["pc_calibration_flow_done"] = True
+    profile = save_profile(_patch)
     seed_character_memories(name, age, lang, dob=dob, timezone=timezone)
     print(f"[Wizard] ✅ setup complete — lang={lang} character={cid} "
           f"name={name!r} age={age!r}")
     return profile
+
+
+# ── Spoken step guidance (v2.9.8): fully offline bundled voices ────────
+_WIZARD_VOICE_LINES = {
+    "bn": (
+        "স্বাগতম! প্রথমে আপনার ভাষা বেছে নিন।",
+        "এখন আপনার সঙ্গী বেছে নিন — best friend, girlfriend, daughter, নাকি sister?",
+        "আপনার নাম আর জন্ম তারিখ দিন।",
+        "আপনার Gemini API key দিন। না দিলেও চলবে, পরে Settings থেকে দেওয়া যাবে।",
+        "সব ঠিক আছে তো? Save and Start চাপুন। এরপর Sonu আপনার PC একবার calibration করবে।",
+    ),
+    "hi": (
+        "स्वागत है! पहले अपनी भाषा चुनें।",
+        "अब अपना साथी चुनें — best friend, girlfriend, daughter, या sister?",
+        "अपना नाम और जन्म तिथि डालें।",
+        "अपनी Gemini API key डालें। न डालें तो भी चलेगा, बाद में Settings से दे सकते हैं।",
+        "सब ठीक है? Save and Start दबाएं। इसके बाद Sonu आपका PC एक बार calibrate करेगा।",
+    ),
+    "en": (
+        "Welcome! First, choose your language.",
+        "Now choose your companion — best friend, girlfriend, daughter, or sister?",
+        "Enter your name and date of birth.",
+        "Enter your Gemini API key. You can skip it and add it later in Settings.",
+        "All good? Press Save and Start. Then Sonu will run a one-time PC calibration.",
+    ),
+}
+
+
+def wizard_voice_line(lang: str, step_idx: int) -> str:
+    """Spoken guidance line for a wizard step (pure; tests drive this)."""
+    code = normalize_lang(lang) or DEFAULT_LANG
+    lines = _WIZARD_VOICE_LINES.get(code) or _WIZARD_VOICE_LINES["en"]
+    idx = max(0, min(int(step_idx or 0), len(lines) - 1))
+    return lines[idx]
+
+
+def speak_wizard_line(text: str, lang: str, character_id: str = "") -> bool:
+    """Speak one guidance line with the bundled OFFLINE voice on a worker
+    thread (never blocks the Tk loop; silent no-op without assets).
+    Works with no network and no API key — first-run safe."""
+    line = str(text or "").strip()
+    if not line:
+        return False
+    try:
+        import threading
+
+        def _run():
+            try:
+                from core.voice.voice_manager import get_offline_voice_manager
+
+                get_offline_voice_manager().speak(
+                    line, normalize_lang(lang) or DEFAULT_LANG,
+                    character_id=str(character_id or ""),
+                    mood="calm", mode="",
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_run, daemon=True, name="wizard-voice").start()
+        return True
+    except Exception:
+        return False
 
 
 def _apply_wizard_chrome(win) -> None:
@@ -155,6 +243,13 @@ def run_wizard() -> dict:
         "timezone": str(ex_user.get("timezone") or DEFAULT_TIMEZONE),
         "api_key": "",
         "done": False,
+        # v2.9.8: spoken guidance default ON (existing explicit False
+        # sticks); one-time PC calibration opt-in defaults ON unless
+        # the once-only flow already ran.
+        "voice_guidance": existing.get("setup_voice_guidance") is not False,
+        "calibration_done": bool(existing.get("pc_calibration_flow_done")
+                                 or existing.get("pc_calibrated")),
+        "pc_opt_in": True,
     }
     chars = load_characters()
 
@@ -342,6 +437,27 @@ def run_wizard() -> dict:
             lang_btns[l] = (card, t1, t2)
 
         pick(state["lang"])
+
+        # 🔊 Spoken guidance toggle (default ON; offline bundled voice).
+        _vg_row = tk.Frame(body, bg=F.WIZ_PANEL)
+        _vg_row.pack(fill="x", padx=26, pady=(0, 16))
+        _vg_var = tk.BooleanVar(value=bool(state.get("voice_guidance")))
+
+        def _vg_toggled():
+            state["voice_guidance"] = bool(_vg_var.get())
+            if state["voice_guidance"]:
+                speak_wizard_line(
+                    wizard_voice_line(state["lang"], state["step"]),
+                    state["lang"], state.get("cid") or "")
+
+        tk.Checkbutton(
+            _vg_row, variable=_vg_var, command=_vg_toggled,
+            text="\U0001f50a Spoken guidance during setup (offline voice)",
+            bg=F.WIZ_PANEL, fg=F.WIZ_TEXT, activebackground=F.WIZ_PANEL,
+            activeforeground=F.WIZ_TEXT, selectcolor=F.WIZ_PANEL2,
+            font=(F.PRIMARY, 10, "bold"), cursor="hand2",
+        ).pack(side="left")
+        state["_vg_var"] = _vg_var
 
     # ── STEP 1: character ────────────────────────────────────────────────────
     def step_character():
@@ -715,6 +831,8 @@ def run_wizard() -> dict:
             ("Date of Birth",  dob_age),
             ("Time Zone",      state.get("timezone") or DEFAULT_TIMEZONE),
             ("Gemini API Key", key_state),
+            ("Voice Guidance", "✓ On — Sonu speaks during setup & calibration"
+             if state.get("voice_guidance") else "Off"),
         ]
         for idx_r, (k, v) in enumerate(lines):
             r = tk.Frame(box, bg=F.WIZ_PANEL2)
@@ -728,6 +846,35 @@ def run_wizard() -> dict:
             text="✓  Separate private memory vaults will be initialized for all 4 companions.",
             bg=F.WIZ_PANEL2, fg=F.WIZ_OK, font=(F.PRIMARY, 9, "bold")
         ).pack(anchor="w", padx=18, pady=(6, 12))
+
+        # 🔍 One-time PC calibration consent (v2.9.8): runs right after
+        # setup with animation + voice narration; never again after.
+        if state.get("calibration_done"):
+            tk.Label(
+                body,
+                text="✓  PC calibration already completed — it runs only once, on first setup.",
+                bg=F.WIZ_PANEL, fg=F.WIZ_OK, font=(F.PRIMARY, 10, "bold"),
+            ).pack(anchor="w", padx=26, pady=(4, 0))
+        else:
+            _pc_var = tk.BooleanVar(value=bool(state.get("pc_opt_in", True)))
+
+            def _pc_toggled():
+                state["pc_opt_in"] = bool(_pc_var.get())
+
+            tk.Checkbutton(
+                body, variable=_pc_var, command=_pc_toggled,
+                text="\U0001f50d After setup: scan my PC once (apps & folders \u2014 local only, with voice narration)",
+                bg=F.WIZ_PANEL, fg=F.WIZ_TEXT, activebackground=F.WIZ_PANEL,
+                activeforeground=F.WIZ_TEXT, selectcolor=F.WIZ_PANEL2,
+                font=(F.PRIMARY, 10, "bold"), cursor="hand2", anchor="w",
+            ).pack(fill="x", padx=26, pady=(10, 0))
+            state["_pc_var"] = _pc_var
+            tk.Label(
+                body,
+                text="Sonu learns your installed apps and key folders once so it can find and open everything instantly later. Only names/paths are indexed, on this PC only.",
+                bg=F.WIZ_PANEL, fg=F.WIZ_DIM, font=(F.PRIMARY, 9),
+                justify="left", wraplength=720, anchor="w",
+            ).pack(fill="x", padx=26, pady=(2, 0))
 
     # ── navigation ───────────────────────────────────────────────────────────
     STEPS = [step_language, step_character, step_identity, step_apikey, step_confirm]
@@ -786,6 +933,10 @@ def run_wizard() -> dict:
                     state.get("api_key", ""),
                     dob=state.get("dob", ""),
                     timezone=state.get("timezone") or DEFAULT_TIMEZONE,
+                    setup_voice_guidance=bool(state.get("voice_guidance")),
+                    pc_calibration_opt_in=(
+                        None if state.get("calibration_done")
+                        else bool(state.get("pc_opt_in", True))),
                 )
             except Exception as e:
                 print(f"[Wizard] finalize error: {e}")
@@ -796,6 +947,11 @@ def run_wizard() -> dict:
         state["step"] = idx
         STEPS[idx]()
         refresh_chrome()
+        # Spoken step guidance (offline; toggle lives on the Language step).
+        if state.get("voice_guidance"):
+            speak_wizard_line(
+                wizard_voice_line(state["lang"], idx),
+                state["lang"], state.get("cid") or "")
 
     def on_close():
         if not state["done"]:
@@ -810,6 +966,10 @@ def run_wizard() -> dict:
                     state.get("api_key", ""),
                     dob=state.get("dob", ""),
                     timezone=state.get("timezone") or DEFAULT_TIMEZONE,
+                    setup_voice_guidance=bool(state.get("voice_guidance")),
+                    pc_calibration_opt_in=(
+                        None if state.get("calibration_done")
+                        else bool(state.get("pc_opt_in", True))),
                 )
             except Exception as e:
                 print(f"[Wizard] finalize(close) error: {e}")

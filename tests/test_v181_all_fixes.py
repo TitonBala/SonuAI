@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
 class TestV181HearingAndMic(unittest.TestCase):
     def test_app_version_is_181(self):
         import main
-        self.assertEqual(main.APP_VERSION, "2.9.7")
+        self.assertEqual(main.APP_VERSION, "2.9.8")
 
     def test_stop_playback_resets_echo_gate_immediately(self):
         import main

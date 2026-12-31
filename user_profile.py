@@ -230,6 +230,14 @@ def display_name(cid: str, lang: str = "en") -> str:
 def _default_profile() -> dict:
     return {
         "wizard_completed": False,
+        # v2.9.8 first-run flow: spoken setup guidance (default ON, works
+        # fully offline via the bundled voices) + PC calibration runs
+        # exactly ONCE after the wizard — pc_calibration_flow_done is
+        # latched on any terminal outcome (complete / declined / error /
+        # window closed) so the calibration window never auto-appears
+        # again on later launches.
+        "setup_voice_guidance": True,
+        "pc_calibration_flow_done": False,
         "language": DEFAULT_LANG,            # हिन्दी — always the fallback
         "active_character": CHARACTER_IDS[0],
         "vision_screen_source": "desktop",

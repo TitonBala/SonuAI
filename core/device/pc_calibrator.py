@@ -681,18 +681,32 @@ def run_full_pc_calibration(
     with _CALIBRATION_LOCK:
         _CALIBRATION_CANCEL.clear()
         _CALIBRATION_IN_PROGRESS = True
+    # v2.9.8 robustness: each scanner is guarded — on the device one
+    # throwing scanner (registry oddity, permission-denied folder)
+    # previously killed the ENTIRE first-run calibration ("stopped"
+    # with no animation story). A failed stage now scans as empty and
+    # the run still completes honestly (its count simply reads 0).
     try:
-        sys_info = _detect_screen_geometry()
+        try:
+            sys_info = _detect_screen_geometry()
+        except Exception:
+            sys_info = {}
         _progress("system", 0.15)
-        apps = (
-            _scan_windows_installed_apps()
-            if platform.system() == "Windows"
-            else _scan_posix_installed_apps()
-        )
+        try:
+            apps = (
+                _scan_windows_installed_apps()
+                if platform.system() == "Windows"
+                else _scan_posix_installed_apps()
+            )
+        except Exception:
+            apps = []
         _progress("apps", 0.55)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
-        files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+        try:
+            files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+        except Exception:
+            files, workspaces, key_folders = [], [], {}
         _progress("files", 0.85)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
@@ -813,6 +827,31 @@ def load_pc_calibration(base_dir: Optional[Path] = None) -> Optional[dict[str, A
     return None
 
 
+def mark_pc_calibration_flow_done() -> None:
+    """Latch the once-only PC calibration flow (v2.9.8).
+
+    Called on EVERY terminal outcome of the calibration window —
+    completed, declined, errored, or closed mid-scan — so the window
+    (animation + voice offer) can never auto-appear again on later
+    launches. Manual recalibration via the pc_calibration tool
+    (force=True) remains available on explicit user request."""
+    try:
+        import user_profile as _up_done
+
+        _up_done.save_profile({"pc_calibration_flow_done": True})
+    except Exception:
+        pass
+
+
+def _calibration_flow_done() -> bool:
+    try:
+        import user_profile as _up_gate
+
+        return bool(_up_gate.get_profile().get("pc_calibration_flow_done"))
+    except Exception:
+        return False
+
+
 def ensure_first_run_pc_calibration(
     base_dir: Optional[Path] = None,
     ui: Any = None,
@@ -823,7 +862,29 @@ def ensure_first_run_pc_calibration(
 
     Missing consent is a no-op. With consent, the first run scans local app/file metadata,
     and later launches may refresh a stale snapshot in the background.
+
+    v2.9.8 once-only rule: after the calibration flow reaches any
+    terminal outcome (``pc_calibration_flow_done`` latched), this
+    NEVER shows the calibration window again — later launches only
+    load (and silently refresh) the saved snapshot. ``force=True``
+    (explicit manual recalibration) bypasses the latch.
     """
+    if _calibration_flow_done() and not force:
+        if not _pc_inventory_enabled():
+            return _consent_required_snapshot()
+        existing = load_pc_calibration(base_dir)
+        if existing is not None:
+            age_hr = (time.time() - float(existing.get("calibrated_ts") or 0.0)) / 3600.0
+            if age_hr > max_age_hours and not _CALIBRATION_IN_PROGRESS and not os.environ.get("PYTEST_CURRENT_TEST"):
+                threading.Thread(
+                    target=lambda: run_full_pc_calibration(base_dir=base_dir, persist_to_memory=True),
+                    daemon=True,
+                    name="SonuPcRecalibrateBg",
+                ).start()
+            return existing
+        # Flow already ran (e.g. it errored once) — stay silent forever
+        # after; the user asked for calibration exactly once.
+        return _consent_required_snapshot()
     if not _pc_inventory_enabled():
         cancel_pc_calibration()
         # First-run offer (2026-12-30 rebuild): after the setup quiz the user
@@ -873,6 +934,8 @@ def ensure_first_run_pc_calibration(
         except Exception:
             pass
     snap = run_full_pc_calibration(base_dir=base_dir, persist_to_memory=True)
+    if not force:
+        mark_pc_calibration_flow_done()
     if ui is not None:
         try:
             ui.write_log(
