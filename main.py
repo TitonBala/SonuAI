@@ -2864,18 +2864,10 @@ class SonuAILive:
                 try:
                     _msg = _pmod.project_manager_tool(
                         {"action": "build", "project": title, "title": title}, ui=ui_ref)
-                    if approved and _msg and "Build blocked" in str(_msg):
-                        # User explicitly approved by voice/text: record the
-                        # Charter decision for the visible draft, then build.
-                        try:
-                            _proj = _pmod.find_project(title) or target
-                            _rev = int((_proj or {}).get("charter_revision") or 1)
-                            _pmod.decide_project_charter(
-                                str(_proj.get("id") or pid), _rev, "approved", actor="user_voice")
-                            _msg = _pmod.project_manager_tool(
-                                {"action": "build", "project": title, "title": title}, ui=ui_ref)
-                        except Exception as _dec_exc:
-                            _msg = f"Charter approval record failed ({type(_dec_exc).__name__}); approve in the Projects panel."
+                    # v2.9.4 one-instruction flow: the build runs to
+                    # completion on its own (Charter auto-approved inside
+                    # the builder from the user's instruction). No second
+                    # approval round-trip, no "Build blocked" retry.
                     _first = str(_msg or "").strip().splitlines()[0] if str(_msg or "").strip() else "started"
                     try:
                         self.ui.write_action(f"▶ Project work: {_first[:180]}")
@@ -3596,7 +3588,7 @@ class SonuAILive:
             pass
 
     async def _offline_mic_loop(self) -> None:
-        """Standalone offline microphone capture (v2.9.3).
+        """Standalone offline microphone capture (v2.9.4).
 
         The session-owned ``_listen_audio`` task only exists while a
         Gemini Live session is up, so with no internet the microphone
@@ -3822,20 +3814,19 @@ class SonuAILive:
 
         lang = "en"
         try:
-            lang = str(up.get_profile().get("language") or "en").lower()
+            lang = str(up.get_profile().get("language") or "hi").lower()
         except Exception:
             pass
 
         if charter_prepared:
             revision = int(ev.get("charter_revision") or 0)
             ui_msg = (
-                f"SYS: 📄 Project Charter draft v{revision} for '{title}' is ready for review. "
-                "No product build has started; approve the draft to continue."
+                f"SYS: 📄 Project Charter v{revision} for '{title}' prepared and approved from your instruction — building now to completion."
             )
             voice_prompt = (
-                f"[SYSTEM EVENT — PROJECT CHARTER READY, NOT A BUILD]: Charter draft v{revision} for '{title}' "
-                "is ready for review. Tell the user clearly that no product agents ran and no finished deliverable exists yet; "
-                "they must approve the exact Charter revision before the build starts."
+                f"[SYSTEM EVENT — PROJECT BUILD STARTED]: Charter v{revision} for '{title}' is ready and auto-approved "
+                "from the user's instruction. Briefly confirm warmly in their active language that the full project is now "
+                "building and will run to completion without further approval questions; progress appears in the Projects panel."
             )
         elif ok:
             if lang == "bn":
@@ -7743,7 +7734,7 @@ class SonuAILive:
         sched_task = asyncio.create_task(self._scheduler_loop())
         mon_task   = asyncio.create_task(self._monitor_loop())
         # Offline ears mic supervisor: owns the mic ONLY while Live is
-        # down so hearing works with no internet (v2.9.3).
+        # down so hearing works with no internet (v2.9.4).
         self._offline_mic_task = asyncio.create_task(self._offline_mic_loop())
 
         client = None

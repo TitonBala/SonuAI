@@ -422,7 +422,10 @@ def apply_window_chrome(
 
     # Set Tk-level icons ONCE first (before DWM, since iconbitmap on Windows
     # calls UpdateWrapper which recreates the outer TkTopLevel HWND).
-    _apply_tk_icons_once(win)
+    try:
+        _apply_tk_icons_once(win)
+    except Exception:
+        pass
 
     try:
         win.update_idletasks()

@@ -5772,17 +5772,20 @@ def start_project_build(
                 p_norm, ws_for_charter, expected_status="draft"
             )
             if valid:
-                return {
-                    "ok": False,
-                    "charter_approval_required": True,
-                    "charter_revision": int(p_norm.get("charter_revision") or 0),
-                    "charter_path": p_norm.get("charter_path") or "",
-                    "project": p_norm,
-                    "message": "Review the current Charter draft and approve that exact revision before building.",
-                    "files_written": 0,
-                    "steps": [],
-                }
-            p_norm["charter_error"] = why
+                # v2.9.4 one-instruction flow: clarifying questions happen
+                # BEFORE drafting; a waiting valid draft is approved
+                # automatically and the build proceeds — no approval stall.
+                _rev_d = int(p_norm.get("charter_revision") or 0)
+                try:
+                    decide_project_charter(
+                        str(pid), _rev_d, "approved",
+                        path=path, actor="user_instruction")
+                except Exception:
+                    pass
+                p_norm["charter_status"] = "approved"
+                p_norm["charter_approved_revision"] = _rev_d
+            else:
+                p_norm["charter_error"] = why
         valid_approved = False
         if not force_charter_refresh and p_norm.get("charter_status") == "approved":
             valid_approved, why = _validate_project_charter_artifacts(
@@ -5914,11 +5917,9 @@ def start_project_build(
                     ui.push_project_build_log(pid, msg)
                 except Exception:
                     pass
-            if hasattr(ui, "write_log"):
-                try:
-                    ui.write_log(f"PROJECT [{p_norm['title']}]: {msg}")
-                except Exception:
-                    pass
+            # v2.9.4: project progress goes ONLY to the Projects panel /
+            # actions feed (push_project_build_log above) — never into
+            # the conversation pane, where it flooded and clipped chat.
 
     def _on_stage(stage_badge: str, detail: str):
         badge_low = str(stage_badge or "").casefold()
@@ -5984,22 +5985,41 @@ def start_project_build(
                 if draft_res.get("ok"):
                     active_proj.update(draft_res.get("project") or {})
                     upsert_project(active_proj, path=path)
-                    _log(
-                        f"✅ Charter draft v{draft_res.get('charter_revision')} is ready for review. "
-                        "No project agents were started; approve this exact revision before building."
-                    )
-                    res = {
-                        "ok": True,
-                        "charter_preparation_only": True,
-                        "charter_prepared": True,
-                        "charter_approval_required": True,
-                        "charter_revision": draft_res.get("charter_revision"),
-                        "charter_path": active_proj.get("charter_path") or "",
-                        "project": active_proj,
-                        "artifacts": draft_res.get("artifacts") or {},
-                        "files_written": 0,
-                        "steps": [{"stage": "chief_researcher_charter_draft", "ok": True}],
-                    }
+                    if force_charter_refresh:
+                        # Explicit draft-only request (Projects panel
+                        # "prepare charter"): honor it exactly as before.
+                        _log(
+                            f"✅ Charter draft v{draft_res.get('charter_revision')} is ready for review. "
+                            "No project agents were started; approve this exact revision before building."
+                        )
+                        res = {
+                            "ok": True,
+                            "charter_preparation_only": True,
+                            "charter_prepared": True,
+                            "charter_approval_required": True,
+                            "charter_revision": draft_res.get("charter_revision"),
+                            "charter_path": active_proj.get("charter_path") or "",
+                            "project": active_proj,
+                            "artifacts": draft_res.get("artifacts") or {},
+                            "files_written": 0,
+                            "steps": [{"stage": "chief_researcher_charter_draft", "ok": True}],
+                        }
+                        return
+                    # v2.9.4 one-instruction flow: the user already asked
+                    # for this project (questions were asked BEFORE the
+                    # draft). Approve this exact revision and fall through
+                    # into the build passes — run to completion, no gate.
+                    _rev_now = int(draft_res.get("charter_revision") or 0)
+                    try:
+                        decide_project_charter(
+                            str(active_proj.get("id") or pid), _rev_now,
+                            "approved", path=path, actor="user_instruction")
+                    except Exception:
+                        pass
+                    active_proj["charter_status"] = "approved"
+                    active_proj["charter_approved_revision"] = _rev_now
+                    upsert_project(active_proj, path=path)
+                    _log(f"✅ Charter v{_rev_now} ready and approved from your instruction — building the full project now, no further approval needed.")
                 else:
                     error = str(draft_res.get("error") or "Charter draft preparation failed.")
                     active_proj["charter_status"] = "not_started" if draft_res.get("clarification_required") else "failed"
@@ -6018,7 +6038,7 @@ def start_project_build(
                         "files_written": 0,
                         "steps": [{"stage": "chief_researcher_charter_draft", "ok": False, "error": error}],
                     }
-                return
+                    return
 
             pass_num = 0
             while pass_num < 4:
@@ -6253,7 +6273,12 @@ def start_project_build(
     return {
         "ok": True,
         "started": True,
-        "charter_preparation_only": bool(charter_prepare_only),
+        # v2.9.4: a fresh Charter is auto-approved from the user's own
+        # instruction and the build continues in the worker — this ack
+        # must not claim "preparation only" or callers stall the user
+        # at an approval gate that no longer exists.
+        "charter_preparation_only": False,
+        "charter_auto_approved": bool(charter_prepare_only),
         "project": p_norm,
     }
 

@@ -125,7 +125,7 @@ class NativeWindowManager:
             win.events.closed += lambda: self._on_closed(entry)
         except Exception:
             pass
-        # Dedicated taskbar icon + identity (v2.9.3): each Sonu window
+        # Dedicated taskbar icon + identity (v2.9.4): each Sonu window
         # gets its OWN icon and ungrouped taskbar button. Applied now
         # and again on first show (the native handle may only exist
         # once a hidden window is actually shown).
@@ -133,16 +133,26 @@ class NativeWindowManager:
 
         def _apply_window_icon(_ev=None):
             try:
-                if entry.name == _MASTER_WINDOW or not icon_app:
+                if entry.closed.is_set() or entry.name == _MASTER_WINDOW or not icon_app:
                     return
                 native = getattr(win, "native", None)
                 handle = getattr(native, "Handle", None)
                 if not handle:
                     return
-                from core.ui.app_icons import apply_icon_to_hwnd
+                from core.ui.app_icons import (
+                    apply_icon_to_hwnd, ensure_app_ico, sonuai_ico_path)
 
                 app_key = "youtube" if entry.name == PLAYER_WINDOW else icon_app
                 apply_icon_to_hwnd(int(handle), app_key)
+                # Belt-and-braces for WinForms: also set Form.Icon so the
+                # title-bar icon survives even if WM_SETICON is reset.
+                try:
+                    _ico_p = ensure_app_ico(app_key) or sonuai_ico_path()
+                    if native is not None and _ico_p is not None:
+                        from System.Drawing import Icon as _WinIcon
+                        native.Icon = _WinIcon(str(_ico_p))
+                except Exception:
+                    pass
             except Exception:
                 pass
 
@@ -151,6 +161,15 @@ class NativeWindowManager:
         except Exception:
             pass
         _apply_window_icon()
+        # Race-proof retries (v2.9.4): `shown` can fire before this hook
+        # is attached, the native handle can appear a beat later, and
+        # WinForms can re-assert its own icon after first show. Re-apply
+        # a few times — cheap and idempotent.
+        for _delay in (0.25, 0.9, 2.0):
+            try:
+                threading.Timer(_delay, _apply_window_icon).start()
+            except Exception:
+                pass
         return True
 
     def _create_window(self, entry: _WindowEntry, req: dict, timeout: float = 15.0) -> bool:
@@ -360,6 +379,17 @@ class NativeWindowManager:
         if entry is None or entry.win is None or entry.closed.is_set():
             return None
         return entry.win
+
+    def window_hwnd(self, name: str) -> int:
+        """Native HWND of a named window (0 when not created yet)."""
+        try:
+            entry = self._entries.get(name)
+            win = getattr(entry, "win", None) if entry is not None else None
+            native = getattr(win, "native", None) if win is not None else None
+            handle = getattr(native, "Handle", None)
+            return int(handle) if handle else 0
+        except Exception:
+            return 0
 
     def is_open(self, name: str) -> bool:
         entry = self._entries.get(name)

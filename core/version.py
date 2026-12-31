@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-__version__ = "2.9.3"
+__version__ = "2.9.4"
 
 _match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", __version__)
 if _match is None:  # Fail during development instead of shipping mismatched metadata.

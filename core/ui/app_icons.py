@@ -534,7 +534,7 @@ def apply_icon_to_hwnd(hwnd: int, app_id: str) -> bool:
     """Give ONE window its own taskbar identity: app icon (WM_SETICON) +
     unique PKEY_AppUserModel_ID so Windows shows a SEPARATE taskbar
     button per Sonu window instead of grouping them under one icon
-    (v2.9.3 — pywebview windows previously all shared the process icon).
+    (v2.9.4 — pywebview windows previously all shared the process icon).
 
     Known dedicated apps get their brand .ico; anything else (generic
     web windows) gets Sonu's icon and its own AUMID. Never raises.

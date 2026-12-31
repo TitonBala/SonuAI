@@ -718,8 +718,10 @@ def _apply_app_icon_safe(
     restore: bool = False,
     page_label: str = "",
 ) -> None:
-    """Focus/stamp Sonu's native app window. Per-app taskbar icons are not
-    possible inside one process; the window title carries the app name."""
+    """Focus/stamp Sonu's native app window AND give it the app's own
+    taskbar icon + separate taskbar button. Per-window AUMID +
+    WM_SETICON work inside one process (v2.9.4) — every connected app
+    (Facebook, WhatsApp, ...) must look like its own app, not Sonu."""
     if not app_id:
         return
     try:
@@ -730,6 +732,13 @@ def _apply_app_icon_safe(
             return
         if restore:
             mgr.focus(app_id)
+        try:
+            from core.ui.app_icons import apply_icon_to_hwnd
+            _hw = mgr.window_hwnd(app_id)
+            if _hw:
+                apply_icon_to_hwnd(_hw, app_id)
+        except Exception:
+            pass
         spec = DEDICATED_APPS.get(app_id, {})
         lbl = page_label or spec.get("label", app_id)
         if lbl:
