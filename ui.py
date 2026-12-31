@@ -246,7 +246,7 @@ class SonuAIUI:
 
         self.W = W
         self.H = H
-        self.SBW = 208                   # sidebar width (Rose structure)
+        self.SBW = 230                   # sidebar width (Rose structure; v2.9.6: user minimum 230px — 208 clipped project names/statuses)
         self.CHW = 488                   # chat column width (widened again v2.9.5 per user: bubbles had dead space at right)
         self._session_t0 = time.time()   # SESSION timer on the companion card
         self._last_job_dur_str = "\u2014"
@@ -1054,7 +1054,7 @@ class SonuAIUI:
         _safe_c.bind("<Configure>", _draw_safe)
         tk.Label(self._left_deck, text="● SONU AI\nDark. Warm. Unhurried.",
                  bg=col["panel"], fg=col["acc2"], font=("Segoe UI", 8),
-                 wraplength=184, justify="left").pack(
+                 wraplength=202, justify="left").pack(
             side="bottom", anchor="w", padx=14, pady=(8, 4))
 
         # ── Desktop tools window — 900×600, three function columns, ──────
@@ -1639,8 +1639,8 @@ class SonuAIUI:
             self._draw_project_status_dot(dot_cv, is_run, getattr(self, "_proj_pulse_phase", 0), is_completed=done_side)
 
             title = (it.get("title") or "(untitled)").strip()
-            if len(title) > 15:
-                title = title[:14] + "\u2026"
+            if len(title) > 26:  # v2.9.6: 230px sidebar fits ~26 chars (was 15 -> clipped names)
+                title = title[:25] + "\u2026"
             lbl = tk.Label(
                 row, text=title,
                 bg=row_bg,
@@ -4173,15 +4173,12 @@ class SonuAIUI:
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._agent_chip.pack(side="left", padx=(0, 6))
-        self._vision_chip = tk.Button(
-            chips, text="👁 Vision: Off", compound="left",
-            command=self._cycle_vision_chip,
-            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
-            cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
-            activebackground=col["mid"], activeforeground=col["text"],
-            highlightthickness=1, highlightbackground=chat_border,
-        )
-        self._vision_chip.pack(side="left", padx=(0, 6))
+        # v2.9.6 (user directive): NO Vision button/chip beside the
+        # on/off controls. Vision is always ON (screen live feed by
+        # default; see user_profile vision_live_source) and is governed
+        # by the existing Settings -> Privacy consent + voice commands —
+        # never by an extra top-bar pill.
+        self._vision_chip = None
         self._new_chat_button = tk.Button(
             chips, text=" New Chat", image=self._chat_ui_icons.get("plus"), compound="left",
             command=self._on_new_chat,
@@ -4348,16 +4345,8 @@ class SonuAIUI:
             _vsrc = "off"
         if _vsrc not in ("screen", "camera"):
             _vsrc = "off"
-        try:
-            _vchip = getattr(self, "_vision_chip", None)
-            if _vchip is not None:
-                _von = _vsrc != "off"
-                _vchip.configure(
-                    text=f"👁 Vision: {_vsrc.title() if _von else 'Off'}",
-                    fg=self.col["acc2"] if _von else self.col["dim"],
-                )
-        except Exception:
-            pass
+        # v2.9.6: no Vision chip to refresh (removed per user directive);
+        # _vsrc still drives the privacy-blocked notice below.
         if agent_on and _vsrc != "off":
             try:
                 from core.privacy import is_enabled as _pen
@@ -4443,35 +4432,6 @@ class SonuAIUI:
             self.on_agent_control("off")
         else:
             self.on_agent_control("on")
-
-    def _cycle_vision_chip(self):
-        """👁 Vision chip: cycle the live feed Off -> Screen -> Camera."""
-        try:
-            from core.vision.source_selection import next_live_source
-            import user_profile as _up
-
-            cur = str(_up.get_profile().get("vision_live_source") or "off").strip().lower()
-            nxt = next_live_source(cur)
-            _up.save_profile({"vision_live_source": nxt})
-            if nxt == "off":
-                self.write_log("SYS: 👁 Live vision feed OFF.")
-            else:
-                hint = ""
-                try:
-                    from core.privacy import is_enabled as _pen
-
-                    need = "screen" if nxt == "screen" else "camera"
-                    if not (_pen(need) and _pen("cloud_vision")):
-                        hint = (
-                            f" (blocked until {need} + cloud vision are ON "
-                            "in Settings → Privacy)"
-                        )
-                except Exception:
-                    pass
-                self.write_log(f"SYS: 👁 Live vision feed ON: {nxt}{hint}.")
-        except Exception:
-            pass
-        self._refresh_chat_status()
 
     def _build_topbar_controls(self):
         """Rose top-right controls: language <select> + Settings gear."""
@@ -9537,8 +9497,13 @@ class SonuAIUI:
         return fixed or [""], widest
 
     def _chat_bubble_geometry(self, text, font_tuple, pane_w):
-        """(chars, lines) so the bubble hugs its text within 68% of pane."""
-        max_px = max(130, int(pane_w * 0.80))
+        """(chars, lines) so the bubble hugs its text within 96% of pane.
+
+        v2.9.6 (user directive): at most ~5-10px may stay empty beside a
+        message box. ``_chat_pane_width`` already nets 20px (10px/side),
+        so long messages now fill the pane to that 10px edge instead of
+        stopping at 80% with a wide blank strip."""
+        max_px = max(130, int(pane_w * 0.96))
         _lines, widest = self._wrap_chat_lines(text, font_tuple, max_px)
         astral = sum(1 for ch in str(text or "") if ord(ch) > 0xFFFF)
         target_px = min(max_px, widest + 18 + astral * 4)
@@ -9698,9 +9663,9 @@ class SonuAIUI:
             hdr_fg = self.col.get("pri" if is_you else "acc", "#ffffff")
             row = tk.Frame(outer, bg=panel)
             if is_you:
-                row.pack(side="right", anchor="e", padx=(70, 8), pady=(7, 1))
+                row.pack(side="right", anchor="e", padx=(8, 8), pady=(7, 1))  # v2.9.6: side gap <=8px (was 70px reserved blank)
             else:
-                row.pack(side="left", anchor="w", padx=(8, 70), pady=(7, 1))
+                row.pack(side="left", anchor="w", padx=(8, 8), pady=(7, 1))  # v2.9.6: side gap <=8px (was 70px reserved blank)
             hdr = tk.Frame(row, bg=panel)
             hdr.pack(fill="x")
             ic = self._chat_icon("user_badge" if is_you else "ai_badge")
@@ -9803,7 +9768,7 @@ class SonuAIUI:
             body_font, _hf = self._chat_fonts()
             text = rec.get("text", "") or ""
             pane_w = self._chat_pane_width()
-            max_px = max(150, int(pane_w * 0.80))
+            max_px = max(150, int(pane_w * 0.96))  # v2.9.6: fill to ~10px of pane edge
             chars, _lines0 = self._chat_bubble_geometry(text, body_font, pane_w)
             astral = sum(1 for ch in text if ord(ch) > 0xFFFF)
             reqw = 0
@@ -9871,6 +9836,18 @@ class SonuAIUI:
             pass
 
     def _chat_destroy_record(self, rec):
+        try:
+            _st = getattr(self, "_type_reveal", None)
+            if isinstance(_st, dict) and _st.get("rec") is rec:
+                self._type_reveal = None
+                _aid = _st.get("after")
+                if _aid is not None:
+                    try:
+                        self.root.after_cancel(_aid)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
         try:
             self._chat_records.remove(rec)
         except Exception:
@@ -9972,7 +9949,20 @@ class SonuAIUI:
                 body = s[len(ai_pref):].strip()
                 # A queued AI reply ends any in-flight stream bubble first.
                 self._finish_stream()
-                self._chat_add_record("ai", f"SONU AI{ts_suffix}", body)
+                self._chat_complete_type_reveal()
+                _rec = self._chat_add_record("ai", f"SONU AI{ts_suffix}", body)
+                # Typing-script reveal (v2.9.6): while Sonu speaks, her
+                # words appear progressively instead of the whole bubble
+                # popping in at once. Headless records (no widget) keep
+                # the full text immediately.
+                if (isinstance(_rec, dict) and _rec.get("body") is not None
+                        and len(body) > 24):
+                    _rec["text"] = ""
+                    try:
+                        self._chat_fill_bubble(_rec)
+                    except Exception:
+                        pass
+                    self._chat_start_type_reveal(_rec, body)
                 return
 
         # PC actions go to their own feed above the conversation — never
@@ -10009,6 +9999,86 @@ class SonuAIUI:
         self._type_state = None
         self._type_after = self.root.after(18, self._start_typing)
 
+    # ── Typing-script reveal (v2.9.6) ────────────────────────────────────
+    # While Sonu is speaking, her conversation text appears immediately
+    # and progressively (typing-script style), paced at roughly speech
+    # speed (~16 chars/s). The Live path already streams chunk-by-chunk
+    # via write_log_stream; this covers queued replies (offline voice,
+    # announcements, typed commands) written via write_log("Sonu AI: …").
+
+    def _chat_complete_type_reveal(self):
+        """Finish any in-flight typing reveal instantly (full text in)."""
+        st = getattr(self, "_type_reveal", None)
+        if not isinstance(st, dict):
+            return
+        self._type_reveal = None
+        aid = st.get("after")
+        if aid is not None:
+            try:
+                self.root.after_cancel(aid)
+            except Exception:
+                pass
+        rec = st.get("rec")
+        full = st.get("full") or ""
+        if isinstance(rec, dict) and (rec.get("text") or "") != full:
+            rec["text"] = full
+            if rec.get("body") is not None:
+                try:
+                    self._chat_fill_bubble(rec)
+                except Exception:
+                    pass
+
+    def _chat_start_type_reveal(self, rec, full_text):
+        full = str(full_text or "")
+        if not full or not isinstance(rec, dict) or rec.get("body") is None:
+            return
+        self._chat_complete_type_reveal()
+        dur = min(24.0, max(0.35, len(full) / 16.0))  # ~16 chars/s ≈ speech pace
+        self._type_reveal = {
+            "rec": rec, "full": full, "t0": time.monotonic(),
+            "dur": dur, "shown": 0, "after": None,
+        }
+        self._chat_type_reveal_tick()
+
+    def _chat_type_reveal_tick(self):
+        st = getattr(self, "_type_reveal", None)
+        if not isinstance(st, dict):
+            return
+        rec = st["rec"]
+        full = st["full"]
+        try:
+            elapsed = time.monotonic() - float(st.get("t0") or 0.0)
+            target = int(len(full) * min(1.0, elapsed / float(st.get("dur") or 1.0)))
+            target = min(len(full), target)
+            if target > int(st.get("shown") or 0):
+                chunk = full[int(st["shown"]):target]
+                st["shown"] = target
+                rec["text"] = (rec.get("text") or "") + chunk
+                txt = rec.get("body")
+                if txt is not None:
+                    was_bottom = self._chat_should_follow()
+                    try:
+                        pal = self._chat_palette()
+                        txt.configure(state="normal")
+                        self._chat_insert_rich(
+                            txt, chunk, pal.get("ai_bg", "#000000"))
+                        txt.configure(state="disabled")
+                    except Exception:
+                        pass
+                    self._chat_resize_bubble(rec)
+                    if was_bottom:
+                        self._chat_scroll_bottom()
+            if int(st.get("shown") or 0) >= len(full):
+                self._type_reveal = None
+                try:
+                    self._chat_resize_bubble(rec, force=True)
+                except Exception:
+                    pass
+                return
+            st["after"] = self.root.after(24, self._chat_type_reveal_tick)
+        except Exception:
+            self._type_reveal = None
+
     # ── Live typing (real-time streamed replies — text appears WHILE the
     #    companion speaks, chunk by chunk, not after the turn) ──────────────
     def write_log_stream(self, chunk: str):
@@ -10034,6 +10104,10 @@ class SonuAIUI:
 
     def _flush_typing_now(self):
         """Finish any in-flight queued entries instantly before streaming."""
+        try:
+            self._chat_complete_type_reveal()
+        except Exception:
+            pass
         aid = getattr(self, "_type_after", None)
         if aid is not None:
             try:

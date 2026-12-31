@@ -108,12 +108,21 @@ class NativeWindowManager:
                 height=int(req.get("height") or 820),
                 resizable=True,
                 confirm_close=False,
-                # v2.9.5: ALWAYS create hidden, stamp icon/AUMID/dark
-                # caption while invisible, then show. Stamping after the
-                # first show was too late — Explorer had already grouped
-                # the taskbar button under the process (Sonu) identity
-                # and DWM had painted the white default caption.
-                hidden=True,
+                # v2.9.6 ROOT-CAUSE FIX: create with the REQUESTED
+                # visibility. v2.9.5 forced hidden=True and called
+                # win.show() after stamping — but for windows created
+                # BEFORE webview.start() (the loop thread drains the
+                # pending queue pre-start), that show() runs before the
+                # native form exists and is silently lost: start() then
+                # honoured the original hidden=True and the window
+                # (YouTube player included) NEVER appeared on the device
+                # even though the manager reported it open. Visibility
+                # now comes from the creation flag (the pre-v2.9.5
+                # behaviour that worked), and _started() re-shows any
+                # visible-intent window as a belt-and-braces pass.
+                # Icon/AUMID/dark-caption stamping still happens via the
+                # shown hook + retries below.
+                hidden=bool(req.get("hidden")),
             )
         except Exception as e:
             self.last_error = f"Native window could not be created: {e}"
@@ -180,12 +189,10 @@ class NativeWindowManager:
                 threading.Timer(_delay, _apply_window_icon).start()
             except Exception:
                 pass
-        # Show only AFTER identity stamping (see create note above).
-        if not bool(req.get("hidden")):
-            try:
-                win.show()
-            except Exception:
-                pass
+        # NOTE: no win.show() here — visibility is decided by the
+        # creation flag above (see the v2.9.6 note). A pre-start
+        # show() is lost (native form does not exist yet), which is
+        # exactly what made v2.9.5 player windows invisible.
         return True
 
     def _create_window(self, entry: _WindowEntry, req: dict, timeout: float = 15.0) -> bool:
@@ -243,7 +250,21 @@ class NativeWindowManager:
         def _started():
             with self._cond:
                 self._state = "running"
+                entries = list(self._entries.values())
                 self._cond.notify_all()
+            # Belt-and-braces (v2.9.6): the GUI is up now — explicitly
+            # show every window that was REQUESTED visible (pre-start
+            # creations included) so none can stay hidden by accident.
+            # Already-visible windows tolerate a redundant show().
+            for _e in entries:
+                try:
+                    if _e.name == _MASTER_WINDOW or _e.hidden or _e.win is None:
+                        continue
+                    if _e.closed.is_set():
+                        continue
+                    _e.win.show()
+                except Exception:
+                    pass
 
         # pywebview's WinForms backend calls signal.signal(SIGINT, ...)
         # which raises ValueError off the real main thread. Our loop thread

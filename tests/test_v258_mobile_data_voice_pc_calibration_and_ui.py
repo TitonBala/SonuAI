@@ -214,7 +214,7 @@ def test_v258_threadsafe_asyncio_mobile_mic_wakeup_and_ring_buffer():
     """
     import main as main_mod
 
-    assert main_mod.APP_VERSION == "2.9.5"
+    assert main_mod.APP_VERSION == "2.9.6"
     live = main_mod.SonuAILive.__new__(main_mod.SonuAILive)
     live._mob_mic_last_ts = 0.0
     live._last_user_speech_ts = 0.0

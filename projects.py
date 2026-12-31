@@ -5578,7 +5578,15 @@ def _validate_project_charter_artifacts(
         return False, "Charter file approval status does not match project metadata."
     if str(charter.get("original_title") or "") != str(project.get("title") or ""):
         return False, "Project title changed after Charter preparation."
-    if str(charter.get("original_introduction") or "") != str(project.get("intro") or ""):
+    _orig_intro = str(charter.get("original_introduction") or "").strip()
+    _cur_intro = str(project.get("intro") or "").strip()
+    # v2.9.6 root-cause fix: the runtime legitimately APPENDS build tasks,
+    # update briefs, reference websites and notes to ``intro`` after the
+    # Charter is prepared (follow-up builds, "Build Task:" suffixes).
+    # Append-only growth preserves the original brief verbatim at the
+    # head, so it must still verify — exact equality falsely reported
+    # completed projects (e.g. "Love Heart with Doves") NOT verified.
+    if _orig_intro and _cur_intro != _orig_intro and not _cur_intro.startswith(_orig_intro):
         return False, "Project introduction changed after Charter preparation."
     if str(charter.get("original_project_kind") or "auto") != str(project.get("project_kind") or project.get("app_kind") or "auto"):
         return False, "Project deliverable type changed after Charter preparation."

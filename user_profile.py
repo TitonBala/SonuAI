@@ -234,7 +234,12 @@ def _default_profile() -> dict:
         "active_character": CHARACTER_IDS[0],
         "vision_screen_source": "desktop",
         "vision_camera_source": "webcam",
-        "vision_live_source": "off",
+        # v2.9.6 (user directive): vision is ALWAYS ON — the live screen
+        # feed starts pinned by default. Capture still requires the
+        # Settings -> Privacy consents (screen + cloud vision, both on
+        # by default above); Sonu can switch it off by voice. There is
+        # no top-bar Vision button any more.
+        "vision_live_source": "screen",
         "vision_screen_device_id": "",
         "vision_camera_device_id": "",
         "vision_camera_index": None,
@@ -261,13 +266,15 @@ def _normalize_vision_preferences(profile: dict) -> dict:
     """Validate source pins without changing any independent privacy opt-ins."""
     screen = str(profile.get("vision_screen_source") or "desktop").strip().lower()
     camera = str(profile.get("vision_camera_source") or "webcam").strip().lower()
-    # An absent live-feed pin means OFF. One-shot inspections remain available
-    # on explicit request, but enabling screen/camera consent alone must not
-    # start continuous background capture.
-    live = str(profile.get("vision_live_source") or "off").strip().lower()
+    # v2.9.6 (user directive): vision is always on. An absent or invalid
+    # live-feed pin therefore defaults to the SCREEN feed; only an
+    # explicit saved "off" (user turned it off in Privacy or by voice)
+    # disables it. Capture itself remains gated by the independent
+    # screen/camera + cloud-vision Privacy consents at capture time.
+    live = str(profile.get("vision_live_source") or "screen").strip().lower()
     profile["vision_screen_source"] = screen if screen in SCREEN_SOURCE_CHOICES else "desktop"
     profile["vision_camera_source"] = camera if camera in CAMERA_SOURCE_CHOICES else "webcam"
-    profile["vision_live_source"] = live if live in LIVE_SOURCE_CHOICES else "off"
+    profile["vision_live_source"] = live if live in LIVE_SOURCE_CHOICES else "screen"
 
     for key in ("vision_screen_device_id", "vision_camera_device_id"):
         value = str(profile.get(key) or "").strip()
