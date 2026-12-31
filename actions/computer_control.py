@@ -184,21 +184,28 @@ def _type_text(text: str, interval: float = 0.03) -> str:
     time.sleep(0.2)
     # PyAutoGUI's `typewrite` drops non-ASCII characters (Bangla, Hindi, Emoji).
     # Always use clipboard paste (`Ctrl+V`) whenever non-ASCII Unicode is present!
-    if not text_s.isascii() and _PYPERCLIP:
-        old_clip = None
+    if not text_s.isascii():
+        if not _PYPERCLIP:
+            return ("Could not type Unicode text: clipboard helper (pyperclip) "
+                    "is unavailable, and keyboard typing drops non-ASCII "
+                    "characters. Nothing was typed.")
         try:
-            old_clip = pyperclip.paste()
-        except Exception:
             old_clip = None
-        pyperclip.copy(text_s)
-        time.sleep(0.08)
-        _pg().hotkey("ctrl", "v")
-        time.sleep(0.15)
-        if old_clip is not None:
             try:
-                pyperclip.copy(old_clip)
+                old_clip = pyperclip.paste()
             except Exception:
-                pass
+                old_clip = None
+            pyperclip.copy(text_s)
+            time.sleep(0.08)
+            _pg().hotkey("ctrl", "v")
+            time.sleep(0.15)
+            if old_clip is not None:
+                try:
+                    pyperclip.copy(old_clip)
+                except Exception:
+                    pass
+        except Exception as e:
+            return f"Unicode typing via clipboard failed: {e}"
         return f"Typed: {text_s[:50]}{'...' if len(text_s) > 50 else ''}"
     _pg().typewrite(text_s, interval=interval)
     return f"Typed: {text_s[:50]}{'...' if len(text_s) > 50 else ''}"
@@ -225,6 +232,10 @@ def _click(x: int = None, y: int = None, button: str = "left",
             return f"Image click failed: {e}"
 
     if x is not None and y is not None:
+        try:
+            x, y = int(x), int(y)
+        except (TypeError, ValueError):
+            return f"Invalid click coordinates: ({x!r}, {y!r})"
         _pg().click(x, y, button=button, clicks=clicks)
         return f"Clicked ({x}, {y}) with {button} button"
 
@@ -232,18 +243,43 @@ def _click(x: int = None, y: int = None, button: str = "left",
     return "Clicked at current position"
 
 
+_KEY_ALIASES = {
+    "control": "ctrl", "ctl": "ctrl",
+    "cmd": "winleft", "command": "winleft", "meta": "winleft",
+    "super": "winleft", "windows": "winleft", "win": "winleft",
+    "\u229e": "winleft", "option": "alt",
+    "return": "enter", "escape": "esc", "spacebar": "space",
+    "del": "delete", "pgup": "pageup", "pgdn": "pagedown",
+    "caps": "capslock", "\\": "\\\\",
+}
+
+
+def _normalize_key(k) -> str:
+    """Normalize an LLM-supplied key name to a pyautogui key name:
+    lowercases and maps common aliases ("Ctrl", "Control", "Win", "⏎"...)."""
+    s = str(k or "").strip().lower()
+    return _KEY_ALIASES.get(s, s)
+
+
 def _hotkey(*keys) -> str:
     """Presses a key combination. E.g. hotkey('ctrl', 'c')"""
     _ensure_pyautogui()
-    _pg().hotkey(*keys)
-    return f"Hotkey: {'+'.join(keys)}"
+    norm = tuple(_normalize_key(k) for k in keys if str(k or "").strip())
+    if not norm:
+        return "Hotkey: (empty — nothing pressed)"
+    _pg().hotkey(*norm)
+    return f"Hotkey: {'+'.join(norm)}"
 
 
 def _press(key: str) -> str:
-    """Presses a single key."""
+    """Presses a single key (or a '+' combo, delegated to hotkey)."""
     _ensure_pyautogui()
-    _pg().press(key)
-    return f"Pressed: {key}"
+    key_s = str(key or "").strip()
+    if "+" in key_s:
+        return _hotkey(*key_s.split("+"))
+    norm = _normalize_key(key_s) or "enter"
+    _pg().press(norm)
+    return f"Pressed: {norm}"
 
 
 def _scroll(direction: str = "down", amount: int = 3) -> str:
@@ -296,7 +332,7 @@ def _clipboard_copy() -> str:
         return pyperclip.paste()
     _hotkey("ctrl", "c")
     time.sleep(0.2)
-    return "Copied to clipboard"
+    return "Copy keystroke sent (clipboard reading unavailable without pyperclip)"
 
 
 def _clipboard_set(text: str) -> str:
@@ -427,8 +463,13 @@ def _smart_type(text: str, clear_first: bool = True) -> str:
         _clear_field()
         time.sleep(0.1)
 
-    if len(text) > 20 and _PYPERCLIP:
-        pyperclip.copy(text)
+    # Clipboard for long text AND for any non-ASCII text (typewrite drops
+    # Bangla/Hindi/emoji — a short "কেমন আছো?" must not go to typewrite).
+    if (len(text) > 20 or not str(text).isascii()) and _PYPERCLIP:
+        try:
+            pyperclip.copy(text)
+        except Exception as e:
+            return f"Smart-type via clipboard failed: {e}"
         time.sleep(0.1)
         _pg().hotkey("ctrl", "v")
         return f"Smart-typed (clipboard): {text[:50]}"

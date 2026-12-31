@@ -212,14 +212,6 @@ jobs:
             Write-Warning "Installer over 320 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
           }
 
-      - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SonuAI-Setup-offline-voice
-          path: installer\SonuAI-Setup-*.exe
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Resolve source version
         id: source_version
         shell: pwsh
@@ -252,14 +244,15 @@ jobs:
             if ($tagCommit -ne $head) { throw "Release tag $tag already points to $tagCommit, not current main $head" }
           }
 
+      # Single canonical artifact (v2.9.0): exactly ONE exe upload per build —
+      # the duplicate legacy "SonuAI-Setup-offline-voice" upload was removed.
       - name: Upload Windows installer
-        if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: SonuAI-v${{ steps.source_version.outputs.version }}-Windows-Installer
           path: installer/SonuAI-Setup-*.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
   publish-release:
     name: Publish verified Windows installer

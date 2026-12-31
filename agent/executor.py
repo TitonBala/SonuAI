@@ -459,16 +459,21 @@ def _call_tool_with_timeout(tool: str, parameters: dict, speak: Callable | None,
     """Run _call_tool with a hard timeout so a hung tool can't block the queue."""
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(_call_tool, tool, parameters, speak)
-        try:
-            return fut.result(timeout=TOOL_TIMEOUT_S)
-        except FutureTimeout:
-            fut.cancel()
-            return (f"Tool '{tool}' timed out after {TOOL_TIMEOUT_S}s and was "
-                    f"stopped to protect the task queue.")
-        except Exception:
-            raise
+    # NOTE: do NOT use `with ThreadPoolExecutor(...)` here — its __exit__
+    # calls shutdown(wait=True), which blocks until a hung tool actually
+    # finishes, defeating the timeout. Threads cannot be killed, so on
+    # timeout we abandon the worker (shutdown(wait=False)) and let the
+    # queue move on; the stray thread ends whenever the tool returns.
+    pool = ThreadPoolExecutor(max_workers=1)
+    fut = pool.submit(_call_tool, tool, parameters, speak)
+    try:
+        return fut.result(timeout=TOOL_TIMEOUT_S)
+    except FutureTimeout:
+        fut.cancel()
+        return (f"Tool '{tool}' timed out after {TOOL_TIMEOUT_S}s and was "
+                f"stopped to protect the task queue.")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 class AgentExecutor:
 

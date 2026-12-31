@@ -225,21 +225,35 @@ def _empty_memory() -> dict:
     }
 
 
+def _restore_memory_from_lifelong() -> dict:
+    """Rehydrate memory from the lifelong SQLite mirror.
+
+    Used when the JSON mirror is missing OR corrupt — a corrupt file must
+    not silently wipe a lifetime of facts that still exist in the DB.
+    """
+    try:
+        from memory.lifelong_engine import load_active_dict_from_db
+
+        db_path, backup_dir = _lifelong_paths()
+        restored = load_active_dict_from_db(db_path, _active_scope_name(), backup_dir)
+        if isinstance(restored, dict) and any(restored.values()):
+            return restored
+    except Exception:
+        pass
+    return {}
+
+
 def load_memory() -> dict:
     if not MEMORY_PATH.exists():
-        # Seamless Lifelong Restore: if app folder was updated/re-extracted without
-        # reinstalling Windows, rehydrate active facts from `C:\Users\<User>\.Sonu_AI\lifelong_memory.db`!
-        try:
-            from memory.lifelong_engine import load_active_dict_from_db
-            db_path, backup_dir = _lifelong_paths()
-            restored = load_active_dict_from_db(db_path, _active_scope_name(), backup_dir)
-            if any(restored.values()):
-                save_memory(restored)
-                return restored
-        except Exception:
-            pass
+        # Seamless Lifelong Restore: if the app folder was updated/re-extracted
+        # without reinstalling, rehydrate active facts from the lifelong DB.
+        restored = _restore_memory_from_lifelong()
+        if restored:
+            save_memory(restored)
+            return restored
         return _empty_memory()
 
+    corrupt = False
     with _lock:
         try:
             data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
@@ -252,7 +266,15 @@ def load_memory() -> dict:
             return _empty_memory()
         except Exception as e:
             print(f"[Memory] ⚠️ Load error: {e}")
-            return _empty_memory()
+            corrupt = True
+    # Corrupt JSON: try the lifelong DB mirror before giving up (outside
+    # _lock — save_memory re-acquires it, and _lock is a plain Lock).
+    if corrupt:
+        restored = _restore_memory_from_lifelong()
+        if restored:
+            save_memory(restored)
+            return restored
+    return _empty_memory()
 
 
 def _save_memory_file(memory: dict, path: Path) -> bool:
