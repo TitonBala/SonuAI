@@ -71,12 +71,30 @@ def test_player_never_redirects_to_watch_page():
 
 
 def test_embeddable_alternative_helper_exists():
-    from actions.youtube_video import _find_embeddable_alternative, _search_candidates
+    import actions.youtube_video as yt
 
-    assert callable(_find_embeddable_alternative)
-    assert callable(_search_candidates)
-    # No title known → no alternative (clean overlay path), never raises.
-    assert _find_embeddable_alternative("dQw4w9WgXcQ") is None
+    assert callable(yt._find_embeddable_alternative)
+    assert callable(yt._search_candidates)
+    saved_title = yt._PLAYER_STATE.get("title", "")
+    saved_search = yt._search_candidates
+    try:
+        # No title known → no alternative (clean overlay path), never raises,
+        # and never touches the network.
+        yt._PLAYER_STATE["title"] = ""
+        assert yt._find_embeddable_alternative("dQw4w9WgXcQ") is None
+        # Title known but nothing else embeddable → None (overlay path).
+        yt._PLAYER_STATE["title"] = "some song"
+        yt._search_candidates = lambda q, limit=6: [("dQw4w9WgXcQ", "some song")]
+        assert yt._find_embeddable_alternative("dQw4w9WgXcQ") is None
+        # A different upload exists → that id is returned.
+        yt._search_candidates = lambda q, limit=6: [
+            ("dQw4w9WgXcQ", "some song"),
+            ("altVideo123", "some song (official)"),
+        ]
+        assert yt._find_embeddable_alternative("dQw4w9WgXcQ") == "altVideo123"
+    finally:
+        yt._PLAYER_STATE["title"] = saved_title
+        yt._search_candidates = saved_search
 
 
 # ── screen reliability ──────────────────────────────────────────────────
