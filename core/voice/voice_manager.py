@@ -19,6 +19,7 @@ class OfflineVoiceManager:
         self._tts = OfflineTTS()
         self._ear_tried = False
         self._ear_available = False
+        self._play_lock = threading.Lock()
 
     # -- mouth -----------------------------------------------------------
     def available_speak_languages(self) -> dict[str, bool]:
@@ -48,8 +49,9 @@ class OfflineVoiceManager:
                 return False
             import sounddevice as sd
 
-            sd.play(samples, int(sr))
-            sd.wait()
+            with self._play_lock:  # serialize overlapping announcements
+                sd.play(samples, int(sr))
+                sd.wait()
             return True
         except Exception:
             return False

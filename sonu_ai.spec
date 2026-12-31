@@ -128,7 +128,19 @@ for _example in sorted((ROOT / "config").glob("*.example.json")):
 
 datas += _data("playwright")     # browser-automation driver
 datas += _data("openwakeword")   # wake-word resources
-datas += _data("piper_tts")       # bundled espeak-ng phonemizer data (offline TTS)
+# piper-tts data, pruned hard for the 320 MiB offline-voice budget:
+# drop unused phonemizer bundles (hebrew/tashkeel/lithuanian/train, ~29 MB)
+# and every espeak *_dict except bn/hi/en (~18 MB). Inference never loads them.
+_PIPER_PRUNE_DIRS = {"hebrew", "tashkeel", "lithuanian", "train"}
+for _entry in _data("piper_tts"):
+    _src = str(_entry[0]).replace("\\", "/").lower()
+    _parts = _src.split("/")
+    if any(_p in _PIPER_PRUNE_DIRS for _p in _parts):
+        continue
+    _leaf = _parts[-1]
+    if _leaf.endswith("_dict") and not _leaf.startswith(("bn", "hi", "en")):
+        continue
+    datas.append(_entry)
 datas += _data("mediapipe")      # MediaPipe graphs / task resources
 datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE

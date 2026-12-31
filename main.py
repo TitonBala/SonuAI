@@ -3427,7 +3427,11 @@ class SonuAILive:
             if not prof.get("offline_voice_enabled", True):
                 return False
             try:
-                _mode, _mood, _voice = _character_runtime_style(prof, {})
+                _mem = load_memory()
+            except Exception:
+                _mem = {}
+            try:
+                _mode, _mood, _voice = _character_runtime_style(prof, _mem)
             except Exception:
                 _mode, _mood = "normal", "calm"
             try:
@@ -3450,17 +3454,30 @@ class SonuAILive:
             if not avail.get(code):
                 return False
             cid = str(prof.get("active_character") or "")
-            threading.Thread(
-                target=mgr.speak,
-                kwargs={
-                    "text": text,
-                    "lang": code,
-                    "character_id": cid,
-                    "mood": _mood,
-                    "mode": _mode,
-                },
-                daemon=True,
-            ).start()
+            def _run_offline() -> None:
+                try:
+                    spoken = mgr.speak(
+                        text=text,
+                        lang=code,
+                        character_id=cid,
+                        mood=_mood,
+                        mode=_mode,
+                    )
+                except Exception:
+                    spoken = False
+                if not spoken:
+                    # Engine failed after the availability pre-check: keep the
+                    # announcement queued for Live replay instead of losing it.
+                    try:
+                        q = getattr(self, "_pending_announcements", None)
+                        if q is None:
+                            q = self._pending_announcements = deque(maxlen=24)
+                        if text not in q:
+                            q.append(text)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_run_offline, daemon=True).start()
             return True
         except Exception:
             return False

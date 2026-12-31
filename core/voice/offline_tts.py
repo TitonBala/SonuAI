@@ -145,6 +145,7 @@ class _TinySwaraEngine:
     def __init__(self):
         self._session = None
         self._vocab: dict[str, int] | None = None
+        self._vocab_keys: list[str] = []
         self._phonemizer = None
         self._tried = False
         self._lock = threading.Lock()
@@ -172,6 +173,11 @@ class _TinySwaraEngine:
                 )
                 vpath = Path(__file__).resolve().parent / "tiny_swara_vocab.json"
                 self._vocab = json.loads(vpath.read_text(encoding="utf-8"))
+                self._vocab_keys = sorted(
+                    (k for k in self._vocab if k and not k.startswith("<")),
+                    key=len,
+                    reverse=True,
+                )
                 from piper_tts.phonemize_espeak import EspeakPhonemizer
 
                 self._phonemizer = EspeakPhonemizer()
@@ -197,7 +203,9 @@ class _TinySwaraEngine:
         joined = "".join(cleaned)
         # Longest-match segmentation against the model vocab (multi-char
         # tokens such as "kʰ"/"tʃʰ" merge naturally from split phonemes).
-        keys = sorted((k for k in vocab if k and not k.startswith("<")), key=len, reverse=True)
+        keys = self._vocab_keys or sorted(
+            (k for k in vocab if k and not k.startswith("<")), key=len, reverse=True
+        )
         ids: list[int] = [1]  # <bos>
         i = 0
         while i < len(joined):
@@ -218,7 +226,9 @@ class _TinySwaraEngine:
                 ids.append(4)  # <unk>
                 i += 1
         ids.append(2)  # <eos>
-        return ids[:512] if len(ids) > 512 else ids
+        if len(ids) > 512:
+            ids = ids[:511] + [2]  # keep EOS last even when truncated
+        return ids
 
     # -- synthesis --------------------------------------------------------
     def synthesize(self, text, params: dict, character_id: str = ""):
@@ -325,9 +335,11 @@ class OfflineTTS:
             if not clean:
                 return None
             code = normalize_lang(lang)
-            prof_name = profile or _ep.resolve_profile(mode, mood)
-            params = _ep.profile_params(prof_name)
             cid = str(character_id or "").strip().lower()
+            prof_name = profile or _ep.resolve_profile(mode, mood)
+            if prof_name == "calm" and cid in ("girlfriend", "sister"):
+                prof_name = "sulky"  # অভিমান: soft-sulk for girlfriend/sister
+            params = _ep.profile_params(prof_name)
             if code == "bn":
                 return self._swara.synthesize(clean, params, cid)
             eng = self._piper.get(code)

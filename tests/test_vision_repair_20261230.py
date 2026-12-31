@@ -59,6 +59,20 @@ class FacePrivacyDegradedTest(unittest.TestCase):
 
 
 class CloudSanitizerTest(unittest.TestCase):
+    def setUp(self):
+        # The sanitizer pipeline is a process-wide singleton with a 30 fps
+        # start-to-start limiter; reset it so back-to-back tests cannot
+        # rate-limit each other on fast machines.
+        try:
+            import vision.cloud_sanitizer as _cs
+
+            _pipe = _cs._PIPELINE
+            if _pipe is not None:
+                _pipe._last_started_monotonic = 0.0
+                _pipe._accepted_frames = 0
+        except Exception:
+            pass
+
     def _patch_consent(self):
         return mock.patch.multiple(
             "core.privacy",

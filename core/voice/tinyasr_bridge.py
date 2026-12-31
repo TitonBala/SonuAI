@@ -170,28 +170,35 @@ def transcribe(samples, lang: str = "bn", beam: int = 4) -> str | None:
             if not f:
                 return None
             try:
+                pieces: list[str] = []
+
+                def _drain() -> None:
+                    # Documented file-API pattern: drain ready pieces as they
+                    # become available (bounded sliding window), not only at end.
+                    while True:
+                        raw = lib.tinyasr_file_next(f)
+                        if not raw:
+                            break
+                        try:
+                            data = json.loads(raw.decode("utf-8", "ignore"))
+                        except Exception:
+                            continue
+                        if isinstance(data, list):
+                            for item in data:
+                                if isinstance(item, dict) and item.get("text"):
+                                    pieces.append(str(item["text"]).strip())
+                        elif isinstance(data, dict) and data.get("text"):
+                            pieces.append(str(data["text"]).strip())
+
                 step = 16000
                 for start in range(0, arr.size, step):
                     chunk = np.ascontiguousarray(arr[start:start + step], dtype=np.float32)
                     lib.tinyasr_file_push(
                         f, chunk.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), len(chunk)
                     )
+                    _drain()
                 lib.tinyasr_file_finish(f)
-                pieces: list[str] = []
-                while True:
-                    raw = lib.tinyasr_file_next(f)
-                    if not raw:
-                        break
-                    try:
-                        data = json.loads(raw.decode("utf-8", "ignore"))
-                    except Exception:
-                        continue
-                    if isinstance(data, list):
-                        for item in data:
-                            if isinstance(item, dict) and item.get("text"):
-                                pieces.append(str(item["text"]).strip())
-                    elif isinstance(data, dict) and data.get("text"):
-                        pieces.append(str(data["text"]).strip())
+                _drain()
                 text = " ".join(p for p in pieces if p).strip()
                 return text or None
             finally:

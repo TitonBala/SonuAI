@@ -22,9 +22,9 @@ from memory import memory_manager as mm
 
 
 def test_v195_version_pinned():
-    assert main.APP_VERSION == "2.7.7"
+    assert main.APP_VERSION == "2.7.8"
     iss = (Path(main.__file__).parent / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "2.7.7"' in iss
+    assert '#define MyAppVersion "2.7.8"' in iss
 
 
 def test_c_drive_hidden_vault_never_uses_d_drive_and_is_firewall_protected(tmp_path, monkeypatch):
