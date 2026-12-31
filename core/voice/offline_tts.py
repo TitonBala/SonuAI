@@ -123,22 +123,48 @@ class _PiperEngine:
         try:
             from piper_tts import SynthesisConfig
 
-            speed = float(params.get("speed", 1.0) or 1.0)
-            cfg = SynthesisConfig(
-                length_scale=1.0 / max(speed, 0.4),
-                sentence_silence=0.15 * float(params.get("pause_scale", 1.0) or 1.0),
-            )
-            chunks = list(voice.synthesize(text, syn_config=cfg))
-            if not chunks:
+            # v2.9.7: synthesize SENTENCE BY SENTENCE with per-sentence
+            # prosody (! brightens/pushes, ? lifts/lingers, … trails off)
+            # instead of one flat speed/volume for the whole reply, and
+            # normalize loudness at the end (piper float output peaks
+            # well below 1.0 and sounded noticeably soft vs Live).
+            base_speed = float(params.get("speed", 1.0) or 1.0)
+            pause_scale = float(params.get("pause_scale", 1.0) or 1.0)
+            base_volume = float(params.get("volume", 1.0) or 1.0)
+            sentences = [s for s in _SENT_SPLIT.findall(str(text or "")) if s.strip()] or [str(text or "")]
+            pieces: list[np.ndarray] = []
+            sr = 22050
+            for sent in sentences:
+                pros = _ep.sentence_prosody(sent)
+                cfg = SynthesisConfig(
+                    length_scale=1.0 / max(base_speed * float(pros["speed_mult"]), 0.4),
+                    sentence_silence=0.0,
+                )
+                chunks = list(voice.synthesize(sent, syn_config=cfg))
+                if not chunks:
+                    continue
+                sr = int(chunks[0].sample_rate)
+                audio = np.concatenate(
+                    [np.asarray(c.audio_float_array, dtype=np.float32).ravel() for c in chunks]
+                )
+                adj = dict(params)
+                adj["volume"] = base_volume * float(pros["volume_mult"])
+                shaped = _ep.shape_waveform(
+                    audio, adj, float(extra_pitch_pct or 0.0) + float(pros["pitch_add"])
+                )
+                if shaped is None or shaped.size == 0:
+                    continue
+                pieces.append(np.asarray(shaped, dtype=np.float32).ravel())
+                pause_n = int(sr * 0.15 * pause_scale * float(pros["pause_mult"]))
+                if pause_n > 0:
+                    pieces.append(np.zeros(pause_n, dtype=np.float32))
+            if not pieces:
                 return None
-            sr = int(chunks[0].sample_rate)
-            audio = np.concatenate(
-                [np.asarray(c.audio_float_array, dtype=np.float32).ravel() for c in chunks]
-            )
-            shaped = _ep.shape_waveform(audio, params, extra_pitch_pct)
-            if shaped is None or shaped.size == 0:
+            full = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
+            full = _ep.normalize_loudness(full)
+            if full is None or full.size == 0:
                 return None
-            return shaped, sr
+            return full, sr
         except Exception:
             return None
 
@@ -338,11 +364,19 @@ class _TinySwaraEngine:
             )
             if voice_id == 1:
                 pitch_pct = float(params.get("pitch_pct", 0.0) or 0.0)
-            pitch_shift = _ep.semitones_for_pct(pitch_pct)
             pause_s = 0.25 * float(params.get("pause_scale", 1.0) or 1.0)
-            silence = np.zeros(int(self.SR * pause_s), dtype=np.float32)
             pieces: list[np.ndarray] = []
             for sent in sentences:
+                # v2.9.7: per-sentence prosody, same shaping as piper.
+                _pros = _ep.sentence_prosody(sent)
+                sent_speed = min(1.35, max(0.7, speed * float(_pros["speed_mult"])))
+                sent_pitch_shift = _ep.semitones_for_pct(
+                    pitch_pct + float(_pros.get("pitch_add", 0.0))
+                )
+                silence = np.zeros(
+                    int(self.SR * pause_s * float(_pros.get("pause_mult", 1.0))),
+                    dtype=np.float32,
+                )
                 ids, stress_ids = self._tokenize(sent)
                 if len(ids) <= 2:
                     continue
@@ -357,10 +391,10 @@ class _TinySwaraEngine:
                         np.asarray([voice_id], dtype=np.int64)
                     ),
                     "speed": ort.OrtValue.ortvalue_from_numpy(
-                        np.asarray([speed], dtype=np.float32)
+                        np.asarray([sent_speed], dtype=np.float32)
                     ),
                     "pitch_shift": ort.OrtValue.ortvalue_from_numpy(
-                        np.asarray([pitch_shift], dtype=np.float32)
+                        np.asarray([sent_pitch_shift], dtype=np.float32)
                     ),
                     "pitch_range": ort.OrtValue.ortvalue_from_numpy(
                         np.asarray([float(params.get("pitch_range", 1.0) or 1.0)], dtype=np.float32)
@@ -446,12 +480,25 @@ class OfflineTTS:
             clean = str(text or "").strip()
             if not clean:
                 return None
+            # v2.9.7: never hand markdown/URLs/emoji to a phonemizer.
+            clean = _ep.clean_text_for_speech(clean)
+            if not clean:
+                return None
             code = normalize_lang(lang)
             cid = str(character_id or "").strip().lower()
             prof_name = profile or _ep.resolve_profile(mode, mood)
             if prof_name == "calm" and cid in ("girlfriend", "sister"):
                 prof_name = "sulky"  # অভিমান: soft-sulk for girlfriend/sister
-            params = _ep.profile_params(prof_name)
+            # v2.9.7: tilt delivery toward the REPLY's emotion (happy
+            # news brighter, sad news softer/slower) instead of one
+            # static character mood for every reply. Romantic detection
+            # only rides the girlfriend mode (age-gated upstream in
+            # main._character_runtime_style); anything else downgrades
+            # to happy warmth.
+            _detected = _ep.detect_text_emotion(clean)
+            if _detected == "romantic" and str(mode or "").strip().lower() != "girlfriend":
+                _detected = "happy"
+            params, _eff_profile = _ep.blend_profile_params(prof_name, _detected)
             if code == "bn":
                 # Natural piper female voice first (user directive: the
                 # offline voice must sound human, sweet and female);

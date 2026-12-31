@@ -134,7 +134,7 @@ def test_v253_strict_one_to_one_device_lock_auto_reconnect_and_unbind(tmp_path):
                     await ws.send_str(json.dumps({"type": "hello", "device_id": "and-phone-one", "device_name": "Realme RMX3760"}))
                     ack_msg = await asyncio.wait_for(ws.receive(), timeout=3.0)
                     ack = json.loads(ack_msg.data)
-                    assert ack["type"] == "telemetry_ack" and ack["version"] == "2.9.6"
+                    assert ack["type"] == "telemetry_ack" and ack["version"] == "2.9.7"
 
                     # Simulate cloud tunnel / LAN endpoint change -> pushed immediately over WS!
                     bridge._edge.set_custom_wan_url("https://fresh-edge-v253.trycloudflare.com", sync_network=False)
@@ -251,7 +251,7 @@ def test_v253_fast_vision_bypass_timeout_and_immortal_runtime():
     # 3) Immortal supervisor loops in main.py & thread-safe UI guards in ui.py
     main_src = (ROOT / "main.py").read_text(encoding="utf-8")
     ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
-    assert main_mod.APP_VERSION == "2.9.6"
+    assert main_mod.APP_VERSION == "2.9.7"
     assert "Immortal Supervisor" in main_src
     assert "_explicit_quit" in ui_src
     assert "def _safe_ui(" in ui_src

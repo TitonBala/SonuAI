@@ -47,6 +47,15 @@ class OfflineVoiceManager:
             samples, sr = res
             if samples is None or len(samples) == 0:
                 return False
+            # v2.9.7: final loudness safety net at the playback choke
+            # point — every engine (piper/swara/fallbacks) lands at a
+            # consistent, clearly-audible level instead of piper's
+            # soft native gain.
+            from . import emotion_profiles as _ep
+
+            samples = _ep.normalize_loudness(samples)
+            if samples is None or len(samples) == 0:
+                return False
             import sounddevice as sd
 
             with self._play_lock:  # serialize overlapping announcements

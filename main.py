@@ -345,7 +345,8 @@ def _get_voice_from_memory(memory: dict | None) -> str:
 
 
 _MOOD_DELIVERY = {
-    "calm": ("Pace: SLOW and gentle with soft volume and long calm pauses between thoughts. "
+    "calm": ("Pace: SLOW and gentle with long calm pauses between thoughts, at full, clear, "
+             "comfortable loudness — warm and present, never whisper-quiet. "
              "Tone: warm, caring, reassuring — like a trusted companion. "
              "Emotion: steady affection; never rushed, never flat or robotic."),
     "playful": ("Pace: lively and slightly fast with bright energy. "
