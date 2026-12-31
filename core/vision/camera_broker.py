@@ -101,6 +101,18 @@ def load_saved_camera_index() -> int | None:
 
 
 def save_camera_index(idx: int) -> None:
+    """Save the discovered camera index.
+
+    Single source of truth is the profile pin (``vision_camera_index``);
+    the api_keys.json ``camera_index`` entry is kept only as a legacy
+    mirror for older builds. Readers check the profile first.
+    """
+    try:
+        import user_profile as _up
+
+        _up.save_profile({"vision_camera_index": int(idx)})
+    except Exception:
+        pass
     p = _api_cfg_path()
     try:
         from core.security import keyring as _kr

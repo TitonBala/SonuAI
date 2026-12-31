@@ -29,7 +29,7 @@ def test_v193_version_and_main_window_title_sonu_ai_agent():
     import main
     from actions import computer_settings as cs
 
-    assert main.APP_VERSION == "2.7.7"
+    assert main.APP_VERSION == "2.7.10"
     ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
     assert '_apply_window_identity(self.root, "Sonu AI Agent")' in ui_src
 
@@ -81,13 +81,13 @@ def test_connected_apps_no_automation_flag_warning_and_universal_agent_title_bra
     assert ca.is_sonu_agent_browser_window("Sonu AI Agent — (3) Messenger") is True
     assert ca.is_sonu_agent_browser_window("Personal Chrome - News") is False
 
-    # Verify CDP stamping calls Page.addScriptToEvaluateOnNewDocument + eval_js
-    fake_cdp = MagicMock(spec=ca._CDPClient)
+    # Verify native stamping sets document.title via the client's eval_js
+    fake_cdp = MagicMock(spec=ca._NativeAppClient)
     assert ca.stamp_agent_browser_title(fake_cdp, "https://web.whatsapp.com/") is True
-    called_methods = [c.args[0] for c in fake_cdp.call.call_args_list]
-    assert "Page.enable" in called_methods
-    assert "Page.addScriptToEvaluateOnNewDocument" in called_methods
     assert fake_cdp.eval_js.called
+    stamped_js = fake_cdp.eval_js.call_args.args[0]
+    assert "document.title" in stamped_js
+    assert "Sonu AI Agent" in stamped_js and "WhatsApp" in stamped_js
 
 
 def test_social_agent_uses_google_vision_primary_and_groq_failover_plus_folder_files(tmp_path: Path, monkeypatch):

@@ -242,6 +242,12 @@ class TaskQueue:
     def _run_task(self, task: Task) -> None:
         print(f"[TaskQueue] ▶️ Running: [{task.task_id}] {task.goal[:60]}")
         try:
+            from agent.executor import _ui_action as _q_ui_action
+
+            _q_ui_action(f"▶️ Running task: {task.goal[:60]}")
+        except Exception:
+            pass
+        try:
             executor = self._get_executor()
             result   = executor.execute(
                 goal        = task.goal,

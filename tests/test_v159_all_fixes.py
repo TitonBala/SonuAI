@@ -46,15 +46,15 @@ class YouTubeError153AndSinglePlayerTest(unittest.TestCase):
 
         def fake_open(url, seq=0):
             opened_urls.append(url)
-            return "chrome"
+            return "native"
 
         def fake_close():
             closed_calls.append(1)
 
-        # Song 1: no active CDP window yet -> closes stale & opens 1 window
-        # Song 2: active CDP window switches track IN PLACE -> 0 extra windows!
+        # Song 1: no open native window yet -> closes stale & opens 1 window
+        # Song 2: open native window switches track IN PLACE -> 0 extra windows!
         with mock.patch.object(yt, "_resolve_search", side_effect=[("dQw4w9WgXcQ", "Song One"), ("3JZ_D3ELwOQ", "Song Two")]), \
-             mock.patch.object(yt, "_cdp_switch_track_in_place", side_effect=[False, True]), \
+             mock.patch.object(yt, "_native_switch_track", side_effect=[False, True]), \
              mock.patch.object(yt, "_open_player_window", side_effect=fake_open), \
              mock.patch.object(yt, "_close_previous_player", side_effect=fake_close):
             r1 = yt.youtube_video({"action": "play", "query": "Song One"})
@@ -71,9 +71,9 @@ class YouTubeError153AndSinglePlayerTest(unittest.TestCase):
         from actions import youtube_video as yt
         events = []
         with mock.patch.object(yt, "_resolve_search", return_value=("kJQP7kiw5Fk", "Label Song")), \
-             mock.patch.object(yt, "_cdp_switch_track_in_place", return_value=False), \
+             mock.patch.object(yt, "_native_switch_track", return_value=False), \
              mock.patch.object(yt, "_close_previous_player", side_effect=lambda: events.append("close")), \
-             mock.patch.object(yt, "_open_player_window", side_effect=lambda u, seq=0: events.append(("open", u)) or "chrome"):
+             mock.patch.object(yt, "_open_player_window", side_effect=lambda u, seq=0: events.append(("open", u)) or "native"):
             yt.youtube_video({"action": "play", "query": "Label Song"})
         self.assertEqual(events[0], "close")
         self.assertEqual(events[1][0], "open")

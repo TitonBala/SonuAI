@@ -3,6 +3,7 @@ sounddevice>=0.5.0,<=0.6.0
 google-genai>=1.0.0,<2.0.0
 requests>=2.30.0,<3.0.0
 edge-tts>=6.1.12
+piper-tts>=1.2.0  # offline TTS: piper int8 voices + bundled espeak phonemizer (bn tiny-swara frontend)
 imageio-ffmpeg>=0.5.1
 websockets>=13.0,<17.0
 
@@ -26,6 +27,7 @@ beautifulsoup4>=4.12.0
 ddgs>=6.0.0
 duckduckgo-search>=7.0.0
 playwright>=1.40.0
+pywebview>=6.0,<7.0  # native Sonu player windows via WebView2 (no system browser)
 python-docx>=1.1.0
 python-pptx>=1.0.0
 openpyxl>=3.1.0
@@ -39,7 +41,7 @@ google-api-python-client>=2.100.0
 
 # Computer Vision & Machine Learning (Lazy Loaded)
 opencv-python>=4.9.0
-onnxruntime-directml>=1.17.0,<1.21.0   # v1.5.6 Phase-C: vision on AMD GPU (DirectML) or CPU fallback
+onnxruntime-directml>=1.17.0,<1.21.0; sys_platform == "win32"  # v1.5.6 Phase-C: vision on AMD GPU (DirectML) or CPU fallback (Windows wheel only)
 numpy==1.26.4   # MUST stay 1.26.4 — wine ucrtbase crealf crash on 2.x + ABI lock with cv2
 mediapipe>=0.10.0
 pytesseract>=0.3.10

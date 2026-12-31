@@ -62,102 +62,14 @@ _PLAYER_STATE       = {
     "ad_shield": True,
 }
 
-# Wildcard URL patterns blocked at the Chromium network layer (INV-4 clean)
-_YT_AD_BLOCK_PATTERNS = [
-    "*doubleclick.net*",
-    "*googlesyndication.com*",
-    "*googleadservices.com*",
-    "*adservice.google.*",
-    "*youtube.com/api/stats/ads*",
-    "*youtube.com/pagead/*",
-    "*youtube.com/get_midroll_*",
-    "*youtube.com/ptracking*",
-]
+# (The old Chromium network-layer ad-block patterns were removed with the
+# native-player migration: in-video ads are served by YouTube itself and the
+# native page suppresses related videos / autoplay upsells instead.)
 
 
 def _get_api_key() -> str:
     from api_keys import next_key
     return next_key()
-
-
-def _player_profile_dir() -> str:
-    from core.storage.paths import get_user_data_dir
-    return str(get_user_data_dir("youtube_player", create=True))
-
-
-def _pick_free_local_port() -> int:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 0))
-            return int(s.getsockname()[1])
-    except Exception:
-        return 0
-
-
-def _dedicated_profile_args(exe_path: str, cdp_port: int = 0) -> list:
-    """Launch args that give the player ITS OWN isolated profile + local
-    DevTools port so Sonu can switch tracks in-place inside ONE pure iFrame window."""
-    profile_dir = _player_profile_dir()
-    try:
-        os.makedirs(profile_dir, exist_ok=True)
-    except Exception:
-        return []
-    name = os.path.basename(exe_path or "").lower()
-    if "firefox" in name:
-        return ["-profile", profile_dir, "-new-instance"]
-    args = [
-        f"--user-data-dir={profile_dir}",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        "--disable-sync",
-        "--disable-translate",
-        "--autoplay-policy=no-user-gesture-required",
-        "--enable-features=MediaEngagementBypassAutoplayPolicies,PreloadMediaEngagementData",
-        "--disable-features=Translate,CalculateNativeWinOcclusion",
-    ]
-    try:
-        from core.device.hardware import browser_gpu_flags
-        args.extend(browser_gpu_flags())
-    except Exception:
-        pass
-    if cdp_port > 0:
-        args.extend([
-            f"--remote-debugging-port={cdp_port}",
-            "--remote-allow-origins=*",
-        ])
-    return args
-
-
-def _find_player_exe() -> str | None:
-    """Prefer Google Chrome if installed (per user preference), then Edge
-    (ships with every Windows 10/11 install), then Brave/Opera."""
-    import shutil
-    try:
-        import connected_apps as _ca
-        ch = _ca.find_chrome_exe()
-        if ch:
-            return ch
-    except Exception:
-        pass
-    for exe in ("chrome", "msedge", "brave", "opera"):
-        p = shutil.which(exe) or shutil.which(exe + ".exe")
-        if p:
-            return p
-    pf86 = os.environ.get("ProgramFiles(x86)") or ""
-    pf = os.environ.get("ProgramFiles") or ""
-    local_app = os.environ.get("LOCALAPPDATA") or ""
-    for cand in (
-        os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe"),
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        os.path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-    ):
-        if cand and Path(cand).exists():
-            return cand
-    return None
 
 
 def _embed_url(video_id: str) -> str:
@@ -179,24 +91,19 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Sonu Player</title>
+<title>Sonu AI • YouTube Player</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    background: #000000;
-  }
-  #yt-iframe {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
-    border: 0;
-    display: block;
-    background: #000000;
-  }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000000; font-family: "Segoe UI", sans-serif; }
+  #yt-iframe { position: fixed; left: 0; right: 0; top: 0; bottom: 52px; width: 100vw; height: calc(100vh - 52px); border: 0; display: block; background: #000000; }
+  #sonu-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: rgba(12, 10, 18, 0.94); border-top: 1px solid rgba(244, 114, 182, 0.35); color: #f8fafc; z-index: 10; }
+  #sonu-bar .ttl { font-size: 12px; font-weight: 700; color: #f472b6; letter-spacing: 0.4px; white-space: nowrap; }
+  #sonu-bar button { background: #2a2438; color: #f8fafc; border: 1px solid rgba(244, 114, 182, 0.4); border-radius: 8px; min-width: 36px; height: 34px; padding: 0 10px; font-size: 15px; cursor: pointer; }
+  #sonu-bar button:hover { background: #3b2f52; }
+  #sonu-bar input[type=range] { accent-color: #f472b6; cursor: pointer; }
+  #seek { flex: 1; }
+  #vol { width: 96px; }
+  #times { font-size: 11px; color: #cbd5e1; min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -206,6 +113,16 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   allowfullscreen
   referrerpolicy="strict-origin-when-cross-origin"
 ></iframe>
+<div id="sonu-bar">
+  <span class="ttl">SONU&nbsp;AI</span>
+  <button id="btn-play" title="Play / Pause">▶</button>
+  <input id="seek" type="range" min="0" max="1000" value="0">
+  <span id="times">0:00 / 0:00</span>
+  <button id="btn-mute" title="Mute / Unmute">🔊</button>
+  <input id="vol" type="range" min="0" max="100" value="100">
+  <button id="btn-fs" title="Fullscreen">⛶</button>
+  <button id="btn-close" title="Close player">✕</button>
+</div>
 <script>
 (() => {
   const frame = document.getElementById("yt-iframe");
@@ -215,11 +132,15 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   let curPaused = false;
   let curVol = 100;
   let curMuted = false;
+  let lastState = -1, curTime = 0, durTime = 0, endedSent = false, seeking = false;
   const originParam = encodeURIComponent(location.origin);
+  const $ = (id) => document.getElementById(id);
 
   function loadIframe(vid) {
     if (!vid) return;
     curVid = vid;
+    endedSent = false;
+    lastState = -1; curTime = 0; durTime = 0;
     frame.src = "https://www.youtube.com/embed/" + encodeURIComponent(vid)
       + "?autoplay=1&controls=1&rel=0&modestbranding=1"
       + "&fs=1&playsinline=1&disablekb=0&enablejsapi=1&origin=" + originParam;
@@ -237,10 +158,22 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     ytCmd(curMuted || curVol <= 0 ? "mute" : "unMute");
   }
 
-  // Listen to YouTube IFrame API events — STRICT SINGLE-VIDEO MODE:
-  // When the requested song/video finishes (playerState === 0), STOP immediately,
-  // blank the iframe so NO related videos appear, and close the player cleanly!
-  let endedSent = false;
+  function fmt(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    const m = Math.floor(s / 60), r = s % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  function paint() {
+    try {
+      $("btn-play").textContent = (lastState === 1) ? "❚❚" : "▶";
+      if (!seeking && durTime > 0) $("seek").value = String(Math.round(1000 * curTime / durTime));
+      $("times").textContent = fmt(curTime) + " / " + fmt(durTime);
+      $("vol").value = String(curVol);
+      $("btn-mute").textContent = (curMuted || curVol <= 0) ? "🔇" : "🔊";
+    } catch (_) {}
+  }
+
   async function handleTrackEnded() {
     if (endedSent) return;
     endedSent = true;
@@ -251,25 +184,46 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     setTimeout(() => { window.close(); }, 900);
   }
 
+  window.sonuPlayer = {
+    play: () => ytCmd("playVideo"),
+    pause: () => ytCmd("pauseVideo"),
+    seekTo: (s) => ytCmd("seekTo", [Number(s) || 0, true]),
+    setVolume: (v) => { curVol = Math.max(0, Math.min(100, Math.round(Number(v) || 0))); ytCmd("setVolume", [curVol]); paint(); },
+    mute: () => { curMuted = true; ytCmd("mute"); paint(); },
+    unMute: () => { curMuted = false; ytCmd("unMute"); paint(); },
+    loadVideoById: (id) => loadIframe(id),
+    getPlayerState: () => lastState,
+    getCurrentTime: () => curTime,
+    getDuration: () => durTime,
+  };
+  window.sonuLoad = (vid) => loadIframe(vid);
+
   window.addEventListener("message", (ev) => {
     if (!ev.data || typeof ev.data !== "string") return;
-    try {
-      const msg = JSON.parse(ev.data);
-      if (msg.event === "onReady") {
-        applyAudioState();
-        if (!curPaused) ytCmd("playVideo");
-      } else if (
-        (msg.event === "onStateChange" && msg.info === 0) ||
-        (msg.event === "infoDelivery" && msg.info && msg.info.playerState === 0)
-      ) {
-        handleTrackEnded();
-      } else if (msg.event === "onError" || (msg.info && typeof msg.info === "number")) {
-        const code = typeof msg.info === "number" ? msg.info : msg.data;
-        if ([100, 101, 150, 153].includes(code) && curVid) {
-          location.replace("https://www.youtube.com/watch?v=" + encodeURIComponent(curVid) + "&sonu_iframe=1");
-        }
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (_) { return; }
+    if (msg.event === "onReady") {
+      applyAudioState();
+      if (!curPaused) ytCmd("playVideo");
+    } else if (msg.infoDelivery && msg.info) {
+      const info = msg.info;
+      if (typeof info.playerState === "number") {
+        lastState = info.playerState;
+        if (lastState === 0) { handleTrackEnded(); return; }
       }
-    } catch (_) {}
+      if (typeof info.currentTime === "number") curTime = info.currentTime;
+      if (typeof info.duration === "number" && info.duration > 0) durTime = info.duration;
+      paint();
+    } else if (msg.event === "onStateChange") {
+      lastState = msg.info;
+      if (msg.info === 0) { handleTrackEnded(); return; }
+      paint();
+    } else if (msg.event === "onError" || (msg.info && typeof msg.info === "number")) {
+      const code = typeof msg.info === "number" ? msg.info : msg.data;
+      if ([100, 101, 150, 153].includes(code) && curVid) {
+        location.replace("https://www.youtube.com/watch?v=" + encodeURIComponent(curVid) + "&sonu_iframe=1");
+      }
+    }
   });
 
   frame.addEventListener("load", () => {
@@ -282,7 +236,40 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     } catch (_) {}
   });
 
+  $("btn-play").addEventListener("click", () => {
+    if (lastState === 1) { ytCmd("pauseVideo"); } else { ytCmd("playVideo"); ytCmd("unMute"); }
+  });
+  $("btn-mute").addEventListener("click", () => {
+    curMuted = !curMuted;
+    ytCmd(curMuted ? "mute" : "unMute");
+    paint();
+  });
+  $("btn-fs").addEventListener("click", () => {
+    try {
+      if (document.fullscreenElement) { document.exitFullscreen(); }
+      else { document.documentElement.requestFullscreen(); }
+    } catch (_) {}
+  });
+  $("btn-close").addEventListener("click", () => {
+    try { fetch("/close", { method: "POST" }); } catch (_) {}
+    try { window.close(); } catch (_) {}
+  });
+  const seekEl = $("seek");
+  seekEl.addEventListener("input", () => { seeking = true; });
+  seekEl.addEventListener("change", () => {
+    const v = Number(seekEl.value) / 1000;
+    if (durTime > 0) ytCmd("seekTo", [v * durTime, true]);
+    seeking = false;
+  });
+  $("vol").addEventListener("input", (e) => {
+    curVol = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
+    ytCmd("setVolume", [curVol]);
+    if (curVol > 0 && curMuted) { curMuted = false; ytCmd("unMute"); }
+    paint();
+  });
+
   if (curVid) loadIframe(curVid);
+  paint();
 
   setInterval(async () => {
     try {
@@ -305,6 +292,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
         curPaused = Boolean(st.paused);
         ytCmd(curPaused ? "pauseVideo" : "playVideo");
       }
+      paint();
     } catch (_) {}
   }, 260);
 })();
@@ -327,6 +315,11 @@ def _ensure_iframe_server() -> int:
 
             def do_POST(self):
                 parsed = urlparse(self.path)
+                if parsed.path == "/close":
+                    self.send_response(200)
+                    self.end_headers()
+                    threading.Timer(0.15, _close_native_window).start()
+                    return
                 if parsed.path == "/ended":
                     _PLAYER_STATE["paused"] = True
                     self.send_response(200)
@@ -334,13 +327,8 @@ def _ensure_iframe_server() -> int:
                     def _auto_kill():
                         global _ACTIVE_PLAYER_PROC
                         with _PLAY_LOCK:
-                            p = _ACTIVE_PLAYER_PROC
                             _ACTIVE_PLAYER_PROC = None
-                        if p is not None:
-                            try:
-                                p.terminate()
-                            except Exception:
-                                pass
+                        _close_native_window()
                     threading.Timer(0.7, _auto_kill).start()
                     return
                 self.send_response(204)
@@ -394,555 +382,61 @@ def _iframe_player_url(video_id: str, seq: int = 1) -> str:
 
 # ── Minimal Local-Only CDP Client (Single-Window Track Switching & Shield) ───
 
-def _ws_send_command(ws_url: str, commands: list[dict], timeout: float = 2.0) -> bool:
-    """Send JSON-RPC commands to Chromium's 127.0.0.1 DevTools WebSocket."""
-    parsed = urlparse(ws_url)
-    host = parsed.hostname or "127.0.0.1"
-    port = parsed.port
-    path = parsed.path or "/"
-    if parsed.query:
-        path += "?" + parsed.query
-    if not port or host not in ("127.0.0.1", "localhost"):
-        return False
-
-    key = base64.b64encode(os.urandom(16)).decode("ascii")
-    handshake = (
-        f"GET {path} HTTP/1.1\r\n"
-        f"Host: {host}:{port}\r\n"
-        "Upgrade: websocket\r\n"
-        "Connection: Upgrade\r\n"
-        f"Sec-WebSocket-Key: {key}\r\n"
-        "Sec-WebSocket-Version: 13\r\n\r\n"
-    ).encode("ascii")
-
-    with socket.create_connection((host, port), timeout=timeout) as sock:
-        sock.settimeout(timeout)
-        sock.sendall(handshake)
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = sock.recv(4096)
-            if not chunk:
-                return False
-            buf += chunk
-        if b"101" not in buf.split(b"\r\n", 1)[0]:
-            return False
-
-        mask_key = os.urandom(4)
-        for cmd in commands:
-            payload = json.dumps(cmd).encode("utf-8")
-            n = len(payload)
-            header = bytearray([0x81])
-            if n < 126:
-                header.append(0x80 | n)
-            elif n < 65536:
-                header.append(0x80 | 126)
-                header.extend(struct.pack("!H", n))
-            else:
-                header.append(0x80 | 127)
-                header.extend(struct.pack("!Q", n))
-            header.extend(mask_key)
-            masked = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
-            sock.sendall(bytes(header) + masked)
-            try:
-                sock.recv(4096)
-            except Exception:
-                pass
-    return True
-
-
-def _cdp_find_all_player_ws(cdp_port: int) -> list[str]:
-    """Return WebSocket debugger URLs for BOTH the top player page AND any
-    cross-origin YouTube embed OOPiF targets (`type` in ('page', 'iframe'))."""
-    if cdp_port <= 0:
-        return []
-    out: list[str] = []
-    try:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{cdp_port}/json",
-            headers={"Accept": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=1.2) as resp:
-            items = json.loads(resp.read().decode("utf-8", errors="replace"))
-        if not isinstance(items, list):
-            return []
-        for it in items:
-            ws = it.get("webSocketDebuggerUrl")
-            if not ws:
-                continue
-            ttype = str(it.get("type") or "")
-            u = str(it.get("url") or "")
-            if "devtools://" in u or "extension://" in u:
-                continue
-            if ttype in ("page", "iframe", "other") and (
-                ttype == "page" or "youtube" in u or "127.0.0.1" in u
-            ):
-                ws_s = str(ws)
-                if ws_s not in out:
-                    out.append(ws_s)
-    except Exception:
-        return []
-    return out
-
-
-def _cdp_find_page_ws(cdp_port: int) -> str | None:
-    """Return the WebSocket debugger URL of the top-level player page, or None."""
-    if cdp_port <= 0:
-        return None
-    try:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{cdp_port}/json",
-            headers={"Accept": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=1.2) as resp:
-            items = json.loads(resp.read().decode("utf-8", errors="replace"))
-        if not isinstance(items, list):
-            return None
-        for it in items:
-            if it.get("type") == "page" and it.get("webSocketDebuggerUrl"):
-                u = str(it.get("url") or "")
-                if "devtools://" not in u and "extension://" not in u:
-                    return str(it["webSocketDebuggerUrl"])
-    except Exception:
-        return None
-    return None
-
-
-# Pure iFrame Isolation + 3-Layer Ad-Shield:
-# Even if a restricted music-label song triggers onError fallback onto youtube.com,
-# this CSS locks the viewport to 100vw×100vh video ONLY — ZERO header, ZERO sidebar
-# recommended videos, ZERO comments, ZERO endscreen cards, ZERO ads!
-_YT_AD_SHIELD_JS = """
-(() => {
-  try {
-    document.title = "Sonu Player";
-    const isYTWatch = location.hostname.includes("youtube.com") && location.pathname.startsWith("/watch");
-    if (!document.getElementById("__sonu_yt_ad_css")) {
-      const st = document.createElement("style");
-      st.id = "__sonu_yt_ad_css";
-      st.textContent = `
-        #player-ads, ytd-ad-slot-renderer, ytd-display-ad-renderer,
-        ytd-companion-slot-renderer, ytd-promoted-sparkles-web-renderer,
-        ytd-in-feed-ad-layout-renderer, ytd-banner-promo-renderer,
-        .ytp-ad-overlay-container, .ytp-ad-image-overlay, .ytp-ad-text-overlay,
-        .ytp-pause-overlay, .ytp-ce-element, .ytp-endscreen-content,
-        .ytp-cards-teaser, .ytp-paid-content-overlay,
-        tp-yt-paper-dialog:has(ytd-enforcement-message-view-model) {
-          display: none !important;
-          visibility: hidden !important;
-          opacity: 0 !important;
-          pointer-events: none !important;
-        }
-      ` + (isYTWatch ? `
-        /* Pure Video-Only Viewport Isolation: hide ALL surrounding YouTube page elements! */
-        #masthead-container, ytd-masthead, #secondary, #secondary-inner,
-        #related, #below, #comments, #guide, tp-yt-app-drawer,
-        ytd-mini-guide-renderer, #chat, ytd-merch-shelf-renderer,
-        ytd-watch-metadata, #info-contents, #meta-contents {
-          display: none !important;
-          visibility: hidden !important;
-          width: 0 !important;
-          height: 0 !important;
-          overflow: hidden !important;
-        }
-        html, body, ytd-app, #content, #page-manager, ytd-watch-flexy {
-          margin: 0 !important;
-          padding: 0 !important;
-          overflow: hidden !important;
-          background: #000000 !important;
-          width: 100vw !important;
-          height: 100vh !important;
-        }
-        #player-container-outer, #player-container-inner, #player-container,
-        #ytd-player, #movie_player, .html5-video-player {
-          position: fixed !important;
-          inset: 0 !important;
-          top: 0 !important;
-          left: 0 !important;
-          width: 100vw !important;
-          height: 100vh !important;
-          max-width: 100vw !important;
-          max-height: 100vh !important;
-          z-index: 2147483647 !important;
-          background: #000000 !important;
-        }
-        video.html5-main-video, .html5-video-container {
-          width: 100vw !important;
-          height: 100vh !important;
-          left: 0 !important;
-          top: 0 !important;
-          object-fit: contain !important;
-        }
-      ` : ``);
-      (document.head || document.documentElement).appendChild(st);
-    }
-
-    const sweepAdsAndEnsurePlay = () => {
-      try {
-        const player = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
-        const v = document.querySelector("video.html5-main-video") || document.querySelector("video");
-        const skipSelectors = [
-          "button.ytp-ad-skip-button",
-          "button.ytp-ad-skip-button-modern",
-          "button.ytp-skip-ad-button",
-          ".ytp-ad-skip-button-slot button",
-          ".ytp-ad-skip-button-container button",
-          ".ytp-ad-overlay-close-button"
-        ];
-        for (const sel of skipSelectors) {
-          const btn = document.querySelector(sel);
-          if (btn) { try { btn.click(); } catch (_) {} }
-        }
-
-        // STRICT ad check: ONLY true when YouTube's player explicitly has ad-showing / ad-interrupting!
-        // Never match hidden .ytp-ad-player-overlay placeholders (which exist when NO ad is playing).
-        const inAd = !!(player && (
-          player.classList.contains("ad-showing") ||
-          player.classList.contains("ad-interrupting")
-        ));
-
-        if (inAd && v) {
-          window.__sonuWasInAd = true;
-          v.muted = true;
-          try { v.playbackRate = 16.0; } catch (_) {}
-          if (Number.isFinite(v.duration) && v.duration > 0.25 && v.currentTime < v.duration - 0.1) {
-            try { v.currentTime = Math.max(0, v.duration - 0.05); } catch (_) {}
-          }
-          if (v.paused) { v.play().catch(() => {}); }
-        } else if (v) {
-          const targetVol = typeof window.__sonuTargetVolume === "number" ? window.__sonuTargetVolume : 1.0;
-          const targetMuted = Boolean(window.__sonuTargetMuted);
-          if (window.__sonuWasInAd) {
-            window.__sonuWasInAd = false;
-            try { v.playbackRate = 1.0; } catch (_) {}
-          }
-          // Continuously guarantee clear audible sound when not user-muted!
-          if (!targetMuted && targetVol > 0) {
-            if (v.muted) { v.muted = false; }
-            if (Math.abs((v.volume || 0) - targetVol) > 0.03) {
-              try { v.volume = targetVol; } catch (_) {}
-            }
-            if (player && typeof player.unMute === "function") {
-              try {
-                if (typeof player.isMuted === "function" && player.isMuted()) {
-                  player.unMute();
-                }
-                if (typeof player.setVolume === "function") {
-                  player.setVolume(Math.round(targetVol * 100));
-                }
-              } catch (_) {}
-            }
-            const unmuteBtn = document.querySelector(".ytp-unmute");
-            if (unmuteBtn && unmuteBtn.offsetParent !== null) {
-              try { unmuteBtn.click(); } catch (_) {}
-            }
-          } else {
-            v.muted = true;
-          }
-          if (!window.__sonuInitialPlayDone) {
-            window.__sonuInitialPlayDone = true;
-            if (v.paused && !window.__sonuTargetPaused) { v.play().catch(() => {}); }
-          }
-        }
-
-        // STRICT SINGLE-TRACK ENFORCER (`v2.3.0` — NEVER autoplay next song/video!):
-        const autonavBtn = document.querySelector("button.ytp-autonav-toggle-button[aria-checked='true']");
-        if (autonavBtn) { try { autonavBtn.click(); } catch (_) {} }
-        const cancelNext = document.querySelector(".ytp-autonav-endscreen-upnext-cancel-button");
-        if (cancelNext && cancelNext.offsetParent !== null) { try { cancelNext.click(); } catch (_) {} }
-
-        if (isYTWatch) {
-          const curParams = new URLSearchParams(location.search);
-          const curV = curParams.get("v") || "";
-          if (!window.__sonuLockedVideoId && curV) {
-            window.__sonuLockedVideoId = curV;
-          }
-          // If YouTube tried to advance to a second video OR the single song finished, STOP & CLOSE!
-          if (
-            (window.__sonuLockedVideoId && curV && curV !== window.__sonuLockedVideoId) ||
-            (!inAd && v && v.ended && v.currentTime > 1.5)
-          ) {
-            if (v) { try { v.pause(); v.src = ""; } catch (_) {} }
-            location.replace("about:blank");
-            setTimeout(() => { window.close(); }, 300);
-            return;
-          }
-        }
-
-        const confirmBtn = document.querySelector("yt-confirm-dialog-renderer #confirm-button button");
-        if (confirmBtn && confirmBtn.offsetParent !== null) {
-          confirmBtn.click();
-        }
-      } catch (_) {}
-    };
-
-    sweepAdsAndEnsurePlay();
-    if (!window.__sonuAdShieldTimer) {
-      window.__sonuAdShieldTimer = setInterval(sweepAdsAndEnsurePlay, 150);
-    }
-  } catch (_) {}
-})();
-"""
-
-_AUTOPLAY_JS = _YT_AD_SHIELD_JS
-
-
 def set_ad_shield(enabled: bool = True) -> bool:
-    """Enable or disable the built-in CDP YouTube Ad-Shield."""
+    """Ad-shield preference flag. The native player page already suppresses
+    related videos and autoplay upsells; ads inside the video itself are
+    served by YouTube and cannot be removed by any player."""
     _PLAYER_STATE["ad_shield"] = bool(enabled)
     return _PLAYER_STATE["ad_shield"]
 
 
-def _arm_cdp_ad_shield(ws: str) -> None:
-    """Install network-level ad blocking + pure video viewport isolation
-    across both the top page and embedded YouTube iFrames."""
-    cmds = []
-    if _PLAYER_STATE.get("ad_shield", True):
-        cmds.extend([
-            {"id": 10, "method": "Network.enable", "params": {}},
-            {"id": 11, "method": "Network.setBlockedURLs",
-             "params": {"urls": _YT_AD_BLOCK_PATTERNS}},
-            {"id": 12, "method": "Page.enable", "params": {}},
-            {"id": 13, "method": "Page.addScriptToEvaluateOnNewDocument",
-             "params": {"source": _YT_AD_SHIELD_JS}},
-        ])
-    cmds.append({
-        "id": 20,
-        "method": "Runtime.evaluate",
-        "params": {"expression": _YT_AD_SHIELD_JS, "userGesture": True},
-    })
-    _ws_send_command(ws, cmds)
 
-
-def _nudge_autoplay_async(cdp_port: int, expected_seq: int) -> None:
-    """Background helper: arm CDP Ad-Shield + guaranteed audio unmute across BOTH
-    top page and cross-origin YouTube embed iFrame targets + Windows WASAPI mixer."""
-    def _worker():
-        for delay in (0.45, 0.85, 1.3, 2.0):
-            time.sleep(delay)
-            if _PLAYER_STATE.get("seq") != expected_seq:
-                return
-            vol = int(_PLAYER_STATE.get("volume", 100))
-            muted = bool(_PLAYER_STATE.get("muted", False))
-            _apply_os_player_audio(vol, muted)
-            targets = _cdp_find_all_player_ws(cdp_port)
-            if not targets:
-                ws_single = _cdp_find_page_ws(cdp_port)
-                if ws_single:
-                    targets = [ws_single]
-            sync_js = (
-                f"window.__sonuTargetVolume = {max(0.0, min(1.0, vol / 100.0)):.2f}; "
-                f"window.__sonuTargetMuted = {'true' if muted else 'false'}; "
-                f"window.__sonuTargetPaused = {'true' if _PLAYER_STATE.get('paused') else 'false'};"
-            )
-            for ws in targets:
-                try:
-                    _ws_send_command(ws, [{
-                        "id": 19,
-                        "method": "Runtime.evaluate",
-                        "params": {"expression": sync_js, "userGesture": True},
-                    }])
-                    _arm_cdp_ad_shield(ws)
-                except Exception:
-                    pass
-    threading.Thread(target=_worker, daemon=True, name="SonuYTAdShield").start()
-
-
-def _cdp_switch_track_in_place(url: str, seq: int) -> bool:
-    """Switch track inside our existing single pure iFrame player window."""
-    port = int(_ACTIVE_CDP_PORT or 0)
-    if port <= 0:
-        return False
-    ws = _cdp_find_page_ws(port)
-    if not ws:
-        return False
+def _native_switch_track(video_id: str, seq: int = 0) -> bool:
+    """Switch the already-open native player to a new video in place."""
     try:
-        ok = _ws_send_command(ws, [
-            {
-                "id": 1,
-                "method": "Runtime.evaluate",
-                "params": {
-                    "expression": (
-                        "(() => { const v = document.querySelector('video'); "
-                        "if (v) { v.pause(); v.src = ''; } })();"
-                    )
-                },
-            },
-            {
-                "id": 2,
-                "method": "Page.navigate",
-                "params": {"url": url},
-            },
-            {
-                "id": 3,
-                "method": "Page.bringToFront",
-                "params": {},
-            },
-        ])
-        if ok:
-            _nudge_autoplay_async(port, seq)
-            return True
+        from core.media.native_window import get_native_window
+
+        win = get_native_window()
+        if not win.is_open():
+            return False
+        return win.evaluate(
+            "window.sonuLoad && window.sonuLoad(%s)" % json.dumps(str(video_id or ""))
+        )
+    except Exception:
+        return False
+
+
+
+def _close_native_window() -> None:
+    """Close Sonu's native YouTube player window (if open)."""
+    try:
+        from core.media.native_window import get_native_window
+
+        get_native_window().close()
     except Exception:
         pass
-    return False
 
 
 def _close_previous_player() -> None:
-    """Kill ALL processes and windows belonging to our dedicated `youtube_player`
-    so ONLY ONE YouTube player window can EVER exist on screen and `stop` ALWAYS closes it."""
+    """Close Sonu's native YouTube player window (single-window rule)."""
     global _ACTIVE_PLAYER_PROC, _ACTIVE_CDP_PORT
-
-    # 1. Close gracefully via CDP FIRST (before zeroing `_ACTIVE_CDP_PORT`!)
-    port_to_close = int(_ACTIVE_CDP_PORT or 0)
-    _ACTIVE_CDP_PORT = 0
-    if port_to_close > 0:
-        try:
-            for ws_u in _cdp_find_all_player_ws(port_to_close):
-                try:
-                    with _YTCDPClient(str(ws_u), timeout=0.8) as p_cdp:
-                        p_cdp.call(
-                            "Runtime.evaluate",
-                            {
-                                "expression": "(() => { document.querySelectorAll('video,audio').forEach(m => { try { m.pause(); m.src=''; } catch(_){} }); try { window.close(); } catch(_){} })()",
-                                "returnByValue": True,
-                            },
-                        )
-                except Exception:
-                    pass
-            req_v = urllib.request.Request(
-                f"http://127.0.0.1:{port_to_close}/json/version",
-                headers={"Accept": "application/json"},
-            )
-            with urllib.request.urlopen(req_v, timeout=0.7) as rv:
-                ver_info = json.loads(rv.read().decode("utf-8", errors="replace"))
-            b_ws = ver_info.get("webSocketDebuggerUrl") if isinstance(ver_info, dict) else None
-            if b_ws:
-                with _YTCDPClient(str(b_ws), timeout=0.8) as b_cdp:
-                    b_cdp.call("Browser.close")
-        except Exception:
-            pass
-
-    # 2. Close any visible "Sonu Player" / "Sonu Video Player" top-level window (catches delegated Chrome/Edge windows!)
-    try:
-        import pygetwindow as _gw
-        for w_obj in _gw.getAllWindows():
-            wt = (getattr(w_obj, "title", "") or "").strip().lower()
-            if wt and any(lbl in wt for lbl in ("sonu player", "sonu video player", "sonuai youtube")):
-                try:
-                    w_obj.close()
-                except Exception:
-                    pass
-    except Exception:
-        pass
-
-    killed_pids: set[int] = set()
-    me = os.getpid()
-
-    proc = _ACTIVE_PLAYER_PROC
     _ACTIVE_PLAYER_PROC = None
-    if proc is not None:
-        try:
-            if proc.poll() is None:
-                if platform.system() == "Windows":
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        capture_output=True, timeout=4,
-                    )
-                proc.kill()
-                killed_pids.add(proc.pid)
-        except Exception:
-            pass
+    _ACTIVE_CDP_PORT = 0
+    _close_native_window()
 
-    try:
-        import psutil
-    except Exception:
-        psutil = None
-
-    if psutil is not None:
-        targets = []
-        try:
-            for pr in psutil.process_iter(["pid", "cmdline", "name"]):
-                try:
-                    pid = pr.info.get("pid")
-                    if not pid or pid == me:
-                        continue
-                    cmd = " ".join(pr.info.get("cmdline") or []).lower()
-                    if "youtube_player" in cmd:
-                        targets.append(pr)
-                except Exception:
-                    continue
-            for pr in targets:
-                try:
-                    for ch in pr.children(recursive=True):
-                        try:
-                            ch.kill()
-                            killed_pids.add(ch.pid)
-                        except Exception:
-                            pass
-                    pr.kill()
-                    killed_pids.add(pr.pid)
-                except Exception:
-                    pass
-            if targets:
-                psutil.wait_procs(targets, timeout=2.0)
-        except Exception:
-            pass
-    elif platform.system() == "Windows":
-        try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                 "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'youtube_player' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
-                capture_output=True, timeout=6,
-            )
-        except Exception:
-            pass
-
-    try:
-        pdir = Path(_player_profile_dir())
-        for lk in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-            lp = pdir / lk
-            if lp.exists() or lp.is_symlink():
-                lp.unlink(missing_ok=True)
-    except Exception:
-        pass
-
-    if killed_pids:
-        print(f"[YouTube] ♻️ Closed {len(killed_pids)} previous player process(es)")
-        time.sleep(0.35)
 
 
 def _open_player_window(url: str, seq: int = 0) -> str:
-    """Open the compact 16:9 Pure iFrame YouTube Player window."""
-    global _ACTIVE_PLAYER_PROC, _ACTIVE_CDP_PORT
-    exe = _find_player_exe()
-    if exe:
-        cdp_port = _pick_free_local_port()
-        try:
-            _ACTIVE_PLAYER_PROC = subprocess.Popen(
-                [exe, f"--app={url}", "--window-size=768,452",
-                 *_dedicated_profile_args(exe, cdp_port=cdp_port)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            _ACTIVE_CDP_PORT = cdp_port
-            if cdp_port > 0:
-                _nudge_autoplay_async(cdp_port, seq)
-            print(f"[YouTube] ✅ Pure iFrame player ({Path(exe).stem}) → {url}")
-            return Path(exe).stem
-        except Exception as e:
-            print(f"[YouTube] ⚠️ Player exe failed: {e}")
-    try:
-        import connected_apps as _ca
-        res = _ca.open_in_chrome_or_default(url, app_window=True)
-        if res.get("ok"):
-            return str(res.get("browser") or "browser")
-    except Exception:
-        pass
-    try:
-        os.startfile(url)
-    except Exception:
-        import webbrowser
-        webbrowser.open(url)
-    return "default"
+    """Open Sonu's OWN native YouTube player window (never a system browser)."""
+    from core.media.native_window import get_native_window
+
+    ok, err = get_native_window().show(
+        url, title="Sonu AI • YouTube", width=880, height=560
+    )
+    if not ok:
+        raise RuntimeError(err or "Native YouTube player window could not start")
+    return "native"
+
 
 
 def _unescape_yt_json_str(raw: str) -> str:
@@ -1256,7 +750,7 @@ def _handle_play(parameters: dict, player) -> str:
             _PLAYER_STATE["volume"] = 100
         target_url = _iframe_player_url(vid, seq=seq)
 
-        if _cdp_switch_track_in_place(target_url, seq):
+        if _native_switch_track(vid, seq):
             print(f"[YouTube] 🔁 Switched in-place inside pure iFrame player → \"{shown}\"")
             return f"Now playing: {shown}"
 
@@ -1270,32 +764,17 @@ def _handle_pause_resume(parameters: dict, player, speak=None) -> str:
     act = (parameters.get("action") or "pause").lower().strip()
     is_pause = (act == "pause")
     _PLAYER_STATE["paused"] = is_pause
-    ws = _cdp_find_page_ws(int(_ACTIVE_CDP_PORT or 0))
-    if not ws:
-        # Fallback: If user is playing YouTube in Firefox/Chrome/Edge directly (`01-34-11.log`),
-        # toggle system media play/pause cleanly instead of failing!
-        try:
-            import pyautogui as _pg_yt
-            _pg_yt.FAILSAFE = False
-            _pg_yt.press("playpause")
-            return "Toggled YouTube / media play-pause on active browser."
-        except Exception:
-            return "No active YouTube player window is open right now."
-    js = (
-        "(() => { "
-        "const f = document.getElementById('yt-iframe'); "
-        "if (f && f.contentWindow) { f.contentWindow.postMessage(JSON.stringify({event:'command',func:'pauseVideo',args:[]}),'*'); } "
-        "const v = document.querySelector('video'); if (v) v.pause(); "
-        "})();"
-        if is_pause else
-        "(() => { "
-        "const f = document.getElementById('yt-iframe'); "
-        "if (f && f.contentWindow) { f.contentWindow.postMessage(JSON.stringify({event:'command',func:'playVideo',args:[]}),'*'); } "
-        "const v = document.querySelector('video'); if (v) { v.muted=false; v.play(); } "
-        "})();"
-    )
-    _ws_send_command(ws, [{"id": 9, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": True}}])
+    if not is_player_active():
+        return "No active YouTube player window is open right now."
+    try:
+        from core.media.native_window import get_native_window
+
+        fn = "pause" if is_pause else "play"
+        get_native_window().evaluate(f"window.sonuPlayer && window.sonuPlayer.{fn}()")
+    except Exception:
+        pass
     return "Paused YouTube playback." if is_pause else "Resumed YouTube playback."
+
 
 
 def _stop_player() -> str:
@@ -1405,25 +884,25 @@ def _handle_ad_shield(parameters: dict, player, speak=None) -> str:
         set_ad_shield(False)
         return "YouTube Ad-Shield disabled."
     set_ad_shield(True)
-    ws = _cdp_find_page_ws(int(_ACTIVE_CDP_PORT or 0))
-    if ws:
-        try:
-            _arm_cdp_ad_shield(ws)
-        except Exception:
-            pass
-    return "YouTube Ad-Shield active — ads are automatically blocked and skipped."
+    return (
+        "YouTube Ad-Shield on — Sonu's native player suppresses related "
+        "videos and autoplay upsells. Ads inside the video itself are "
+        "served by YouTube and cannot be removed."
+    )
+
 
 
 def is_player_active() -> bool:
-    """True when Sonu's dedicated YouTube player currently has an open window or track."""
-    proc = _ACTIVE_PLAYER_PROC
-    if proc is not None:
-        try:
-            if proc.poll() is None:
-                return True
-        except Exception:
-            pass
+    """True when Sonu's native YouTube player window/track is active."""
+    try:
+        from core.media.native_window import get_native_window
+
+        if get_native_window().is_open():
+            return True
+    except Exception:
+        pass
     return bool(_PLAYER_STATE.get("video_id"))
+
 
 
 def _apply_os_player_audio(vol: int, muted: bool) -> bool:
@@ -1524,24 +1003,16 @@ def set_player_volume(
         "if (v) { v.volume = Math.max(0, Math.min(1, vol / 100.0)); v.muted = (muted || vol <= 0); } "
         "})();"
     )
-    targets = _cdp_find_all_player_ws(int(_ACTIVE_CDP_PORT or 0))
-    if not targets:
-        ws_single = _cdp_find_page_ws(int(_ACTIVE_CDP_PORT or 0))
-        if ws_single:
-            targets = [ws_single]
-    cdp_ok = False
-    for ws in targets:
-        try:
-            if _ws_send_command(
-                ws,
-                [{"id": 12, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": True}}],
-            ):
-                cdp_ok = True
-        except Exception:
-            pass
+    native_ok = False
+    try:
+        from core.media.native_window import get_native_window
+
+        native_ok = bool(get_native_window().evaluate(js))
+    except Exception:
+        pass
 
     os_ok = _apply_os_player_audio(new_vol, new_muted)
-    active = is_player_active() or cdp_ok or os_ok
+    active = is_player_active() or native_ok or os_ok
 
     if new_muted and mute is True and level is None and delta is None:
         return active, "Muted the YouTube player."

@@ -159,4 +159,7 @@ def test_v255_mobile_speaking_watchdog_and_vision_timeout_and_youtube_pause():
     assert '"timeout": 7500' in vis_block
 
     yt_src = (ROOT / "actions" / "youtube_video.py").read_text(encoding="utf-8")
-    assert '_pg_yt.press("playpause")' in yt_src
+    # Pause/resume now drives the native player page directly (no pyautogui
+    # media-key press against a system browser window).
+    assert "sonuPlayer.{fn}()" in yt_src
+    assert "get_native_window().evaluate" in yt_src

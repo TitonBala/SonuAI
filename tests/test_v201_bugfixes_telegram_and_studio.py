@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v201_version_and_zero_offline_tts_llm():
-    assert main.APP_VERSION == "2.7.7"
+    assert main.APP_VERSION == "2.7.10"
     mae_src = (ROOT / "core" / "studio" / "media_apk_engine.py").read_text(encoding="utf-8")
     assert "pyttsx3" not in mae_src
     assert "api_keys" not in mae_src
@@ -276,25 +276,18 @@ def test_youtube_stop_and_hotkey_and_photos_close_fixes(monkeypatch):
     import sys as _sys
     import types as _types
 
-    # 1. `youtube_video._close_previous_player` sends CDP close BEFORE zeroing `_ACTIVE_CDP_PORT`
+    # 1. `youtube_video._close_previous_player` closes Sonu's native window
+    # (no browser process is ever launched or killed) and resets legacy state.
     yt._ACTIVE_CDP_PORT = 45555
-    called_ports = []
-    fake_win = MagicMock()
-    fake_win.title = "Sonu Player — Lofi Beats"
-    fake_gw = _types.ModuleType("pygetwindow")
-    fake_gw.getAllWindows = lambda: [fake_win]
-    monkeypatch.setitem(_sys.modules, "pygetwindow", fake_gw)
+    fake_native = MagicMock()
+    import core.media.native_window as _nw
 
-    def _fake_find_ws(port):
-        called_ports.append(port)
-        return []
-
-    with patch.object(yt, "_cdp_find_all_player_ws", side_effect=_fake_find_ws):
+    with patch.object(_nw, "get_native_window", return_value=fake_native):
         yt._close_previous_player()
 
-    assert 45555 in called_ports
+    fake_native.close.assert_called_once()
     assert yt._ACTIVE_CDP_PORT == 0
-    fake_win.close.assert_called_once()
+    assert yt._ACTIVE_PLAYER_PROC is None
 
     # 2. `computer_settings(action='hotkey', value='ctrl+a')` works without "Unknown action"
     fake_pg = MagicMock()

@@ -29,7 +29,7 @@ def test_v220_p0_hindi_language_lock_blocks_unprompted_english_flip(tmp_path: Pa
     import main
     import user_profile as up
 
-    assert main.APP_VERSION == "2.7.7"
+    assert main.APP_VERSION == "2.7.10"
     monkeypatch.setattr(up, "PROFILE_PATH", tmp_path / "profile.json")
     up.save_profile({"wizard_completed": True, "language": "hi", "active_character": "bestfriend"})
 

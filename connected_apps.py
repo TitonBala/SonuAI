@@ -1,25 +1,20 @@
-"""connected_apps.py — Sonu AI v1.7.1 Connected Apps & Persistent Messaging Engine.
+"""connected_apps.py — Sonu AI Connected Apps & Native Messaging Engine.
 
-Provides:
-1. Persistent Connected-Apps Chromium Profile (`%LOCALAPPDATA%/SonuAI/connected_browser_profile`)
-   bound to a dedicated local DevTools port (`127.0.0.1:<port>`) so signing into
-   WhatsApp Web, Facebook, Messenger, Instagram, or Google ONCE in real Chrome /
-   Edge gives Sonu permanent, bot-block-free session persistence AND live DOM
-   messaging control!
-2. Full bidirectional stdlib CDP RPC client (`_CDPClient`) supporting `Input.insertText`
-   (100% Unicode: বাংলা, हिन्दी, English, emojis!), mouse/keyboard dispatch, live
-   login verification (`verify_app_session`), and native CDP QR capture for
-   `WhatsAppQRSession` (works inside frozen `SonuAI.exe` with zero Playwright binaries!).
-3. Real automated contact search & message delivery (`send_social_message`) across:
-   - WhatsApp (`web.whatsapp.com` — by Phone Number `+880...` OR Contact Name `"Milan Mama"`)
-   - Messenger (`messenger.com` — contact search + thread open + Unicode message send)
-   - Facebook Messages (`messenger.com` / `facebook.com/messages`)
-   - Instagram Direct (`instagram.com/direct/new/`)
+Every connected app (WhatsApp, Telegram, Facebook, Messenger, Instagram,
+Gmail, Google Home, LinkedIn, X, Discord + Google services) runs inside
+Sonu's OWN native pywebview/WebView2 window (`core/media/native_window.py`)
+--- never Chrome/Edge. Logins persist in Sonu's WebView2 profile.
 
-All outbound URLs strictly match the project's privacy allowlist (INV-4).
+Agent control (contact search, send/read/edit/delete messages, email via
+Gmail web, Google Home toggling, publishing) drives those windows through
+`_NativeAppClient` (`evaluate_js`), which mirrors the retired CDP client's
+interface so every per-app DOM flow below keeps working unchanged:
+Unicode-safe (বাংলা / हिन्दी / English / emoji) text injection, mouse/key
+dispatch, live login verification, and window-crop QR capture for pairing
+(`WhatsAppQRSession` / `TelegramQRSession`, zero Playwright binaries).
 """
 from __future__ import annotations
-from core.storage.paths import get_config_path, get_user_data_dir
+from core.storage.paths import get_config_path, get_state_dir, get_user_data_dir
 
 import base64
 import json
@@ -27,14 +22,10 @@ import os
 import platform
 import re
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
-import webbrowser
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -130,8 +121,7 @@ DEFAULT_STATE = {
     "discord": {"connected": False, "method": "", "updated_at": ""},
 }
 
-_CDP_LOCK = threading.Lock()
-_CONNECTED_CDP_PORT: int = 0
+_NATIVE_APPS_LOCK = threading.Lock()  # serializes native app-window opens
 
 
 def load_apps_state(path: Path | None = None) -> dict:
@@ -243,207 +233,230 @@ def find_chrome_exe() -> str | None:
     return None
 
 
-def find_automation_browser_exe() -> tuple[str | None, str]:
-    """Find Chrome first, then Microsoft Edge (pre-installed on all Win10/11)."""
-    ch = find_chrome_exe()
-    if ch:
-        return ch, "Google Chrome"
-    if platform.system() == "Windows":
-        for cand in (
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            shutil.which("msedge"),
-            shutil.which("msedge.exe"),
-        ):
-            if cand and Path(cand).exists():
-                return str(cand), "Microsoft Edge"
-    return None, "Default Browser"
+class _NativeAppClient:
+    """Drive one Sonu native app window via pywebview ``evaluate_js``.
 
+    Drop-in replacement for the retired Chrome-DevTools ``_CDPClient``:
+    same ``eval_js`` / ``call`` surface the per-app flows use, transported
+    over the shared native-window manager instead of a websocket.
+    """
 
-def preferred_browser_label() -> tuple[str, bool]:
-    ch = find_chrome_exe()
-    if ch:
-        return "Google Chrome", True
-    return "System Default Browser", False
-
-
-# ── Persistent Connected Browser Profile + Stdlib CDP RPC Engine ─────────────
-
-def _connected_profile_dir() -> Path:
-    return get_user_data_dir("connected_browser_profile", create=True)
-
-
-def _cdp_port_meta_file() -> Path:
-    return _connected_profile_dir().parent / "connected_cdp_port.json"
-
-
-def _pick_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-def _cdp_http_json(port: int, path: str = "/json", method: str = "GET", timeout: float = 1.2):
-    if port <= 0:
-        return None
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}",
-        headers={"Accept": "application/json"},
-        method=method,
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-        return json.loads(raw) if raw.strip() else {}
-
-
-def _get_live_cdp_port() -> int:
-    """Return active Connected-Apps CDP port if running, else 0."""
-    global _CONNECTED_CDP_PORT
-    candidates = []
-    if _CONNECTED_CDP_PORT > 0:
-        candidates.append(_CONNECTED_CDP_PORT)
-    try:
-        mf = _cdp_port_meta_file()
-        if mf.exists():
-            saved = int(json.loads(mf.read_text(encoding="utf-8")).get("port") or 0)
-            if saved > 0 and saved not in candidates:
-                candidates.append(saved)
-    except Exception:
-        pass
-    for pt in candidates:
-        try:
-            ver = _cdp_http_json(pt, "/json/version", timeout=0.8)
-            if isinstance(ver, dict) and ver.get("Browser"):
-                _CONNECTED_CDP_PORT = pt
-                return pt
-        except Exception:
-            continue
-    return 0
-
-
-class _CDPClient:
-    """Minimal pure-stdlib synchronous WebSocket JSON-RPC client for `127.0.0.1` CDP."""
-
-    def __init__(self, ws_url: str, timeout: float = 6.0):
-        parsed = urlparse(ws_url)
-        self.host = parsed.hostname or "127.0.0.1"
-        self.port = int(parsed.port or 0)
-        self.path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    def __init__(self, token: str = "", timeout: float = 9.0):
+        self.token = str(token or "")
+        self.name = self.token.split(":", 1)[1] if ":" in self.token else self.token
         self.timeout = timeout
-        self.sock: socket.socket | None = None
-        self._id = 0
 
-    def __enter__(self) -> "_CDPClient":
-        if self.host not in ("127.0.0.1", "localhost") or self.port <= 0:
-            raise RuntimeError("CDP strictly restricted to localhost")
-        sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        sock.settimeout(self.timeout)
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        hs = (
-            f"GET {self.path} HTTP/1.1\r\n"
-            f"Host: {self.host}:{self.port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n"
-        ).encode("ascii")
-        sock.sendall(hs)
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = sock.recv(4096)
-            if not chunk:
-                sock.close()
-                raise RuntimeError("CDP handshake EOF")
-            buf += chunk
-        if b"101" not in buf.split(b"\r\n", 1)[0]:
-            sock.close()
-            raise RuntimeError("CDP handshake rejected")
-        self.sock = sock
+    def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
-        if self.sock is not None:
-            try:
-                self.sock.close()
-            except Exception:
-                pass
-            self.sock = None
+    def __exit__(self, exc_type, exc, tb):
+        return False
 
-    def _send_frame(self, text: str) -> None:
-        assert self.sock is not None
-        payload = text.encode("utf-8")
-        n = len(payload)
-        mask = os.urandom(4)
-        hdr = bytearray([0x81])
-        if n < 126:
-            hdr.append(0x80 | n)
-        elif n < 65536:
-            hdr.append(0x80 | 126)
-            hdr.extend(struct.pack("!H", n))
-        else:
-            hdr.append(0x80 | 127)
-            hdr.extend(struct.pack("!Q", n))
-        hdr.extend(mask)
-        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        self.sock.sendall(bytes(hdr) + masked)
+    def _mgr(self):
+        from core.media.native_window import get_window_manager
 
-    def _recv_exact(self, n: int) -> bytes:
-        assert self.sock is not None
-        out = bytearray()
-        while len(out) < n:
-            chunk = self.sock.recv(n - len(out))
-            if not chunk:
-                raise EOFError("CDP socket closed")
-            out.extend(chunk)
-        return bytes(out)
-
-    def _recv_frame(self) -> str:
-        b0, b1 = self._recv_exact(2)
-        opcode = b0 & 0x0F
-        masked = bool(b1 & 0x80)
-        length = b1 & 0x7F
-        if length == 126:
-            length = struct.unpack("!H", self._recv_exact(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", self._recv_exact(8))[0]
-        mask_key = self._recv_exact(4) if masked else b""
-        data = self._recv_exact(length) if length > 0 else b""
-        if masked:
-            data = bytes(b ^ mask_key[i % 4] for i, b in enumerate(data))
-        if opcode == 0x8:
-            raise EOFError("CDP close frame")
-        if opcode == 0x9:  # ping -> pong
-            return ""
-        return data.decode("utf-8", errors="replace")
-
-    def call(self, method: str, params: dict | None = None) -> dict:
-        self._id += 1
-        req_id = self._id
-        self._send_frame(json.dumps({"id": req_id, "method": method, "params": params or {}}))
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            raw = self._recv_frame()
-            if not raw:
-                continue
-            try:
-                msg = json.loads(raw)
-            except Exception:
-                continue
-            if isinstance(msg, dict) and msg.get("id") == req_id:
-                return msg.get("result") or {}
-        return {}
+        return get_window_manager()
 
     def eval_js(self, expression: str, await_promise: bool = True):
-        res = self.call(
-            "Runtime.evaluate",
-            {
-                "expression": expression,
-                "returnByValue": True,
-                "awaitPromise": await_promise,
-                "userGesture": True,
-            },
+        try:
+            ok, val = self._mgr().evaluate(self.name, expression)
+            return val if ok else None
+        except Exception:
+            return None
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        params = params or {}
+        try:
+            if method == "Page.navigate":
+                win = self._mgr().get_window(self.name)
+                if win is not None:
+                    win.load_url(str(params.get("url") or ""))
+                return {}
+            if method == "Page.bringToFront":
+                self._mgr().focus(self.name)
+                return {}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": self.eval_js(str(params.get("expression") or ""))}}
+            if method == "Input.insertText":
+                txt = str(params.get("text") or "")
+                self.eval_js(
+                    "(() => { const el = document.activeElement; if (!el) return false;"
+                    " try { return document.execCommand('insertText', false, "
+                    + json.dumps(txt) + "); } catch (_) { return false; } })()"
+                )
+                return {}
+            if method == "Input.dispatchKeyEvent":
+                self._dispatch_key_js(params)
+                return {}
+            if method == "Input.dispatchMouseEvent":
+                self._dispatch_mouse_js(params)
+                return {}
+            if method == "Page.captureScreenshot":
+                return {"data": _capture_window_png_b64(self.name, params.get("clip"))}
+            if method in ("Page.enable", "Runtime.enable", "DOM.enable"):
+                return {}
+        except Exception:
+            return {}
+        return {}
+
+    def _dispatch_key_js(self, params: dict) -> None:
+        ev_type = str(params.get("type") or "keyDown")
+        js_type = {"rawKeyDown": "keydown", "keyDown": "keydown",
+                   "keyUp": "keyup", "char": "keypress"}.get(ev_type, "keydown")
+        mods = int(params.get("modifiers") or 0)
+        key = str(params.get("key") or "")
+        opts = (
+            "{key: %s, code: %s, bubbles: true, cancelable: true,"
+            " ctrlKey: %s, altKey: %s, shiftKey: %s, metaKey: %s}"
+            % (
+                json.dumps(key), json.dumps(str(params.get("code") or key)),
+                "true" if mods & 2 else "false",
+                "true" if mods & 1 else "false",
+                "true" if mods & 8 else "false",
+                "true" if mods & 4 else "false",
+            )
         )
-        return (res.get("result") or {}).get("value")
+        self.eval_js(
+            "(() => { const el = document.activeElement || document.body;"
+            f" el.dispatchEvent(new KeyboardEvent({json.dumps(js_type)}, {opts}));"
+            " return true; })()"
+        )
+
+    def _dispatch_mouse_js(self, params: dict) -> None:
+        ev_type = str(params.get("type") or "mousePressed")
+        x = float(params.get("x") or 0.0)
+        y = float(params.get("y") or 0.0)
+        type_map = {
+            "mouseMoved": ["mousemove"], "mousePressed": ["mousedown"],
+            "mouseReleased": ["mouseup", "click"], "mouseClicked": ["click"],
+        }
+        events = type_map.get(ev_type, ["click"])
+        ev_js = ", ".join(json.dumps(e) for e in events)
+        self.eval_js(
+            "(() => { const el = document.elementFromPoint(%r, %r) || document.body;"
+            " const o = {bubbles: true, cancelable: true, clientX: %r, clientY: %r, button: 0};"
+            " for (const t of [%s]) el.dispatchEvent(new MouseEvent(t, o));"
+            " return true; })()" % (x, y, x, y, ev_js)
+        )
+
+
+def _open_app_client(token: str, timeout: float = 9.0) -> _NativeAppClient:
+    """Open the native client for a ``native:<window-name>`` token."""
+    return _NativeAppClient(token, timeout=timeout)
+
+
+def _window_client_origin(win) -> tuple[int, int]:
+    """Screen coordinates of a pywebview window's web-content origin."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            handle = getattr(getattr(win, "native", None), "Handle", None)
+            if handle:
+
+                class _RECT(ctypes.Structure):
+                    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+                class _POINT(ctypes.Structure):
+                    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+                rect = _RECT()
+                if ctypes.windll.user32.GetClientRect(int(handle), ctypes.byref(rect)):
+
+                    class _POINT(ctypes.Structure):
+                        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+                    pt = _POINT(0, 0)
+                    if ctypes.windll.user32.ClientToScreen(int(handle), ctypes.byref(pt)):
+                        return int(pt.x), int(pt.y)
+        except Exception:
+            pass
+    try:
+        return int(getattr(win, "x", 0) or 0), int(getattr(win, "y", 0) or 0)
+    except Exception:
+        return 0, 0
+
+
+def _capture_window_png_b64(name: str, clip: dict | None = None) -> str:
+    """Screenshot a Sonu native window region (base64 PNG) — used for the
+    WhatsApp/Telegram pairing QR preview. Best-effort; "" on failure."""
+    try:
+        from core.media.native_window import get_window_manager
+
+        win = get_window_manager().get_window(name)
+        if win is None:
+            return ""
+        ox, oy = _window_client_origin(win)
+        if isinstance(clip, dict) and clip:
+            cx = ox + int(float(clip.get("x") or 0))
+            cy = oy + int(float(clip.get("y") or 0))
+            cw = int(float(clip.get("width") or 0))
+            ch = int(float(clip.get("height") or 0))
+        else:
+            cw = int(getattr(win, "width", 0) or 0)
+            ch = int(getattr(win, "height", 0) or 0)
+            cx, cy = ox, oy
+        if cw <= 0 or ch <= 0:
+            return ""
+        png = None
+        try:
+            import mss
+
+            with mss.mss() as sct:
+                png = sct.grab({"left": cx, "top": cy, "width": cw, "height": ch}).png
+        except Exception:
+            png = None
+        if not png:
+            import io
+
+            import pyautogui
+
+            img = pyautogui.screenshot(region=(cx, cy, cw, ch))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            png = buf.getvalue()
+        return base64.b64encode(png).decode("ascii") if png else ""
+    except Exception:
+        return ""
+
+
+def _attach_media_via_file_dialog(cdp, file_path: str) -> bool:
+    """Best-effort media attach for publish flows: real-click the composer's
+    upload control (opens the OS file dialog), then type the file path.
+    WebView2 cannot inject files into <input type=file> from JS, unlike CDP."""
+    try:
+        import pyautogui
+    except Exception:
+        return False
+    try:
+        pt = cdp.eval_js(
+            '(() => {'
+            ' const inp = document.querySelector(\'input[type="file"]\');'
+            ' if (!inp) return null;'
+            ' const host = inp.closest(\'label, button, [role="button"], div\') || inp;'
+            " try { host.scrollIntoView({block: 'center'}); } catch (_) {}"
+            ' const r = host.getBoundingClientRect();'
+            ' if (r.width <= 0 || r.height <= 0) return null;'
+            ' return {x: r.left + r.width / 2, y: r.top + r.height / 2};'
+            '})()'
+        )
+        if not isinstance(pt, dict):
+            return False
+        from core.media.native_window import get_window_manager
+
+        win = get_window_manager().get_window(getattr(cdp, "name", ""))
+        ox, oy = _window_client_origin(win) if win is not None else (0, 0)
+        pyautogui.click(ox + float(pt["x"]), oy + float(pt["y"]))
+        time.sleep(0.7)
+        pyautogui.write(str(file_path), interval=0.01)
+        time.sleep(0.2)
+        pyautogui.press("enter")
+        time.sleep(0.8)
+        return True
+    except Exception:
+        return False
+
 
 
 # ── Universal Connected-Apps Title Branding (`Sonu AI Agent — <Page Name>`) ──
@@ -472,8 +485,6 @@ _HOST_PAGE_LABELS = (
     ("twitter.com",      "X (Twitter)"),
     ("discord.com",      "Discord"),
 )
-
-
 def resolve_connected_app_page_label(url: str) -> str:
     """Resolve a human-friendly Connected App page name from `url`."""
     low = (url or "").strip().lower()
@@ -529,34 +540,50 @@ def _build_title_branding_js(fallback_label: str) -> str:
 
 
 def stamp_agent_browser_title(ws_or_cdp, url: str = "", fallback_label: str = "") -> bool:
-    """Stamp `Sonu AI Agent — <Page Name>` onto a Connected App CDP tab both immediately
-    and across future SPA navigations/title updates (`Page.addScriptToEvaluateOnNewDocument`)."""
-    lbl = fallback_label or resolve_connected_app_page_label(url)
-    js_code = _build_title_branding_js(lbl)
+    """Stamp the `Sonu AI Agent — <Page>` title (page document.title + label).
 
-    def _apply_on_cdp(c: _CDPClient) -> None:
-        try:
-            c.call("Page.enable")
-            c.call("Page.addScriptToEvaluateOnNewDocument", {"source": js_code})
-        except Exception:
-            pass
-        try:
-            c.eval_js(js_code, await_promise=False)
-        except Exception:
-            pass
-
-    if isinstance(ws_or_cdp, _CDPClient):
-        _apply_on_cdp(ws_or_cdp)
-        return True
-    ws_s = str(ws_or_cdp or "").strip()
-    if not ws_s:
-        return False
+    Accepts a native client, a ``native:<name>`` token, or a window name.
+    Never raises; returns True when the stamp was applied."""
+    label = resolve_connected_app_page_label(url) if url else (fallback_label or "")
+    title = f"{AGENT_BROWSER_TITLE_PREFIX}{label}" if label else ""
     try:
-        with _CDPClient(ws_s, timeout=2.5) as cdp:
-            _apply_on_cdp(cdp)
+        if hasattr(ws_or_cdp, "eval_js"):
+            if title:
+                ws_or_cdp.eval_js("try { document.title = " + json.dumps(title) + "; } catch (_) {}")
+            return True
+        token = str(ws_or_cdp or "")
+        if token.startswith("native:"):
+            name = token.split(":", 1)[1]
+        elif url:
+            name = _native_window_name_for_url(url)
+        else:
+            name = token
+        from core.media.native_window import get_window_manager
+
+        mgr = get_window_manager()
+        if not name or not mgr.is_open(name):
+            return False
+        if title:
+            mgr.evaluate(name, "try { document.title = " + json.dumps(title) + "; } catch (_) {}")
         return True
     except Exception:
         return False
+
+
+
+def _native_window_name_for_url(url: str) -> str:
+    """Window-registry name for a URL: the dedicated app id when the host
+    matches, else a sanitized ``web_<host>`` name (reused per host)."""
+    low = (url or "").strip().lower()
+    best = None
+    for aid, spec in DEDICATED_APPS.items():
+        if spec.get("host") and spec["host"] in low:
+            if best is None or len(spec["host"]) > len(DEDICATED_APPS[best]["host"]):
+                best = aid
+    if best:
+        return best
+    host = urlparse(url or "").hostname or "web"
+    return "web_" + re.sub(r"[^a-z0-9]+", "_", host).strip("_")
 
 
 def _ensure_connected_browser(
@@ -564,246 +591,64 @@ def _ensure_connected_browser(
     app_window: bool = False,
     background: bool = False,
 ) -> dict:
-    """Launch or reuse Sonu's persistent Connected-Apps Chrome/Edge instance.
+    """Open or reuse Sonu's OWN native app window for `url` --- never a
+    system browser (user directive: every agent app is its own app).
 
-    - `background=True` (default for messaging/reading/searching/publishing):
-      runs SILENTLY in the background (never calls `Page.bringToFront`, launches
-      minimized/off-screen with `SW_SHOWMINNOACTIVE` so NO window pops up in front
-      of the user!).
-    - `background=False` (explicit `open_app` or login/QR):
-      opens as a dedicated standalone `--app=<url>` container and brings it cleanly to front.
+    - `background=True` (messaging/reading/searching/publishing): the window
+      is created hidden (or left unfocused) so nothing jumps in front of the
+      user while the agent works.
+    - `background=False` (explicit `open_app` / login / QR pairing): the
+      window is shown and focused.
     """
-    global _CONNECTED_CDP_PORT
-    exe, label = find_automation_browser_exe()
-    if not exe:
-        return {"ok": False, "browser": "none", "cdp_port": 0}
+    target = (url or "").strip()
+    if not target.startswith(("http://", "https://")):
+        return {"ok": False, "browser": "none", "cdp_port": 0,
+                "error": f"Invalid URL: {target}"}
+    name = _native_window_name_for_url(target)
+    spec = DEDICATED_APPS.get(name) or {}
+    label = spec.get("label") or resolve_connected_app_page_label(target)
+    title = f"{label} • Sonu AI"
+    try:
+        from core.media.native_window import get_window_manager
 
-    with _CDP_LOCK:
-        app_id_for_url = None
-        for _aid, _aspec in DEDICATED_APPS.items():
-            if _aspec["host"] in url.lower():
-                app_id_for_url = _aid
-                break
-
-        port = _get_live_cdp_port()
-        if port > 0:
-            # Reuse existing running Connected Chrome/Edge: find matching domain tab or open new window/tab!
-            try:
-                tabs = _cdp_http_json(port, "/json", timeout=1.5) or []
-                host = urlparse(url).hostname or ""
-                for t in tabs:
-                    if t.get("type") == "page" and host and host in str(t.get("url") or ""):
-                        ws = t.get("webSocketDebuggerUrl")
-                        if ws:
-                            with _CDPClient(ws, timeout=3.0) as cdp:
-                                stamp_agent_browser_title(cdp, url)
-                                if url != t.get("url"):
-                                    cdp.call("Page.navigate", {"url": url})
-                                    stamp_agent_browser_title(cdp, url)
-                                if not background:
-                                    try:
-                                        win_info = cdp.call("Browser.getWindowForTarget", {})
-                                        wid = win_info.get("windowId") or (win_info.get("result") or {}).get("windowId")
-                                        if wid:
-                                            cdp.call("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
-                                            cdp.call("Browser.setWindowBounds", {
-                                                "windowId": wid,
-                                                "bounds": {"left": 120, "top": 70, "width": 1220, "height": 820, "windowState": "normal"},
-                                            })
-                                    except Exception:
-                                        pass
-                                    cdp.call("Page.bringToFront")
-                            threading.Thread(
-                                target=lambda: _apply_app_icon_safe(
-                                    app_id_for_url or "gmail",
-                                    restore=not background,
-                                    page_label=resolve_connected_app_page_label(url),
-                                ),
-                                daemon=True,
-                            ).start()
-                            return {"ok": True, "browser": label, "url": url, "cdp_port": port, "ws": ws, "background": background}
-                # When user explicitly opens a Dedicated App (`background=False` + `app_window=True`),
-                # spawn a standalone `--app=<url>` window so it appears on-screen with its OWN taskbar icon!
-                if not background and app_window and (app_id_for_url or url.startswith("https://")):
-                    prof_dir = str(_connected_profile_dir())
-                    app_proc = subprocess.Popen(
-                        [exe, f"--user-data-dir={prof_dir}", "--no-first-run", "--no-default-browser-check", f"--app={url}", "--window-size=1220,820", "--window-position=120,70"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    ws_app = ""
-                    for _ in range(12):
-                        time.sleep(0.25)
-                        for tb in (_cdp_http_json(port, "/json", timeout=1.0) or []):
-                            if tb.get("type") == "page" and host and host in str(tb.get("url") or ""):
-                                ws_app = str(tb.get("webSocketDebuggerUrl") or "")
-                                break
-                        if ws_app:
-                            break
-                    if ws_app:
-                        stamp_agent_browser_title(ws_app, url)
-                    threading.Thread(
-                        target=lambda: _apply_app_icon_safe(
-                            app_id_for_url or "gmail",
-                            pid=getattr(app_proc, "pid", 0),
-                            restore=True,
-                            page_label=resolve_connected_app_page_label(url),
-                        ),
-                        daemon=True,
-                    ).start()
-                    return {"ok": True, "browser": label, "url": url, "cdp_port": port, "ws": ws_app, "background": False}
-
-                # Otherwise create a new tab via /json/new
-                created = None
-                for mth in ("PUT", "GET"):
-                    try:
-                        created = _cdp_http_json(port, f"/json/new?{quote(url, safe=':/?&=%+-_')}", method=mth, timeout=2.0)
-                        if isinstance(created, dict) and created.get("webSocketDebuggerUrl"):
-                            break
-                    except Exception:
-                        continue
-                if isinstance(created, dict) and created.get("webSocketDebuggerUrl"):
-                    ws = created["webSocketDebuggerUrl"]
-                    try:
-                        with _CDPClient(ws, timeout=2.5) as cdp:
-                            stamp_agent_browser_title(cdp, url)
-                            if not background:
-                                try:
-                                    win_info = cdp.call("Browser.getWindowForTarget", {})
-                                    wid = win_info.get("windowId") or (win_info.get("result") or {}).get("windowId")
-                                    if wid:
-                                        cdp.call("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
-                                        cdp.call("Browser.setWindowBounds", {
-                                            "windowId": wid,
-                                            "bounds": {"left": 120, "top": 70, "width": 1220, "height": 820, "windowState": "normal"},
-                                        })
-                                except Exception:
-                                    pass
-                                cdp.call("Page.bringToFront")
-                    except Exception:
-                        pass
-                    threading.Thread(
-                        target=lambda: _apply_app_icon_safe(
-                            app_id_for_url or "gmail",
-                            restore=not background,
-                            page_label=resolve_connected_app_page_label(url),
-                        ),
-                        daemon=True,
-                    ).start()
-                    return {"ok": True, "browser": label, "url": url, "cdp_port": port, "ws": ws, "background": background}
-            except Exception:
-                pass
-
-        # Launch fresh persistent Connected Browser with dedicated CDP port
-        # (Unsupported blink automation flags are intentionally omitted so Chrome/Edge
-        # NEVER displays an unsupported command-line flag warning banner!)
-        port = _pick_free_port()
-        prof_dir = str(_connected_profile_dir())
-        args = [
-            exe,
-            f"--user-data-dir={prof_dir}",
-            f"--remote-debugging-port={port}",
-            "--remote-allow-origins=*",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--sonu_connected_apps=1",
-        ]
-        if background:
-            args.extend([
-                "--window-size=1280,900",
-                "--window-position=-32000,-32000",
-                "--start-minimized",
-                "--disable-background-timer-throttling",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding",
-            ])
-        else:
-            args.extend([
-                "--window-size=1220,820",
-                "--window-position=120,70",
-            ])
-        args.append(f"--app={url}" if (app_window or not background or app_id_for_url) else url)
-
-        popen_kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-        if background and platform.system() == "Windows" and hasattr(subprocess, "STARTUPINFO"):
-            try:
-                si = subprocess.STARTUPINFO()
-                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                si.wShowWindow = 7  # SW_SHOWMINNOACTIVE (never steals focus or pops in front!)
-                popen_kwargs["startupinfo"] = si
-            except Exception:
-                pass
-
-        launched_proc = subprocess.Popen(args, **popen_kwargs)
-        _CONNECTED_CDP_PORT = port
+        mgr = get_window_manager()
+    except Exception as e:
+        return {"ok": False, "browser": "none", "cdp_port": 0, "error": str(e)}
+    with _NATIVE_APPS_LOCK:
+        ok, err = mgr.open_window(
+            name, target, title=title, width=1220, height=820,
+            hidden=background, timeout=25.0,
+        )
+    if not ok:
+        return {"ok": False, "browser": "none", "cdp_port": 0, "error": err}
+    if not background:
         try:
-            _cdp_port_meta_file().write_text(json.dumps({"port": port}), encoding="utf-8")
+            mgr.focus(name)
         except Exception:
             pass
-        threading.Thread(
-            target=lambda: _apply_app_icon_safe(
-                app_id_for_url or "gmail",
-                pid=getattr(launched_proc, "pid", 0),
-                restore=not background,
-                page_label=resolve_connected_app_page_label(url),
-            ),
-            daemon=True,
-        ).start()
+    return {
+        "ok": True,
+        "browser": "Sonu Native App",
+        "url": target,
+        "app": name,
+        "ws": f"native:{name}",
+        "background": background,
+    }
 
-        # Wait up to 4.5s for CDP port to come alive and stamp Sonu AI Agent title immediately!
-        ws_found = ""
-        for _ in range(18):
-            time.sleep(0.25)
-            try:
-                tabs = _cdp_http_json(port, "/json", timeout=0.8) or []
-                for t in tabs:
-                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                        ws_found = str(t["webSocketDebuggerUrl"])
-                        break
-                if ws_found:
-                    stamp_agent_browser_title(ws_found, url)
-                    break
-            except Exception:
-                continue
-        return {"ok": True, "browser": label, "url": url, "cdp_port": port, "ws": ws_found, "background": background}
 
 
 def open_in_chrome_or_default(url: str, app_window: bool = True, background: bool = False) -> dict:
-    """Open `url` in Sonu's persistent Connected Chrome (or Edge / Default Browser)
-    so logins stay signed-in and automatable."""
+    """Open `url` in Sonu's OWN native app window (never Chrome/Edge or the
+    system default browser). The historical name is kept for callers/tests."""
     target = (url or "").strip()
     if not target.startswith(("http://", "https://")):
         return {"ok": False, "browser": "none", "error": f"Invalid URL: {target}"}
+    res = _ensure_connected_browser(target, app_window=app_window, background=background)
+    if res.get("ok"):
+        return res
+    return {"ok": False, "browser": "none",
+            "error": res.get("error") or "Sonu app window could not start"}
 
-    # Use persistent Connected Chrome/Edge profile whenever available!
-    try:
-        res = _ensure_connected_browser(target, app_window=app_window, background=background)
-        if res.get("ok"):
-            return res
-    except Exception as e:
-        print(f"[ConnectedApps] ⚠️ Persistent browser launch fallback ({e})")
-
-    chrome = find_chrome_exe()
-    if chrome:
-        try:
-            args = [chrome, f"--app={target}" if app_window else target]
-            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return {"ok": True, "browser": "Google Chrome", "url": target}
-        except Exception as e:
-            print(f"[ConnectedApps] ⚠️ Chrome launch failed ({e}), falling back to default browser")
-
-    try:
-        if platform.system() == "Windows" and hasattr(os, "startfile"):
-            os.startfile(target)  # type: ignore[attr-defined]
-        else:
-            webbrowser.open(target, new=2)
-        return {"ok": True, "browser": "Default Browser", "url": target}
-    except Exception as e:
-        try:
-            webbrowser.open(target)
-            return {"ok": True, "browser": "Default Browser", "url": target}
-        except Exception as e2:
-            return {"ok": False, "browser": "none", "error": str(e2 or e)}
 
 
 def _find_or_open_app_ws(
@@ -811,28 +656,13 @@ def _find_or_open_app_ws(
     host_match: str,
     background: bool = True,
 ) -> tuple[str | None, str]:
-    """Ensure a tab matching `host_match` is open in the Connected Browser (silently in
-    background by default!) and return `(ws_url, browser_label)`."""
+    """Ensure Sonu's native app window for `target_url` is open (hidden in
+    background by default!) and return its `native:<name>` token + label."""
     res = _ensure_connected_browser(target_url, app_window=not background, background=background)
     if not res.get("ok"):
         return None, "none"
-    port = int(res.get("cdp_port") or _get_live_cdp_port())
-    if port <= 0:
-        return None, str(res.get("browser") or "Browser")
-    for _ in range(12):
-        try:
-            tabs = _cdp_http_json(port, "/json", timeout=1.2) or []
-            for t in tabs:
-                if t.get("type") == "page" and host_match in str(t.get("url") or ""):
-                    if t.get("webSocketDebuggerUrl"):
-                        return str(t["webSocketDebuggerUrl"]), str(res.get("browser") or "Chrome")
-            for t in tabs:
-                if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                    return str(t["webSocketDebuggerUrl"]), str(res.get("browser") or "Chrome")
-        except Exception:
-            pass
-        time.sleep(0.3)
-    return None, str(res.get("browser") or "Chrome")
+    return str(res.get("ws") or ""), str(res.get("browser") or "Sonu Native App")
+
 
 
 # ── Dedicated Isolated 8-App Registry (`Facebook`, `Instagram`, `WhatsApp`, `Messenger`, `Email`, `Google Home`, `LinkedIn`, `X`) ──
@@ -862,8 +692,6 @@ _DEDICATED_APP_ALIASES = {
     "x": "twitter", "twitter": "twitter", "x.com": "twitter",
     "discord": "discord", "ডিসকর্ড": "discord",
 }
-
-
 def resolve_dedicated_app_id(raw: str) -> str | None:
     return _DEDICATED_APP_ALIASES.get((raw or "").strip().lower())
 
@@ -874,103 +702,110 @@ def _apply_app_icon_safe(
     restore: bool = False,
     page_label: str = "",
 ) -> None:
-    """Attach the Dedicated App's custom `.ico` + unique Windows Taskbar `AppUserModelID`
-    + `Sonu AI Agent — <Page Name>` Win32 window title."""
+    """Focus/stamp Sonu's native app window. Per-app taskbar icons are not
+    possible inside one process; the window title carries the app name."""
     if not app_id:
         return
     try:
-        from core.ui.app_icons import apply_dedicated_app_taskbar_icon
+        from core.media.native_window import get_window_manager
+
+        mgr = get_window_manager()
+        if not mgr.is_open(app_id):
+            return
+        if restore:
+            mgr.focus(app_id)
         spec = DEDICATED_APPS.get(app_id, {})
         lbl = page_label or spec.get("label", app_id)
-        time.sleep(0.55)
-        apply_dedicated_app_taskbar_icon(
-            app_id,
-            pid=pid,
-            title_hint=lbl,
-            restore_visible=restore,
-            agent_title_prefix=AGENT_BROWSER_TITLE_PREFIX,
-        )
+        if lbl:
+            stamp_agent_browser_title(f"native:{app_id}", "", lbl)
     except Exception:
         pass
 
 
+
 def open_app(app_name: str, background: bool = False) -> tuple[bool, str]:
-    """Open one of Sonu's 8 Dedicated Connected Apps inside its isolated Chromeless App Engine."""
+    """Open one of Sonu's Dedicated Connected Apps in its own native Sonu window."""
     app_id = resolve_dedicated_app_id(app_name)
     if not app_id:
         return False, f"Unknown dedicated app: {app_name}"
     spec = DEDICATED_APPS[app_id]
     res = _ensure_connected_browser(spec["url"], app_window=True, background=background)
     if res.get("ok"):
-        mark_app_connected(spec["state_key"], True, method=res.get("browser", "Chrome"))
-        mode_s = "silently in background" if background else f"in dedicated {res.get('browser', 'Chrome')} app window"
+        mark_app_connected(spec["state_key"], True, method=res.get("browser", "Sonu Native App"))
+        mode_s = "silently in background" if background else f"in dedicated {res.get('browser', 'Sonu Native App')} app window"
         return True, f"{spec['label']} ready ({mode_s})."
     return False, f"Could not launch dedicated {spec['label']} app."
 
 
 def close_dedicated_app(app_name: str) -> tuple[bool, str]:
-    """Close ONLY the specified Dedicated Connected App's isolated tab/window via CDP
-    without touching other connected apps or the user's personal browser."""
+    """Close ONLY the specified Dedicated Connected App's own Sonu window
+    (never touches any real browser)."""
     app_id = resolve_dedicated_app_id(app_name)
     if not app_id:
         return False, f"Unknown dedicated app: {app_name}"
     spec = DEDICATED_APPS[app_id]
-    port = _get_live_cdp_port()
-    if port <= 0:
-        return False, f"{spec['label']} is not currently open."
-    closed = 0
     try:
-        tabs = _cdp_http_json(port, "/json", timeout=1.2) or []
-        for t in tabs:
-            u = str(t.get("url") or "").lower()
-            tid = t.get("id")
-            if tid and (spec["host"] in u or (app_id == "twitter" and "twitter.com" in u)):
-                try:
-                    urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{tid}", timeout=1.2).read()
-                    closed += 1
-                except Exception:
-                    pass
+        from core.media.native_window import get_window_manager
+
+        mgr = get_window_manager()
     except Exception:
-        pass
-    if closed > 0:
+        return False, f"{spec['label']} is not currently open."
+    if mgr.is_open(app_id) and mgr.close_window(app_id):
         return True, f"Closed dedicated {spec['label']} app."
     return False, f"{spec['label']} has no open window right now."
 
 
-def _cdp_press_key(cdp: _CDPClient, key: str = "Enter", vk: int = 13, modifiers: int = 0) -> None:
-    for ev_type in ("rawKeyDown", "char", "keyUp"):
-        if ev_type == "char" and key not in ("Enter",):
-            continue
-        params = {
-            "type": ev_type,
-            "windowsVirtualKeyCode": vk,
-            "nativeVirtualKeyCode": vk,
-            "key": key,
-            "code": key,
-            "modifiers": modifiers,
-        }
-        if ev_type == "char" and key == "Enter":
-            params["text"] = "\r"
-            params["unmodifiedText"] = "\r"
-        cdp.call("Input.dispatchKeyEvent", params)
+
+def _cdp_press_key(cdp, key: str = "Enter", vk: int = 13, modifiers: int = 0) -> None:
+    """Dispatch a key press into the page via JS (works over the native
+    evaluate_js transport). Editing keys get native in-page semantics:
+    Ctrl+A selects all, Backspace deletes the selection."""
+    ctrl = "true" if modifiers & 2 else "false"
+    alt = "true" if modifiers & 1 else "false"
+    shift = "true" if modifiers & 8 else "false"
+    meta = "true" if modifiers & 4 else "false"
+    cdp.eval_js(
+        "(() => {"
+        " const el = document.activeElement || document.body;"
+        f" const k = {json.dumps(key)};"
+        " const o = {key: k, code: k, bubbles: true, cancelable: true,"
+        f" ctrlKey: {ctrl}, altKey: {alt}, shiftKey: {shift}, metaKey: {meta}}};"
+        " try {"
+        "  if ((o.ctrlKey || o.metaKey) && (k === 'a' || k === 'A')) { document.execCommand('selectAll', false, null); }"
+        "  else if (k === 'Backspace') { document.execCommand('delete', false, null); }"
+        " } catch (_) {}"
+        " el.dispatchEvent(new KeyboardEvent('keydown', o));"
+        " if (k === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', o));"
+        " el.dispatchEvent(new KeyboardEvent('keyup', o));"
+        " return true;"
+        "})()"
+    )
 
 
-def _cdp_press_enter(cdp: _CDPClient) -> None:
+
+def _cdp_press_enter(cdp: _NativeAppClient) -> None:
     _cdp_press_key(cdp, "Enter", 13, 0)
 
 
-def _cdp_click_xy(cdp: _CDPClient, x: float, y: float) -> None:
-    for ev in ("mouseMoved", "mousePressed", "mouseReleased"):
-        cdp.call(
-            "Input.dispatchMouseEvent",
-            {
-                "type": ev,
-                "x": float(x),
-                "y": float(y),
-                "button": "left",
-                "clickCount": 1,
-            },
-        )
+def _cdp_click_xy(cdp, x: float, y: float) -> None:
+    """Click at page coordinates via JS mouse events (native transport).
+
+    Events are dispatched on the topmost element (which may be an icon
+    inside the real button) with bubbles:true, so React/Lexical root
+    delegation triggers exactly like a physical click."""
+    cdp.eval_js(
+        "(() => {"
+        f" const x = {float(x)!r}, y = {float(y)!r};"
+        " const el = document.elementFromPoint(x, y) || document.body;"
+        " const o = {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0};"
+        " try { el.focus && el.focus(); } catch (_) {}"
+        " el.dispatchEvent(new MouseEvent('mousedown', o));"
+        " el.dispatchEvent(new MouseEvent('mouseup', o));"
+        " el.dispatchEvent(new MouseEvent('click', o));"
+        " return true;"
+        "})()"
+    )
+
 
 
 # ── Cross-Script Bangla <-> English Phonetic Contact Matcher ─────────────────
@@ -988,8 +823,6 @@ _BN_PHONETIC_MAP = {
     "য": "j", "র": "r", "ল": "l", "শ": "sh", "ষ": "sh", "স": "s", "হ": "h",
     "ড়": "r", "ঢ়": "rh", "য়": "y", "ৎ": "t", "ং": "ng", "ঃ": "h", "ঁ": "",
 }
-
-
 def _phonetic_key(name: str) -> str:
     """Normalize Bangla or English contact names into a shared phonetic Latin key
     so 'মিলন মামা' <-> 'Milan Mama' and 'সুব্রত মামা' <-> 'Subroto momol' match!"""
@@ -1086,7 +919,7 @@ def _js_sq(s: str) -> str:
 
 
 def _cdp_insert_rich_text(
-    cdp: _CDPClient,
+    cdp: _NativeAppClient,
     selector_css: str,
     text: str,
     clear_first: bool = False,
@@ -1259,7 +1092,7 @@ def _cdp_insert_rich_text(
 
 
 def _cdp_send_and_verify(
-    cdp: _CDPClient,
+    cdp: _NativeAppClient,
     composer_css: str,
     send_btn_css: str,
 ) -> bool:
@@ -1446,7 +1279,7 @@ def compose_topic_message(
 
 # ── Real Automated Messaging & Reading Engine (WhatsApp · Messenger · FB · IG · Gmail) ───
 
-def _wait_whatsapp_ready(cdp: _CDPClient, is_phone: bool = False) -> str:
+def _wait_whatsapp_ready(cdp: _NativeAppClient, is_phone: bool = False) -> str:
     for _ in range(36):
         st_check = cdp.eval_js("""
         (() => {
@@ -1464,7 +1297,7 @@ def _wait_whatsapp_ready(cdp: _CDPClient, is_phone: bool = False) -> str:
     return "loading"
 
 
-def _open_whatsapp_contact_in_dom(cdp: _CDPClient, receiver: str) -> tuple[bool, str]:
+def _open_whatsapp_contact_in_dom(cdp: _NativeAppClient, receiver: str) -> tuple[bool, str]:
     """Locate & open `receiver` in WhatsApp Web using visible chat list + search box
     with Bangla <-> English phonetic fuzzy matching."""
     def _collect_rows() -> list[dict]:
@@ -1567,7 +1400,7 @@ def _open_whatsapp_contact_in_dom(cdp: _CDPClient, receiver: str) -> tuple[bool,
     return False, f"Clicked '{matched_name}', but WhatsApp chat composer did not open."
 
 
-def _cdp_send_whatsapp_direct(cdp: _CDPClient, composer_sel: str, sent_text: str) -> bool:
+def _cdp_send_whatsapp_direct(cdp: _NativeAppClient, composer_sel: str, sent_text: str) -> bool:
     """Strictly send a DIRECT WhatsApp message — NEVER clicking Schedule, Attach (+),
     Event, Poll, Emoji, or Voice buttons!
 
@@ -1696,7 +1529,7 @@ def _send_whatsapp_cdp(receiver: str, message: str) -> str:
 
     composer_sel = '#main footer div[contenteditable="true"][role="textbox"], #main footer div[contenteditable="true"]'
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -1752,7 +1585,7 @@ def _read_whatsapp_cdp(contact: str = "", limit: int = 10) -> str:
     if not ws:
         return "Could not connect to Chrome/Edge for WhatsApp."
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -1842,7 +1675,7 @@ def _send_messenger_or_fb_cdp(receiver: str, message: str, via_label: str = "Mes
     composer_sel = 'div[role="textbox"][contenteditable="true"], [aria-label*="Message" i][contenteditable="true"]'
     send_btn_sel = '[aria-label*="Press enter to send" i], [aria-label="Send" i]'
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -1943,7 +1776,7 @@ def _read_messenger_or_fb_cdp(contact: str = "", limit: int = 10, via_label: str
     if not ws:
         return f"Could not open {via_label} in Chrome/Edge."
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -2024,7 +1857,7 @@ def _send_instagram_cdp(receiver: str, message: str) -> str:
     composer_sel = 'div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i]'
     send_btn_sel = 'div[role="button"], button'
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cdp.call("Page.navigate", {"url": "https://www.instagram.com/direct/new/"})
@@ -2081,7 +1914,7 @@ def _read_instagram_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.instagram.com/direct/inbox/", "instagram.com")
     if not ws:
         return "Could not open Instagram Direct in Chrome/Edge."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "instagram.com/direct" not in str(cdp.eval_js("location.href") or ""):
@@ -2140,7 +1973,7 @@ def _read_instagram_cdp(contact: str = "", limit: int = 10) -> str:
 
 # ── Telegram Web (`web.telegram.org/a/`) Full CDP Engine ─────────────────────
 
-def _wait_telegram_ready(cdp: _CDPClient) -> str:
+def _wait_telegram_ready(cdp: _NativeAppClient) -> str:
     for _ in range(34):
         st = cdp.eval_js("""
         (() => {
@@ -2160,7 +1993,7 @@ def _wait_telegram_ready(cdp: _CDPClient) -> str:
     return "loading"
 
 
-def _open_telegram_contact_in_dom(cdp: _CDPClient, receiver: str) -> tuple[bool, str]:
+def _open_telegram_contact_in_dom(cdp: _NativeAppClient, receiver: str) -> tuple[bool, str]:
     rec_clean = (receiver or "").strip()
     if not rec_clean:
         return False, "Please specify a Telegram contact name, @username, or phone number."
@@ -2253,7 +2086,7 @@ def _send_telegram_cdp(receiver: str, message: str) -> str:
         '.Composer button[aria-label="Send Message" i]'
     )
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -2292,7 +2125,7 @@ def _read_telegram_cdp(contact: str = "", limit: int = 10) -> str:
     if not ws:
         return "Could not connect to Chrome/Edge for Telegram."
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "web.telegram.org" not in str(cdp.eval_js("location.href") or ""):
@@ -2366,7 +2199,7 @@ def _send_x_dm_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://x.com/messages", "x.com")
     if not ws:
         return "Could not connect to Chrome/Edge for X (Twitter)."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "x.com/messages" not in str(cdp.eval_js("location.href") or ""):
@@ -2412,7 +2245,7 @@ def _read_x_dm_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://x.com/messages", "x.com")
     if not ws:
         return "Could not connect to Chrome/Edge for X (Twitter)."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "x.com/messages" not in str(cdp.eval_js("location.href") or ""):
@@ -2435,7 +2268,7 @@ def _send_linkedin_msg_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.linkedin.com/messaging/", "linkedin.com")
     if not ws:
         return "Could not connect to Chrome/Edge for LinkedIn."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "linkedin.com/messaging" not in str(cdp.eval_js("location.href") or ""):
@@ -2473,7 +2306,7 @@ def _read_linkedin_msg_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://www.linkedin.com/messaging/", "linkedin.com")
     if not ws:
         return "Could not connect to Chrome/Edge for LinkedIn."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "linkedin.com/messaging" not in str(cdp.eval_js("location.href") or ""):
@@ -2496,7 +2329,7 @@ def _send_discord_cdp(receiver: str, message: str) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://discord.com/channels/@me", "discord.com")
     if not ws:
         return "Could not connect to Chrome/Edge for Discord."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "discord.com/channels" not in str(cdp.eval_js("location.href") or ""):
@@ -2530,7 +2363,7 @@ def _read_discord_cdp(contact: str = "", limit: int = 10) -> str:
     ws, b_lbl = _find_or_open_app_ws("https://discord.com/channels/@me", "discord.com")
     if not ws:
         return "Could not connect to Chrome/Edge for Discord."
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         if "discord.com/channels" not in str(cdp.eval_js("location.href") or ""):
@@ -2554,7 +2387,7 @@ def _read_discord_cdp(contact: str = "", limit: int = 10) -> str:
         return "Discord Direct Message Channels:\n" + "\n".join(f"  {i}. {d}" for i, d in enumerate(dms, 1)) if dms else "Discord is open, no recent messages visible."
 
 
-def gmail_cdp_action(
+def gmail_native_action(
     action: str = "read",
     to: str = "",
     subject: str = "",
@@ -2562,7 +2395,7 @@ def gmail_cdp_action(
     query: str = "",
     limit: int = 8,
 ) -> str:
-    """Zero-config Gmail automation via signed-in Google Chrome (`mail.google.com`)!
+    """Zero-config Gmail automation via Sonu's native Gmail app window (`mail.google.com`)!
     Works even without OAuth `google_credentials.json` or `gmail_app_password`:
       - `read` / `unread` / `inbox`: Reads inbox/unread emails (sender, subject, snippet, time)
       - `search`: Searches emails by sender/topic (`query`) and reads matching rows/body
@@ -2576,9 +2409,9 @@ def gmail_cdp_action(
     )
     ws, b_lbl = _find_or_open_app_ws(target_url, "mail.google.com")
     if not ws:
-        return "Could not connect to Chrome/Edge for Gmail."
+        return "Could not connect to the Sonu Gmail app."
 
-    with _CDPClient(ws, timeout=9.0) as cdp:
+    with _open_app_client(ws, timeout=9.0) as cdp:
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cur_url = str(cdp.eval_js("location.href") or "")
@@ -2605,7 +2438,7 @@ def gmail_cdp_action(
         if state != "ready":
             return f"Gmail is still loading in {b_lbl} — please try again in a few seconds."
 
-        mark_app_connected("google", True, method=f"cdp:{b_lbl}")
+        mark_app_connected("google", True, method=f"native:{b_lbl}")
 
         if act in ("send", "compose", "reply"):
             if not (to or "").strip():
@@ -2724,7 +2557,9 @@ def gmail_cdp_action(
         return "\n".join(lines)
 
 
-def _clear_composer_draft_cdp(cdp: _CDPClient, selector_css: str) -> bool:
+
+gmail_cdp_action = gmail_native_action  # legacy alias
+def _clear_composer_draft_cdp(cdp: _NativeAppClient, selector_css: str) -> bool:
     """Clear any unsent/mistyped text sitting inside the active chat composer box."""
     has_draft = bool(cdp.eval_js(f"""
     (() => {{
@@ -2770,7 +2605,7 @@ def delete_social_message(
         if not ws:
             return "Could not connect to WhatsApp engine."
         composer_sel = '#main footer div[contenteditable="true"][role="textbox"], #main footer div[contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if "web.whatsapp.com" not in str(cdp.eval_js("location.href") or ""):
@@ -2884,7 +2719,7 @@ def delete_social_message(
         if not ws:
             return f"Could not connect to {via_label}."
         composer_sel = 'div[role="textbox"][contenteditable="true"], [aria-label*="Message" i][contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if contact:
@@ -2993,7 +2828,7 @@ def delete_social_message(
         if not ws:
             return "Could not connect to Instagram Direct."
         composer_sel = 'div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i]'
-        with _CDPClient(ws, timeout=8.0) as cdp:
+        with _open_app_client(ws, timeout=8.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if clear_draft_only and _clear_composer_draft_cdp(cdp, composer_sel):
@@ -3034,7 +2869,7 @@ def delete_social_message(
         if not ws:
             return "Could not connect to Telegram engine."
         composer_sel = '#editable-message-text, .Composer div[contenteditable="true"], .input-message-input[contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if "web.telegram.org" not in str(cdp.eval_js("location.href") or ""):
@@ -3105,7 +2940,7 @@ def delete_social_message(
         ws, _ = _find_or_open_app_ws("https://mail.google.com/mail/u/0/#inbox", "mail.google.com")
         if not ws:
             return "Could not connect to Gmail."
-        with _CDPClient(ws, timeout=8.0) as cdp:
+        with _open_app_client(ws, timeout=8.0) as cdp:
             discarded = bool(cdp.eval_js("""
             (() => {
               const d = document.querySelector('div[aria-label*="Discard draft" i], [data-tooltip*="Discard draft" i]');
@@ -3143,7 +2978,7 @@ def edit_social_message(
         if not ws:
             return "Could not connect to WhatsApp engine."
         composer_sel = '#main footer div[contenteditable="true"][role="textbox"], #main footer div[contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if "web.whatsapp.com" not in str(cdp.eval_js("location.href") or ""):
@@ -3245,7 +3080,7 @@ def edit_social_message(
         if not ws:
             return f"Could not connect to {via_label}."
         composer_sel = 'div[role="textbox"][contenteditable="true"], [aria-label*="Message" i][contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             has_draft = bool(cdp.eval_js(f"""
@@ -3303,7 +3138,7 @@ def edit_social_message(
         if not ws:
             return "Could not connect to Telegram engine."
         composer_sel = '#editable-message-text, .Composer div[contenteditable="true"], .input-message-input[contenteditable="true"]'
-        with _CDPClient(ws, timeout=9.0) as cdp:
+        with _open_app_client(ws, timeout=9.0) as cdp:
             cdp.call("Page.enable")
             cdp.call("Runtime.enable")
             if _wait_telegram_ready(cdp) != "ready":
@@ -3377,7 +3212,7 @@ def read_social_messages(platform_name: str, contact: str = "", limit: int = 10)
         if plat in ("instagram", "ig", "insta"):
             return _read_instagram_cdp(contact=contact, limit=limit)
         if plat in ("gmail", "email", "mail", "google_mail"):
-            return gmail_cdp_action(
+            return gmail_native_action(
                 action="search" if contact else "read",
                 query=contact,
                 limit=limit,
@@ -3478,7 +3313,7 @@ def send_social_message(
             elif plat in ("instagram", "ig", "insta"):
                 results.append(_send_instagram_cdp(rec, msg_use))
             elif plat in ("gmail", "email", "mail"):
-                results.append(gmail_cdp_action("send", to=rec, subject=subj_use or "Message", body=msg_use))
+                results.append(gmail_native_action("send", to=rec, subject=subj_use or "Message", body=msg_use))
             elif plat in ("x", "twitter", "x.com"):
                 results.append(_send_x_dm_cdp(rec, msg_use))
             elif plat in ("linkedin",):
@@ -3494,72 +3329,41 @@ def send_social_message(
 
 
 def verify_live_sessions() -> dict[str, bool]:
-    """Check open tabs in Sonu's Connected Browser and update real login status."""
-    port = _get_live_cdp_port()
+    """Check Sonu's open native app windows and update real login status."""
     verified: dict[str, bool] = {}
-    if port <= 0:
-        return verified
+    checks = {
+        "whatsapp": "Boolean(document.querySelector('#pane-side, [aria-label=\"Chat list\"]'))",
+        "telegram": "Boolean(document.querySelector('#LeftColumn, .chat-list, .ChatFolders, #telegram-search-input'))",
+        "messenger": "!document.querySelector('input[name=\"email\"], input[name=\"pass\"]')",
+        "facebook": "!document.querySelector('input[name=\"email\"], button[name=\"login\"]')",
+        "instagram": "!document.querySelector('input[name=\"username\"], input[name=\"password\"]')",
+        "linkedin": "!location.pathname.includes('/login')",
+        "twitter": "!location.pathname.includes('/login')",
+        "discord": "location.pathname.startsWith('/channels')",
+        "gmail": "Boolean(document.querySelector('div[gh=\"cm\"], tr.zA, [role=\"main\"]'))",
+    }
+    state_keys = {"twitter": "x", "gmail": "google"}
     try:
-        tabs = _cdp_http_json(port, "/json", timeout=1.2) or []
-        for t in tabs:
-            if t.get("type") != "page" or not t.get("webSocketDebuggerUrl"):
-                continue
-            u = str(t.get("url") or "")
-            ws = str(t["webSocketDebuggerUrl"])
-            if "web.whatsapp.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("Boolean(document.querySelector('#pane-side, [aria-label=\"Chat list\"]'))"))
-                verified["whatsapp"] = ok
-                if ok:
-                    mark_app_connected("whatsapp", True, method="cdp_verified")
-            elif "web.telegram.org" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("Boolean(document.querySelector('#LeftColumn, .chat-list, .ChatFolders, #telegram-search-input'))"))
-                verified["telegram"] = ok
-                if ok:
-                    mark_app_connected("telegram", True, method="cdp_verified")
-            elif "messenger.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("!document.querySelector('input[name=\"email\"], input[name=\"pass\"]')"))
-                verified["messenger"] = ok
-                if ok:
-                    mark_app_connected("messenger", True, method="cdp_verified")
-            elif "facebook.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("!document.querySelector('input[name=\"email\"], button[name=\"login\"]')"))
-                verified["facebook"] = ok
-                if ok:
-                    mark_app_connected("facebook", True, method="cdp_verified")
-            elif "instagram.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("!document.querySelector('input[name=\"username\"], input[name=\"password\"]')"))
-                verified["instagram"] = ok
-                if ok:
-                    mark_app_connected("instagram", True, method="cdp_verified")
-            elif "linkedin.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("!location.pathname.includes('/login')"))
-                verified["linkedin"] = ok
-                if ok:
-                    mark_app_connected("linkedin", True, method="cdp_verified")
-            elif "x.com" in u or "twitter.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("!location.pathname.includes('/login')"))
-                verified["x"] = ok
-                if ok:
-                    mark_app_connected("x", True, method="cdp_verified")
-            elif "discord.com" in u:
-                with _CDPClient(ws, timeout=2.0) as cdp:
-                    ok = bool(cdp.eval_js("location.pathname.startsWith('/channels')"))
-                verified["discord"] = ok
-                if ok:
-                    mark_app_connected("discord", True, method="cdp_verified")
+        from core.media.native_window import get_window_manager
+
+        open_names = set(get_window_manager().list_open())
     except Exception:
-        pass
+        return verified
+    for app_id, js in checks.items():
+        if app_id not in open_names:
+            continue
+        try:
+            with _open_app_client(f"native:{app_id}", timeout=3.0) as cdp:
+                ok = bool(cdp.eval_js(js))
+        except Exception:
+            ok = False
+        skey = state_keys.get(app_id, app_id)
+        verified[skey] = ok
+        if ok:
+            mark_app_connected(skey, True, method="native_verified")
     return verified
 
 
-# ── Google Ecosystem Helpers ─────────────────────────────────────────────────
 
 def connect_google_browser(email_hint: str = "") -> dict:
     url = "https://accounts.google.com/"
@@ -3569,7 +3373,7 @@ def connect_google_browser(email_hint: str = "") -> dict:
     if res.get("ok"):
         mark_app_connected(
             "google", True,
-            method=res.get("browser", "Chrome"),
+            method=res.get("browser", "Sonu Native App"),
             email=(email_hint or "").strip() or None,
         )
     return res
@@ -3606,7 +3410,10 @@ def open_google_service(service: str, query: str = "") -> dict:
 # ── WhatsApp Pairing: Native CDP Live QR Stream + Phone / Browser Login ──────
 
 def _whatsapp_session_dir() -> Path:
-    return _connected_profile_dir()
+    # The WhatsApp WebView2 session (cookies/login) lives in Sonu's shared
+    # native webview profile — the same dir native_window.py passes as
+    # pywebview's storage_path. (The old per-app Chrome profile dir is gone.)
+    return get_state_dir("webview_profile", create=True)
 
 
 def normalize_phone(phone: str) -> str:
@@ -3629,7 +3436,7 @@ def connect_whatsapp_browser(phone: str = "") -> dict:
     if res.get("ok"):
         mark_app_connected(
             "whatsapp", True,
-            method=res.get("browser", "Chrome"),
+            method=res.get("browser", "Sonu Native App"),
             phone=(f"+{digits}" if digits else None),
         )
     return res
@@ -3649,7 +3456,7 @@ def open_whatsapp_chat(phone_or_query: str, message: str = "") -> dict:
 
 class WhatsAppQRSession:
     """Streams live WhatsApp Web QR code directly from Sonu's persistent
-    Connected Chrome/Edge CDP tab (`Page.captureScreenshot`) — works 100% inside
+    native app window (window-crop screenshot) — works 100% inside
     frozen `SonuAI.exe` with ZERO Playwright dependency and ZERO headless blocks!"""
 
     def __init__(self, on_qr=None, on_status=None, on_connected=None,
@@ -3680,15 +3487,15 @@ class WhatsAppQRSession:
         self._stop.set()
 
     def _worker(self):
-        self.on_status("Opening WhatsApp Web in Sonu's persistent Chrome profile…")
-        ws, b_lbl = _find_or_open_app_ws("https://web.whatsapp.com/", "web.whatsapp.com")
+        self.on_status("Opening WhatsApp Web in Sonu's own app window…")
+        ws, b_lbl = _find_or_open_app_ws("https://web.whatsapp.com/", "web.whatsapp.com", background=False)
         if not ws:
             connect_whatsapp_browser(self.phone_number)
             self.on_status("Opened WhatsApp Web in your browser — scan QR there once!")
             return
 
         try:
-            with _CDPClient(ws, timeout=6.0) as cdp:
+            with _open_app_client(ws, timeout=6.0) as cdp:
                 cdp.call("Page.enable")
                 cdp.call("Runtime.enable")
                 stamp_agent_browser_title(cdp, "https://web.whatsapp.com/", "WhatsApp")
@@ -3708,7 +3515,7 @@ class WhatsAppQRSession:
                     )
                     if logged_in:
                         mark_app_connected(
-                            "whatsapp", True, method=f"qr_cdp:{b_lbl}",
+                            "whatsapp", True, method=f"qr_native:{b_lbl}",
                             phone=(f"+{self.phone_number}" if self.phone_number else None),
                         )
                         self.on_status("✓ WhatsApp Connected & Saved Permanently!")
@@ -3745,7 +3552,7 @@ class WhatsAppQRSession:
                             )
                     time.sleep(2.0)
         except Exception as e:
-            self.on_status(f"WhatsApp Web is open in {b_lbl} ({str(e)[:45]}) — scan QR in Chrome window.")
+            self.on_status(f"WhatsApp Web is open in {b_lbl} ({str(e)[:45]}) — scan QR in the Sonu app window.")
 
 
 # ── Telegram Pairing: Native CDP Live QR Stream + Phone / Browser Login ──────
@@ -3757,7 +3564,7 @@ def connect_telegram_browser(phone: str = "") -> dict:
     if res.get("ok"):
         mark_app_connected(
             "telegram", True,
-            method=res.get("browser", "Chrome"),
+            method=res.get("browser", "Sonu Native App"),
             phone=(f"+{digits}" if digits else None),
         )
     return res
@@ -3775,7 +3582,7 @@ def open_telegram_chat(username_or_phone: str, message: str = "") -> dict:
 
 class TelegramQRSession:
     """Streams live Telegram Web QR code directly from Sonu's persistent
-    Connected Chrome/Edge CDP tab (`Page.captureScreenshot`) — works 100% inside
+    native app window (window-crop screenshot) — works 100% inside
     frozen `SonuAI.exe` with ZERO Playwright dependency and ZERO headless blocks!"""
 
     def __init__(self, on_qr=None, on_status=None, on_connected=None,
@@ -3806,15 +3613,15 @@ class TelegramQRSession:
         self._stop.set()
 
     def _worker(self):
-        self.on_status("Opening Telegram Web in Sonu's persistent Chrome profile…")
-        ws, b_lbl = _find_or_open_app_ws("https://web.telegram.org/a/", "web.telegram.org")
+        self.on_status("Opening Telegram Web in Sonu's own app window…")
+        ws, b_lbl = _find_or_open_app_ws("https://web.telegram.org/a/", "web.telegram.org", background=False)
         if not ws:
             connect_telegram_browser(self.phone_number)
             self.on_status("Opened Telegram Web in your browser — scan QR there once!")
             return
 
         try:
-            with _CDPClient(ws, timeout=6.0) as cdp:
+            with _open_app_client(ws, timeout=6.0) as cdp:
                 cdp.call("Page.enable")
                 cdp.call("Runtime.enable")
                 stamp_agent_browser_title(cdp, "https://web.telegram.org/a/", "Telegram")
@@ -3836,7 +3643,7 @@ class TelegramQRSession:
                     )
                     if logged_in:
                         mark_app_connected(
-                            "telegram", True, method=f"qr_cdp:{b_lbl}",
+                            "telegram", True, method=f"qr_native:{b_lbl}",
                             phone=(f"+{self.phone_number}" if self.phone_number else None),
                         )
                         self.on_status("✓ Telegram Connected & Saved Permanently!")
@@ -3886,7 +3693,7 @@ class TelegramQRSession:
                             )
                     time.sleep(2.0)
         except Exception as e:
-            self.on_status(f"Telegram Web is open in {b_lbl} ({str(e)[:45]}) — scan QR in Chrome window.")
+            self.on_status(f"Telegram Web is open in {b_lbl} ({str(e)[:45]}) — scan QR in the Sonu app window.")
 
 
 # ── Social & App Connector ───────────────────────────────────────────────────
@@ -3904,7 +3711,7 @@ def connect_app(app_key: str, **kwargs) -> dict:
         return {"ok": False, "error": f"Unknown app: {app_key}"}
     res = open_in_chrome_or_default(meta["login_url"])
     if res.get("ok"):
-        mark_app_connected(key, True, method=res.get("browser", "Chrome"))
+        mark_app_connected(key, True, method=res.get("browser", "Sonu Native App"))
     return res
 
 
@@ -3914,7 +3721,6 @@ def disconnect_app(app_key: str) -> dict:
 
 
 def get_apps_status() -> dict:
-    b_lbl, has_chrome = preferred_browser_label()
     st = load_apps_state()
     try:
         import google_oauth
@@ -3925,12 +3731,27 @@ def get_apps_status() -> dict:
                 st["google"]["email"] = em
     except Exception:
         pass
+    native_ok = False
+    native_active = False
+    try:
+        import importlib.util
+
+        native_ok = importlib.util.find_spec("webview") is not None
+        from core.media.native_window import get_window_manager
+
+        native_active = len(get_window_manager().list_open()) > 0
+    except Exception:
+        pass
     return {
-        "chrome_installed": has_chrome,
-        "preferred_browser": b_lbl,
-        "cdp_active": _get_live_cdp_port() > 0,
+        "native_apps": True,
+        # Legacy UI keys kept: chrome_installed now means "Sonu native
+        # runtime ready"; cdp_active means "a Sonu app window is open".
+        "chrome_installed": native_ok,
+        "preferred_browser": "Sonu Native App",
+        "cdp_active": native_active,
         "apps": st,
     }
+
 
 
 def connect_google_unified(email_hint: str = "") -> tuple[bool, str]:
@@ -4096,7 +3917,7 @@ def google_home_action(command_or_query: str = "", background: bool = True) -> s
         ok, msg = open_app("google_home", background=background)
         return msg if ok else "Could not connect to dedicated Google Home container."
     try:
-        with _CDPClient(ws, timeout=5.0) as cdp:
+        with _open_app_client(ws, timeout=5.0) as cdp:
             time.sleep(1.0)
             q_js = _js_sq((command_or_query or "").strip().lower())
             info = cdp.eval_js(
@@ -4210,7 +4031,7 @@ def publish_social_content(
         return f"Could not connect to dedicated {app_id} container."
 
     try:
-        with _CDPClient(ws, timeout=7.0) as cdp:
+        with _open_app_client(ws, timeout=7.0) as cdp:
             cdp.call("DOM.enable", {})
             time.sleep(1.4)
             cur_u = str(cdp.eval_js("location.href") or "")
@@ -4218,18 +4039,17 @@ def publish_social_content(
                 open_app(app_id, background=False)
                 return f"{DEDICATED_APPS[app_id]['label']} requires login — opened dedicated login window."
 
-            # Attach media file via DOM.setFileInputFiles if provided
+            # Attach media via the OS file dialog (WebView2 has no DOM file
+            # injection like CDP had); best-effort with a manual fallback note.
             attached_note = ""
             if media_path and Path(media_path).exists():
-                doc_root = (cdp.call("DOM.getDocument", {"depth": -1}).get("result") or {}).get("root") or {}
-                root_id = doc_root.get("nodeId")
-                if root_id:
-                    q_res = cdp.call("DOM.querySelector", {"nodeId": root_id, "selector": 'input[type="file"]'})
-                    f_node = (q_res.get("result") or {}).get("nodeId")
-                    if f_node:
-                        cdp.call("DOM.setFileInputFiles", {"files": [str(Path(media_path).resolve())], "nodeId": f_node})
-                        attached_note = f" + attached `{Path(media_path).name}`"
-                        time.sleep(1.2)
+                if _attach_media_via_file_dialog(cdp, str(Path(media_path).resolve())):
+                    attached_note = f" + attached `{Path(media_path).name}`"
+                else:
+                    attached_note = (
+                        f" (media `{Path(media_path).name}` ready to attach "
+                        "manually in the app window)"
+                    )
 
             if body:
                 _cdp_insert_rich_text(cdp, box_sel, body, clear_first=False)
@@ -4299,8 +4119,8 @@ def connected_app_tool(
     if action in ("status", "list", "verify"):
         verify_live_sessions()
         st = load_apps_state()
-        b_lbl, _ = preferred_browser_label()
-        lines = [f"Connected Apps Hub (Automation Browser: {b_lbl}):"]
+        b_lbl = "Sonu Native App"
+        lines = [f"Connected Apps Hub (Browser: {b_lbl}):"]
         for k, meta in APP_CATALOG.items():
             info = st.get(k, {})
             flag = "CONNECTED" if info.get("connected") else "not connected yet"
@@ -4378,7 +4198,7 @@ def connected_app_tool(
         "search", "search_user", "find_user",
     ):
         if app in ("gmail", "email", "mail"):
-            return gmail_cdp_action(
+            return gmail_native_action(
                 action="unread" if action == "unread" else ("search" if (recipient or query) else "read"),
                 query=recipient or query,
                 limit=limit,

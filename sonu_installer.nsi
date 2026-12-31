@@ -17,6 +17,7 @@ OutFile "installer\SonuAI-Setup-${SONUAI_VERSION}.exe"
 InstallDir "$PROFILE\AppData\Local\Programs\Sonu AI"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+SetCompressorDictSize 128
 Unicode true
 
 !define MUI_ABORTWARNING

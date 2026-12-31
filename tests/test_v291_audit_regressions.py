@@ -255,14 +255,17 @@ def test_chat_header_uses_compact_connection_state_and_separate_readiness(monkey
 
     ui._refresh_chat_status()
     assert ui._chat_status_label.values["text"] == "● Offline"
-    assert ui._chat_subtitle.values["text"] == "Microphone off · Mobile not linked"
+    # v2.7.10 appends the active voice engine (Live / Offline BN.. / text only)
+    assert ui._chat_subtitle.values["text"].startswith("Microphone off · Mobile not linked")
+    assert "🔊 Voice:" in ui._chat_subtitle.values["text"]
 
     ui.connected = True
     ui._mobile_connected = True
     monkeypatch.setattr(privacy, "is_enabled", lambda _name: True)
     ui._refresh_chat_status()
     assert ui._chat_status_label.values["text"] == "● Connected"
-    assert ui._chat_subtitle.values["text"] == "Microphone ready · Mobile linked"
+    assert ui._chat_subtitle.values["text"].startswith("Microphone ready · Mobile linked")
+    assert "🔊 Voice: Live" in ui._chat_subtitle.values["text"]
 
     ui._agent_power = False
     ui._refresh_chat_status()

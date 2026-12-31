@@ -66,14 +66,17 @@ def resolve_chat_palette(colors: dict[str, Any], raw_style: object = None) -> di
     cfg = normalize_chat_style(raw_style)
     panel = str(colors["panel"])
     primary = str(colors["pri"])
-    rose_accent = str(colors["acc"])
+    # Messenger-style two-tint bubbles (user directive 2026-12-31): your
+    # bubbles keep the brand primary tint; Sonu's bubbles use a contrasting
+    # cool steel-blue so the two speakers are unmistakable at a glance.
+    rose_accent = "#2e6db4"
     danger = str(colors["red"])
 
     if cfg["bubble_style"] == "soft":
-        user_weight, ai_weight, system_weight, error_weight = 0.14, 0.11, 0.07, 0.10
+        user_weight, ai_weight, system_weight, error_weight = 0.34, 0.30, 0.10, 0.14
         borderwidth, relief = 0, "flat"
     elif cfg["bubble_style"] == "outline":
-        user_weight, ai_weight, system_weight, error_weight = 0.075, 0.06, 0.035, 0.055
+        user_weight, ai_weight, system_weight, error_weight = 0.20, 0.17, 0.06, 0.08
         borderwidth, relief = 1, "solid"
     else:
         user_weight = ai_weight = system_weight = error_weight = 0.0

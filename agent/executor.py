@@ -34,6 +34,28 @@ BASE_DIR        = get_base_dir()
 API_CONFIG_PATH = get_config_path('api_keys.json')
 
 
+# ── PC-Actions feed bridge ────────────────────────────────────────────────────
+# Executor progress lines must reach the UI's "⚡ PC ACTIONS" feed (never the
+# conversation chat). main.py registers ui.write_log here at startup; the UI
+# classifier (_is_action_line) routes emoji-led lines to the actions feed.
+_UI_LOG_CB = None
+
+
+def set_ui_log_callback(cb) -> None:
+    global _UI_LOG_CB
+    _UI_LOG_CB = cb
+
+
+def _ui_action(text: str) -> None:
+    cb = _UI_LOG_CB
+    if cb is None:
+        return
+    try:
+        cb(text)
+    except Exception:
+        pass
+
+
 def _get_api_key() -> str:
     from api_keys import next_key
     return next_key()
@@ -101,6 +123,7 @@ def _run_generated_code(description: str, speak: Callable | None = None) -> str:
             tmp_path = f.name
 
         print(f"[Executor] 🐍 Running generated code: {tmp_path}")
+        _ui_action(f"🐍 Running generated code: {tmp_path}")
 
         result = run_hidden(
             [_python_exe(), tmp_path],
@@ -458,6 +481,7 @@ class AgentExecutor:
         cancel_flag: threading.Event | None = None,
     ) -> str:
         print(f"\n[Executor] 🎯 Goal: {goal}")
+        _ui_action(f"🎯 Goal: {goal}")
 
         # RECURRING / PERIODIC TASK SUPERVISOR ROUTING (`18-58-57.log` BUG-01 fix):
         # Never execute a recurring loop ("every 30-40 seconds scroll...") as a 1-shot plan!
@@ -532,6 +556,7 @@ class AgentExecutor:
                 params = _inject_context(params, tool, step_results, goal=goal)
 
                 print(f"\n[Executor] ▶️ Step {step_num}: [{tool}] {desc}")
+                _ui_action(f"▶️ Step {step_num}: [{tool}] {desc}")
 
                 attempt = 1
                 step_ok = False
@@ -548,6 +573,7 @@ class AgentExecutor:
                         if is_bad and bad_kind in ("safety_blocked", "timeout", "tool_error"):
                             if bad_kind == "safety_blocked":
                                 print(f"[Executor] ⛔ Step {step_num} blocked ({tool}): {str(result)[:100]} — triggering safe replan")
+                                _ui_action(f"⛔ Step {step_num} blocked ({tool}): {str(result)[:100]} — triggering safe replan")
                                 failed_step = step
                                 failed_error = str(result)
                                 success = False
@@ -557,6 +583,7 @@ class AgentExecutor:
                         step_results[step_num] = result
                         completed_steps.append(step)
                         print(f"[Executor] ✅ Step {step_num} done: {str(result)[:100]}")
+                        _ui_action(f"✅ Step {step_num} done: {str(result)[:100]}")
                         step_ok = True
                         break
 
@@ -564,6 +591,7 @@ class AgentExecutor:
                         # Deterministic, cheap: the tool simply doesn't exist.
                         # Don't spend an LLM analysis round-trip on it — skip.
                         print(f"[Executor] ⏭️ Step {step_num}: {e} — skipping")
+                        _ui_action(f"⏭️ Step {step_num}: {e} — skipping")
                         completed_steps.append(step)
                         step_results[step_num] = str(e)
                         step_ok = True
@@ -572,6 +600,7 @@ class AgentExecutor:
                     except Exception as e:
                         error_msg = str(e)
                         print(f"[Executor] ❌ Step {step_num} attempt {attempt} failed: {error_msg}")
+                        _ui_action(f"❌ Step {step_num} attempt {attempt} failed: {error_msg}")
 
                         recovery = analyze_error(step, error_msg, attempt=attempt)
                         decision = recovery["decision"]
@@ -587,6 +616,7 @@ class AgentExecutor:
 
                         elif decision == ErrorDecision.SKIP:
                             print(f"[Executor] ⏭️ Skipping step {step_num}")
+                            _ui_action(f"⏭️ Skipping step {step_num}")
                             completed_steps.append(step)
                             step_ok = True
                             break

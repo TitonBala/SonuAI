@@ -1114,8 +1114,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "connected_app",
         "description": (
-            "Dedicated Isolated & Background Connected Apps Engine for Facebook, Instagram, WhatsApp, "
-            "Messenger, Email (Gmail), Google Home, LinkedIn, and X (Twitter). "
+            "Dedicated Native Connected Apps Engine --- each app runs in Sonu's OWN app window (never Chrome) --- "
+            "for Facebook, Instagram, WhatsApp, Messenger, Telegram, Email (Gmail), Google Home, LinkedIn, X (Twitter) and Discord. "
             "Executes reading/searching/sending messages & emails SILENTLY IN THE BACKGROUND (`background=true`) "
             "without popping windows in front of the user unless `action='open'` or login/QR is needed. "
             "Also handles Chief-Sonu-Only `action='publish'` (posts/tweets/images/videos) ONLY after explicit user permission!"
@@ -1681,8 +1681,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "gmail",
         "description": (
-            "Sends, reads, and searches Gmail (works via signed-in Google Chrome CDP, Google OAuth, "
-            "or Gmail App Password — zero setup needed if Chrome is signed in!). "
+            "Sends, reads, and searches Gmail (works via Sonu's own native Gmail app window, Google OAuth, "
+            "or Gmail App Password — zero setup needed if you are signed in to Gmail in Sonu's app!). "
             "Supports Bangla & English emails and automatic topic-based drafting."
         ),
         "parameters": {
@@ -2196,6 +2196,23 @@ class SonuAILive:
             _tsup.start()
         except Exception as _tsup_e:
             print(f"[SONUAI] ⚠️ TaskSupervisor init note: {_tsup_e}")
+
+        # PC-ACTIONS feed bridge: executor/task progress lines go to the
+        # dedicated ⚡ PC ACTIONS section of the UI — never into the chat.
+        try:
+            from agent.executor import set_ui_log_callback as _set_exec_ui_log
+
+            _set_exec_ui_log(self.ui.write_log)
+        except Exception:
+            pass
+
+        # 🔊 Offline voice visibility: one boot line so the user can see
+        # which bundled offline mouth engines are ready (used automatically
+        # whenever the Live voice connection is down).
+        try:
+            print(f"[SONUAI] 🔊 {self._voice_status_text()}")
+        except Exception:
+            pass
 
         # v2.5.0: Strict Source-Locked Dual Audio System ("pc" <-> PC Speaker/Headphones ONLY;
         # "mobile" <-> Mobile Speaker/Headphones ONLY — zero cross-device speaker hijacking!)
@@ -3246,6 +3263,9 @@ class SonuAILive:
             try:
                 from core.device.pc_calibrator import ensure_first_run_pc_calibration
                 ensure_first_run_pc_calibration(base_dir=BASE_DIR, ui=self.ui)
+                from core.privacy.consent import ensure_first_run_memory_consent
+
+                ensure_first_run_memory_consent(self.ui)
             except Exception:
                 pass
             self._schedule_session_reload()
@@ -3370,6 +3390,14 @@ class SonuAILive:
             or getattr(self, "_reconnecting", False)
             or not getattr(self, "_ready", False)
         ):
+            # Fully offline (not a transient reconnect): speak locally
+            # with the bundled offline voice instead of only queueing.
+            if (
+                not getattr(self, "_reconnecting", False)
+                and not getattr(self, "_planned_session_rotation", False)
+                and self._offline_speak(text)
+            ):
+                return
             if text not in q_ann:
                 q_ann.append(text)
             return
@@ -3399,6 +3427,112 @@ class SonuAILive:
                 if text not in q_ann:
                     q_ann.append(text)
         asyncio.run_coroutine_threadsafe(_send(), self._loop)
+
+    def _offline_speak(self, text: str) -> bool:
+        """Speak via the bundled offline voice when Live is fully down.
+
+        Returns True when speech was handed to the offline engine (the
+        announcement must not also be queued for later Live replay).
+        Never raises.
+        """
+        try:
+            if self.session is not None or getattr(self, "_agent_off", False):
+                return False
+            import user_profile as _up
+
+            prof = _up.get_profile()
+            if not prof.get("offline_voice_enabled", True):
+                return False
+            try:
+                _mem = load_memory()
+            except Exception:
+                _mem = {}
+            try:
+                _mode, _mood, _voice = _character_runtime_style(prof, _mem)
+            except Exception:
+                _mode, _mood = "normal", "calm"
+            try:
+                lang = self._current_live_language()
+            except Exception:
+                lang = ""
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            mgr = get_offline_voice_manager()
+            avail = mgr.available_speak_languages()
+            code = str(lang or "").strip().lower()
+            if code.startswith("bn"):
+                code = "bn"
+            elif code.startswith("hi"):
+                code = "hi"
+            elif code.startswith("en"):
+                code = "en"
+            else:
+                code = code[:2]
+            if not avail.get(code):
+                return False
+            cid = str(prof.get("active_character") or "")
+            def _run_offline() -> None:
+                try:
+                    spoken = mgr.speak(
+                        text=text,
+                        lang=code,
+                        character_id=cid,
+                        mood=_mood,
+                        mode=_mode,
+                    )
+                except Exception:
+                    spoken = False
+                if spoken:
+                    try:
+                        self._last_offline_voice_lang = code
+                        self._last_offline_voice_ts = time.time()
+                    except Exception:
+                        pass
+                if not spoken:
+                    # Engine failed after the availability pre-check: keep the
+                    # announcement queued for Live replay instead of losing it.
+                    try:
+                        q = getattr(self, "_pending_announcements", None)
+                        if q is None:
+                            q = self._pending_announcements = deque(maxlen=24)
+                        if text not in q:
+                            q.append(text)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_run_offline, daemon=True).start()
+            return True
+        except Exception:
+            return False
+
+    def _voice_status_text(self) -> str:
+        """Human-readable current voice-engine state (offline visibility)."""
+        try:
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            st = get_offline_voice_manager().status()
+        except Exception:
+            st = {"mouth": {}, "ears_model_ready": False, "ears_wired": False}
+        mouth = [str(k).upper() for k, v in (st.get("mouth") or {}).items() if v]
+        live_up = (
+            getattr(self, "session", None) is not None
+            and not getattr(self, "_reconnecting", False)
+        )
+        if live_up:
+            mode = "Live (online) voice"
+        elif mouth:
+            mode = "Offline voice (" + "/".join(mouth) + ")"
+        else:
+            mode = "no voice engine ready (text only)"
+        if st.get("ears_wired"):
+            hearing = "offline hearing"
+        elif st.get("ears_model_ready"):
+            hearing = "online hearing (offline hearing model bundled, not active yet)"
+        else:
+            hearing = "online hearing"
+        last = str(getattr(self, "_last_offline_voice_lang", "") or "").strip().upper()
+        tail = f"; last offline-spoken: {last}" if last else ""
+        return f"Voice now: {mode}; hearing: {hearing}{tail}"
 
     def _on_project_completion_event(self, ev: dict):
         """Mandatory Proactive Task/Project Completion Reply (`v2.1.0`):
@@ -5885,6 +6019,27 @@ class SonuAILive:
                 if not pinned_source:
                     continue
 
+                # One clear notice when the feed is pinned but consent blocks
+                # it (otherwise the failure is silent and looks like a bug).
+                if not _allowed(pinned_source, sess):
+                    if getattr(self, "_vision_notice_state", "") != "blocked":
+                        self._vision_notice_state = "blocked"
+                        try:
+                            self.ui.write_log(
+                                f"SYS: 👁 Live vision ({live_kind}) is blocked — turn ON the "
+                                f"{'screen' if live_kind == 'screen' else 'camera'} and "
+                                "cloud-vision permissions in Settings → Privacy."
+                            )
+                        except Exception:
+                            pass
+                    continue
+                if getattr(self, "_vision_notice_state", "") == "blocked":
+                    self._vision_notice_state = "sending"
+                    try:
+                        self.ui.write_log(f"SYS: 👁 Live vision sending {live_kind} frames.")
+                    except Exception:
+                        pass
+
                 frame = None
                 source = pinned_source
                 captured_at = time.time()
@@ -7903,6 +8058,12 @@ def main():
         try:
             from core.device.pc_calibrator import ensure_first_run_pc_calibration
             ensure_first_run_pc_calibration(base_dir=BASE_DIR, ui=ui)
+            try:
+                from core.privacy.consent import ensure_first_run_memory_consent
+
+                ensure_first_run_memory_consent(ui)
+            except Exception:
+                pass
         except Exception as _cal_e:
             log(f"PC Calibration init warning: {_cal_e}", level="WARN")
         sonuai = SonuAILive(ui, initial_active=_initial_active)

@@ -206,7 +206,11 @@ class YouTubePureIframeVolumeTest(unittest.TestCase):
         self.assertIn('ytCmd("setVolume"', html)
         self.assertIn('"mute"', html)
         self.assertIn('"unMute"', html)
-        self.assertNotIn("<button", html.lower())
+        # Sonu's own control bar (manual control, user directive 2026-12-31)
+        self.assertIn('id="sonu-bar"', html)
+        self.assertIn('id="btn-play"', html)
+        self.assertIn('id="seek"', html)
+        self.assertIn('id="vol"', html)
 
     def test_youtube_volume_actions_and_local_state_endpoint(self):
         from actions import youtube_video as yt

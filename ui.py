@@ -3574,6 +3574,132 @@ class SonuAIUI:
                 pass
         self._show_calibration_window(offer_consent=True)
 
+    def offer_first_run_memory_consent(self):
+        """First-run memory-consent offer (called on any thread).
+
+        Mirrors the calibration consent pattern: shown once until the
+        user decides; "yes" enables local capture + cloud memory,
+        "no"/close records the prompt as seen and changes nothing.
+        """
+        if threading.current_thread() is not self._main_thread:
+            self._safe_ui(self.offer_first_run_memory_consent)
+            return
+        if getattr(self, "_mem_consent_win", None) is not None:
+            try:
+                if self._mem_consent_win.winfo_exists():
+                    return
+            except Exception:
+                pass
+        try:
+            import user_profile as _up
+
+            _lang = str(_up.get_profile().get("language") or "en").strip().lower()
+        except Exception:
+            _lang = "en"
+        _S = {
+            "bn": (
+                "Sonu-কে মনে রাখতে দেবেন?",
+                "আপনি যা বলবেন — নাম, পছন্দ, গুরুত্বপূর্ণ তথ্য — Sonu মনে রাখতে পারবে এবং পরের কথাবার্তায় ব্যবহার করতে পারবে। এর জন্য নির্বাচিত memory text Gemini provider-এর কাছে পাঠানো হবে। এটি Settings → Privacy থেকে যেকোনো সময় বন্ধ করা যাবে।",
+                "হ্যাঁ, মনে রাখো",
+                "এখন না",
+            ),
+            "hi": (
+                "क्या Sonu को याद रखने दें?",
+                "आप जो कहेंगे — नाम, पसंद, ज़रूरी बातें — Sonu याद रख सकता है और आगे की बातचीत में इस्तेमाल कर सकता है। इसके लिए चुना गया memory text Gemini provider को भेजा जाएगा। यह Settings → Privacy से कभी भी बंद किया जा सकता है।",
+                "हाँ, याद रखो",
+                "अभी नहीं",
+            ),
+        }
+        _title, _body, _yes, _no = _S.get(
+            _lang,
+            (
+                "Let Sonu remember?",
+                "Sonu can remember things you tell it — your name, preferences, important facts — and use them in future conversations. To do that, selected memory text is sent to the Gemini provider. You can turn this off anytime in Settings → Privacy.",
+                "Yes, remember",
+                "Not now",
+            ),
+        )
+        col = self.col
+        win = tk.Toplevel(self.root)
+        win.title(_title)
+        try:
+            _apply_window_identity(win, win.title())
+        except Exception:
+            pass
+        win.configure(bg=col["panel"])
+        win.geometry("540x300")
+        win.resizable(False, False)
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+        self._mem_consent_win = win
+
+        def _done(enable: bool):
+            try:
+                import user_profile as _up2
+
+                patch = {"memory_consent_prompt_seen": True}
+                if enable:
+                    patch["privacy_memory_capture_enabled"] = True
+                    patch["privacy_cloud_memory_enabled"] = True
+                _up2.save_profile(patch)
+            except Exception:
+                pass
+            try:
+                from core.privacy.consent import clear_privacy_cache
+
+                clear_privacy_cache()
+            except Exception:
+                pass
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._mem_consent_win = None
+
+        body = tk.Frame(win, bg=col["panel"])
+        body.pack(fill="both", expand=True, padx=20, pady=(16, 14))
+        tk.Label(
+            body, text=_title, bg=col["panel"], fg=col["pri"], font=("Segoe UI", 15, "bold")
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=_body,
+            bg=col["panel"],
+            fg=col["dim"],
+            justify="left",
+            wraplength=500,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(10, 18))
+        row = tk.Frame(body, bg=col["panel"])
+        row.pack(fill="x")
+        tk.Button(
+            row,
+            text=_yes,
+            command=lambda: _done(True),
+            bg=col["pri"],
+            fg="white",
+            activebackground=col["pri"],
+            relief="flat",
+            padx=16,
+            pady=6,
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side="left")
+        tk.Button(
+            row,
+            text=_no,
+            command=lambda: _done(False),
+            bg=col.get("input", col["panel"]),
+            fg=col["dim"],
+            activebackground=col.get("input", col["panel"]),
+            relief="flat",
+            padx=16,
+            pady=6,
+            font=("Segoe UI", 10),
+        ).pack(side="left", padx=(10, 0))
+        win.protocol("WM_DELETE_WINDOW", lambda: _done(False))
+
     def animate_pc_calibration(self, work_fn):
         """Run work_fn(progress_cb) on a worker thread with full animation."""
         if threading.current_thread() is not self._main_thread:
@@ -3930,6 +4056,15 @@ class SonuAIUI:
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._agent_chip.pack(side="left", padx=(0, 6))
+        self._vision_chip = tk.Button(
+            chips, text="👁 Vision: Off", compound="left",
+            command=self._cycle_vision_chip,
+            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
+            cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
+            activebackground=col["mid"], activeforeground=col["text"],
+            highlightthickness=1, highlightbackground=chat_border,
+        )
+        self._vision_chip.pack(side="left", padx=(0, 6))
         self._new_chat_button = tk.Button(
             chips, text=" New Chat", image=self._chat_ui_icons.get("plus"), compound="left",
             command=self._on_new_chat,
@@ -4144,6 +4279,56 @@ class SonuAIUI:
             mobile_state = "Mobile linked" if mobile_ready else "Mobile not linked"
             detail = f"{mic_state} · {mobile_state}"
 
+        # 👁 Vision chip state + consent hint in the status detail line.
+        _vsrc = "off"
+        try:
+            import user_profile as _up_v
+
+            _vsrc = str(_up_v.get_profile().get("vision_live_source") or "off").strip().lower()
+        except Exception:
+            _vsrc = "off"
+        if _vsrc not in ("screen", "camera"):
+            _vsrc = "off"
+        try:
+            _vchip = getattr(self, "_vision_chip", None)
+            if _vchip is not None:
+                _von = _vsrc != "off"
+                _vchip.configure(
+                    text=f"👁 Vision: {_vsrc.title() if _von else 'Off'}",
+                    fg=self.col["acc2"] if _von else self.col["dim"],
+                )
+        except Exception:
+            pass
+        if agent_on and _vsrc != "off":
+            try:
+                from core.privacy import is_enabled as _pen
+
+                _need = "screen" if _vsrc == "screen" else "camera"
+                if not (_pen(_need) and _pen("cloud_vision")):
+                    detail = (
+                        f"{detail} · 👁 {_vsrc} blocked — enable {_need} + cloud vision in Settings"
+                    )
+            except Exception:
+                pass
+
+        # 🔊 Voice engine tag: Live while connected; otherwise the bundled
+        # offline mouth languages that are ready (so the user can always
+        # tell which voice engine is in use).
+        try:
+            from core.voice.voice_manager import get_offline_voice_manager
+
+            _mouth = get_offline_voice_manager().available_speak_languages()
+            _vready = [str(k).upper() for k, v in _mouth.items() if v]
+        except Exception:
+            _vready = []
+        if connected:
+            _vtag = "🔊 Voice: Live"
+        elif _vready:
+            _vtag = "🔊 Voice: Offline " + "/".join(_vready)
+        else:
+            _vtag = "🔊 Voice: text only"
+        detail = f"{detail} · {_vtag}"
+
         try:
             if label is not None:
                 label.configure(text=text, fg=color)
@@ -4211,6 +4396,35 @@ class SonuAIUI:
             self.on_agent_control("off")
         else:
             self.on_agent_control("on")
+
+    def _cycle_vision_chip(self):
+        """👁 Vision chip: cycle the live feed Off -> Screen -> Camera."""
+        try:
+            from core.vision.source_selection import next_live_source
+            import user_profile as _up
+
+            cur = str(_up.get_profile().get("vision_live_source") or "off").strip().lower()
+            nxt = next_live_source(cur)
+            _up.save_profile({"vision_live_source": nxt})
+            if nxt == "off":
+                self.write_log("SYS: 👁 Live vision feed OFF.")
+            else:
+                hint = ""
+                try:
+                    from core.privacy import is_enabled as _pen
+
+                    need = "screen" if nxt == "screen" else "camera"
+                    if not (_pen(need) and _pen("cloud_vision")):
+                        hint = (
+                            f" (blocked until {need} + cloud vision are ON "
+                            "in Settings → Privacy)"
+                        )
+                except Exception:
+                    pass
+                self.write_log(f"SYS: 👁 Live vision feed ON: {nxt}{hint}.")
+        except Exception:
+            pass
+        self._refresh_chat_status()
 
     def _build_topbar_controls(self):
         """Rose top-right controls: language <select> + Settings gear."""
@@ -5862,7 +6076,7 @@ class SonuAIUI:
             st = _ca.get_apps_status()
         except Exception:
             _ca = None
-            st = {"chrome_installed": False, "preferred_browser": "Default Browser", "apps": {}}
+            st = {"chrome_installed": False, "preferred_browser": "Sonu Native App", "apps": {}}
 
         apps_map = st.get("apps", {})
         browser_name = st.get("preferred_browser") or "Default Browser"
@@ -5924,7 +6138,7 @@ class SonuAIUI:
 
         tk.Label(
             c_goog,
-            text="One Google login connects Gmail, YouTube, Drive, Calendar, Home & Maps in Chrome (or Default Browser).",
+            text="One Google login connects Gmail, YouTube, Drive, Calendar, Home & Maps in Sonu's own app windows.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 4))
@@ -6050,7 +6264,7 @@ class SonuAIUI:
 
         tk.Label(
             c_meta,
-            text="Sign in once in Chrome / Default Browser so Sonu can open feeds, notifications & Messenger chats.",
+            text="Sign in once in Sonu's own app window so Sonu can open feeds, notifications & Messenger chats.",
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 5))
@@ -6329,7 +6543,7 @@ class SonuAIUI:
                  font=("Consolas", 10, "bold")).pack(side="left")
         tk.Label(
             chdr,
-            text=("\u25cf Google Chrome" if chrome_ok else "\u25cf Default Browser"),
+            text=("\u25cf Sonu Native Apps" if chrome_ok else "\u25cf Sonu Apps unavailable"),
             bg=col["panel"],
             fg=col["green"] if chrome_ok else col["acc2"],
             font=("Consolas", 8, "bold"),
@@ -6337,9 +6551,9 @@ class SonuAIUI:
 
         tk.Label(
             c_comp,
-            text=("Chrome detected — all logins launch in Google Chrome."
+            text=("Sonu native app runtime ready — every login opens in Sonu's own app window (never Chrome)."
                   if chrome_ok else
-                  "Chrome not found — logins automatically open in your Default Browser."),
+                  "Native app runtime not found — reinstall SonuAI to enable Sonu app windows."),
             bg=col["panel"], fg=col["dim"], font=("Segoe UI", 9),
             wraplength=400, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 5))
@@ -6377,7 +6591,7 @@ class SonuAIUI:
         def _verify_sessions_now():
             if _ca is None:
                 return
-            _set_app_feedback("\u23f3 Checking active Chrome/Edge sessions\u2026", col["acc2"])
+            _set_app_feedback("\u23f3 Checking Sonu app windows\u2026", col["acc2"])
             def _vw():
                 found = _ca.verify_live_sessions()
                 ok_names = [k for k, v in found.items() if v]
@@ -6385,7 +6599,7 @@ class SonuAIUI:
                     _set_app_feedback(f"\u2713 Verified live sessions: {', '.join(ok_names)}", col["green"])
                     _refresh_apps_tab()
                 else:
-                    _set_app_feedback("Open WhatsApp / Messenger above and sign in once in Chrome.", col["acc2"])
+                    _set_app_feedback("Open WhatsApp / Messenger above and sign in once in Sonu's app window.", col["acc2"])
             threading.Thread(target=_vw, daemon=True).start()
 
         tk.Button(
@@ -6455,8 +6669,8 @@ class SonuAIUI:
         self._apps_feedback_lbl.pack(anchor="w", padx=12, pady=(2, 6))
 
     def _open_whatsapp_qr_modal(self):
-        """Live WhatsApp QR pairing modal: renders live QR code from persistent
-        Playwright browser context, with instant one-click Chrome fallback."""
+        """Live WhatsApp QR pairing modal: renders the QR code streamed from
+        Sonu's own WhatsApp app window, with one-click Browser Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_whatsapp_qr_modal)
             return
@@ -6560,7 +6774,7 @@ class SonuAIUI:
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
-            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            brow, text="\U0001f310 Open QR in Sonu App Window",
             command=lambda: (__import__("connected_apps").whatsapp_open_browser(), _close_qr()),
             bg="#25D366", fg="#0b1a10", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
@@ -6573,8 +6787,8 @@ class SonuAIUI:
         ).pack(side="right")
 
     def _open_telegram_qr_modal(self):
-        """Live Telegram QR pairing modal: streams live QR code from Sonu's persistent
-        Chrome/Edge CDP tab, with instant one-click Browser Login fallback."""
+        """Live Telegram QR pairing modal: streams the QR code from Sonu's own
+        Telegram app window, with one-click Browser Login fallback."""
         if threading.current_thread() is not self._main_thread:
             self._safe_ui(self._open_telegram_qr_modal)
             return
@@ -6678,7 +6892,7 @@ class SonuAIUI:
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
-            brow, text="\U0001f310 Open QR in Chrome / Browser",
+            brow, text="\U0001f310 Open QR in Sonu App Window",
             command=lambda: (__import__("connected_apps").telegram_open_browser(), _close_qr()),
             bg="#2AABEE", fg="#071620", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
@@ -9100,17 +9314,27 @@ class SonuAIUI:
 
     # ── PC actions feed (separate from conversation, 2026-12-30) ──────────
     _ACTION_EMOJI_PREFIXES = (
-        "\u25b6", "\u25b6\ufe0f", "\u2713", "\u2714", "\U0001f50c", "\U0001f6d1",
-        "\U0001f4e5", "\u23f3", "\U0001f50a", "\U0001f4f7", "\U0001f5a5\ufe0f",
-        "\U0001f310", "\U0001f50d", "\u26a1", "\U0001f680", "\U0001f4c2",
-        "\U0001f4f1", "\U0001f4bb", "\U0001f3b5", "\u25cf",
+        "\u25b6", "\u2713", "\u2714", "\u2705", "\u274c", "\u26a0", "\u2139",
+        "\U0001f50c", "\U0001f6d1", "\U0001f4e5", "\U0001f4e4", "\u23f3",
+        "\U0001f50a", "\U0001f507", "\U0001f4f7", "\U0001f5a5", "\U0001f5a5\ufe0f",
+        "\U0001f310", "\U0001f50d", "\U0001f50e", "\u26a1", "\U0001f680",
+        "\U0001f4c2", "\U0001f4c4", "\U0001f4cb", "\U0001f4dd", "\U0001f4be",
+        "\U0001f4f1", "\U0001f4bb", "\U0001f3b5", "\U0001f3a7", "\U0001f3a4",
+        "\U0001f3ac", "\U0001f3a5", "\U0001f5bc", "\U0001f4ca", "\U0001f517",
+        "\U0001f527", "\U0001f9f9", "\U0001f4e6", "\U0001f504", "\U0001f501",
+        "\u23f9", "\u23f8", "\u23ef", "\u26d4", "\u23ed", "\U0001f40d",
+        "\U0001f3af", "\u25cf", "\U0001f534", "\U0001f7e2",
+        "\U0001f4ac", "\U0001f514", "\u2709", "\U0001f197", "\u2b07", "\u2b06",
     )
 
     @classmethod
     def _is_action_line(cls, s: str) -> bool:
         t = str(s or "").strip()
-        if t.lower().startswith("sys:"):
-            t = t[4:].strip()
+        low = t.lower()
+        for _pfx in ("sys:", "tool:"):
+            if low.startswith(_pfx):
+                t = t[len(_pfx):].strip()
+                break
         return any(t.startswith(p) for p in cls._ACTION_EMOJI_PREFIXES)
 
     def write_action(self, text: str):
@@ -9121,8 +9345,11 @@ class SonuAIUI:
         s = str(raw_text or "").strip()
         if not s:
             return
-        if s.lower().startswith("sys:"):
-            s = s[4:].strip()
+        _slow = s.lower()
+        for _pfx in ("sys:", "tool:"):
+            if _slow.startswith(_pfx):
+                s = s[len(_pfx):].strip()
+                break
         widget = getattr(self, "_action_text", None)
         if widget is None:
             return

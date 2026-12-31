@@ -44,6 +44,65 @@ jobs:
           python -m pip install pyinstaller
           python -m playwright install chromium
 
+      - name: Download offline voice assets (bundled inside the exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force assets\voice | Out-Null
+          $failed = @()
+          function Get-Asset($url, $dest, $label) {
+            try {
+              curl.exe -L --fail --silent --show-error -o $dest $url
+              if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK $label $([math]::Round((Get-Item $dest).Length/1MB,1)) MB"
+            } catch {
+              Write-Warning "ASSET-FAIL $label : $($_.Exception.Message)"
+              $script:failed += $label
+            }
+          }
+          # Hindi mouth: piper hi int8 voice (sherpa-onnx release)
+          Get-Asset "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2" "$env:RUNNER_TEMP\hi.tar.bz2" "hi-piper-tar"
+          if (Test-Path "$env:RUNNER_TEMP\hi.tar.bz2") {
+            New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hi-extract" | Out-Null
+            tar -xf "$env:RUNNER_TEMP\hi.tar.bz2" -C "$env:RUNNER_TEMP\hi-extract"
+            $onnx = Get-ChildItem -Recurse "$env:RUNNER_TEMP\hi-extract" -Filter "*.onnx" | Select-Object -First 1
+            if ($onnx) {
+              Copy-Item $onnx.FullName "assets\voice\hi_IN-priyamvada-medium.onnx" -Force
+              Write-Host "ASSET-OK hi-piper-onnx $([math]::Round($onnx.Length/1MB,1)) MB ($($onnx.Name))"
+              $cfg = "$($onnx.FullName).json"
+              if (Test-Path $cfg) { Copy-Item $cfg "assets\voice\hi_IN-priyamvada-medium.onnx.json" -Force; Write-Host "ASSET-OK hi-piper-json" }
+              else { Write-Warning "hi piper config json not found next to onnx" }
+            } else { $failed += "hi-piper-extract"; Write-Warning "ASSET-FAIL hi-piper-extract: no .onnx inside tar" }
+          }
+          # Bengali mouth: tiny-swara INT8 ONNX (Apache-2.0, BF/BM voices)
+          Get-Asset "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" "assets\voice\tiny-swara-int8.onnx" "tiny-swara-bn"
+          # Bengali ear: tinyasr bn model (Apache-2.0) - gunzip .tzf.gz to .tzf
+          Get-Asset "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/bn.tzf.gz" "$env:RUNNER_TEMP\bn.tzf.gz" "tinyasr-bn-gz"
+          if (Test-Path "$env:RUNNER_TEMP\bn.tzf.gz") {
+            try {
+              python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\bn.tzf.gz','rb'), open(r'assets\voice\bn.tzf','wb'))"
+              if ($LASTEXITCODE -ne 0) { throw "gunzip exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK tinyasr-bn-tzf"
+            } catch { $failed += "tinyasr-bn-gunzip"; Write-Warning "ASSET-FAIL tinyasr-bn-gunzip : $($_.Exception.Message)" }
+          }
+          # Silero VAD required by the tinyasr loader (repo default branch is master)
+          Get-Asset "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx" "assets\voice\silero_vad.onnx" "silero-vad"
+          Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
+          $mouth = (Test-Path "assets\voice\hi_IN-priyamvada-medium.onnx") -or (Test-Path "assets\voice\tiny-swara-int8.onnx")
+          if (-not $mouth) { throw "All offline mouth assets failed: $($failed -join ', ')" }
+          if ($failed.Count -gt 0) { Write-Warning "Some voice assets missing (offline engine degrades gracefully): $($failed -join ', ')" }
+
+      - name: Build tinyasr DLL (offline ear, best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          rustup default stable
+          git clone --depth 1 https://github.com/dkaraush/tinyasr.git "$env:RUNNER_TEMP\tinyasr"
+          Push-Location "$env:RUNNER_TEMP\tinyasr"
+          cargo build --release --features c-api
+          Copy-Item "target\release\tinyasr.dll" "$env:GITHUB_WORKSPACE\assets\voice\tinyasr.dll"
+          Pop-Location
+
       - name: Build the onedir desktop application
         shell: pwsh
         run: |
@@ -139,6 +198,28 @@ jobs:
           }
           Write-Host "Verified $installer ($($file.Length) bytes). NSIS embeds the SonuAI setup and uninstaller icons from assets\sonuai.ico."
 
+      - name: Report installer size and upload exe artifact
+        shell: pwsh
+        run: |
+          $version = (python -c "from core.version import __version__; print(__version__)").Trim()
+          $installer = "installer\SonuAI-Setup-$version.exe"
+          $bytes = (Get-Item $installer).Length
+          $mib = [math]::Round($bytes/1MB,1)
+          Write-Host "Installer size: $bytes bytes ($mib MiB; offline-voice cap <= 320 MiB)"
+          if ($bytes -gt 377487360) { throw "Installer exceeds 360 MiB sanity cap: $mib MiB" }
+          if ($bytes -gt 335544320) {
+            if ($env:GITHUB_REF -eq "refs/heads/main") { throw "Installer $mib MiB exceeds 320 MiB offline-voice cap" }
+            Write-Warning "Installer over 320 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonuAI-Setup-offline-voice
+          path: installer\SonuAI-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Resolve source version
         id: source_version
         shell: pwsh
@@ -148,7 +229,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Require the current main commit for release publication
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -172,6 +253,7 @@ jobs:
           }
 
       - name: Upload Windows installer
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: SonuAI-v${{ steps.source_version.outputs.version }}-Windows-Installer
@@ -181,7 +263,7 @@ jobs:
 
   publish-release:
     name: Publish verified Windows installer
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build-installer
     runs-on: ubuntu-latest
     permissions:

@@ -248,14 +248,14 @@ class SonuSecurityPermissionBrokerV161Test(unittest.TestCase):
 
 
 class YouTubeAdShieldV161Test(unittest.TestCase):
-    def test_youtube_ad_shield_cdp_patterns_and_actions(self):
+    def test_youtube_ad_shield_actions(self):
         import actions.youtube_video as yv
 
+        # Native player: ad-shield is a preference flag (the page suppresses
+        # related videos/autoplay upsells); in-video ads are YouTube's own.
         self.assertTrue(yv._PLAYER_STATE["ad_shield"])
-        self.assertGreaterEqual(len(yv._YT_AD_BLOCK_PATTERNS), 8)
-        self.assertIn("ytp-ad-skip-button", yv._YT_AD_SHIELD_JS)
-        self.assertIn("ad-showing", yv._YT_AD_SHIELD_JS)
-        self.assertIn("playbackRate = 16.0", yv._YT_AD_SHIELD_JS)
+        self.assertFalse(hasattr(yv, "_YT_AD_BLOCK_PATTERNS"))
+        self.assertFalse(hasattr(yv, "_YT_AD_SHIELD_JS"))
 
         msg_off = yv.youtube_video({"action": "ad_free_off"})
         self.assertFalse(yv._PLAYER_STATE["ad_shield"])
@@ -263,7 +263,7 @@ class YouTubeAdShieldV161Test(unittest.TestCase):
 
         msg_on = yv.youtube_video({"action": "ad_free_on"})
         self.assertTrue(yv._PLAYER_STATE["ad_shield"])
-        self.assertIn("ACTIVE", msg_on.upper())
+        self.assertIn("Ad-Shield on", msg_on)
 
 
 class SmoothButtonsSidebarAndSpeakingAvatarV161Test(unittest.TestCase):

@@ -376,17 +376,14 @@ _PRO_PLAYER_HTML = """<!DOCTYPE html>
 def _terminate_player_proc() -> None:
     global _PLAYER_PROC
     with _SRV_LOCK:
-        proc = _PLAYER_PROC
         _PLAYER_PROC = None
-    if proc is not None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=1.5)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+    try:
+        from core.media.native_window import get_native_window
+
+        get_native_window().close()
+    except Exception:
+        pass
+
 
 
 def _ensure_media_server() -> int:
@@ -509,32 +506,6 @@ def _ensure_media_server() -> int:
         return _SRV_PORT
 
 
-def _find_app_host_browser() -> Optional[str]:
-    """Find Chrome / Edge / Brave to host the borderless `--app=` Sonu Pro Cinema window."""
-    if sys.platform == "win32":
-        cands = [
-            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
-            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
-            os.path.expandvars(r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ]
-        for c in cands:
-            if os.path.isfile(c):
-                return c
-    for b in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"):
-        found = shutil.which(b)
-        if found:
-            return found
-    return None
-
-
-def _player_profile_dir() -> str:
-    from core.storage.paths import get_user_data_dir
-    return str(get_user_data_dir("sonu_pro_cinema_profile", create=True))
-
-
 def play_media_file(file_path: str | Path) -> str:
     """Open `file_path` inside the dedicated Sonu Pro Cinema Player (single-track, auto-stop on end)."""
     global _PLAYER_PROC
@@ -560,38 +531,18 @@ def play_media_file(file_path: str | Path) -> str:
 
     url = f"http://127.0.0.1:{port}/player?seq={seq}"
 
-    # Reuse existing running Sonu Pro Cinema window if alive!
-    with _SRV_LOCK:
-        alive = _PLAYER_PROC is not None and _PLAYER_PROC.poll() is None
+    # Reuse Sonu's native cinema window when it is already open (no system
+    # browser is ever used to host the player).
+    try:
+        from core.media.native_window import get_native_window
 
-    if not alive:
-        exe = _find_app_host_browser()
-        if exe:
-            args = [
-                exe,
-                f"--user-data-dir={_player_profile_dir()}",
-                f"--app={url}",
-                "--window-size=1120,680",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--autoplay-policy=no-user-gesture-required",
-                "--disable-extensions",
-            ]
-            try:
-                from core.device.hardware import browser_gpu_flags
-                args.extend(browser_gpu_flags())
-            except Exception:
-                pass
-            kw: dict[str, Any] = {
-                "stdout": subprocess.DEVNULL,
-                "stderr": subprocess.DEVNULL,
-            }
-            if sys.platform == "win32":
-                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-            with _SRV_LOCK:
-                _PLAYER_PROC = subprocess.Popen(args, **kw)
-        else:
-            return f"Sonu Pro Cinema Server ready at {url} for '{fp.name}' (no Chromium/Edge host binary detected)."
+        _win = get_native_window()
+    except Exception as _e:
+        return f"Sonu Pro Cinema player could not start: {_e}"
+    if not _win.is_open():
+        _ok, _err = _win.show(url, title="Sonu AI Cinema", width=1120, height=680)
+        if not _ok:
+            return f"Sonu Pro Cinema player could not start: {_err}"
 
     return (
         f"Playing '{fp.name}' inside dedicated Sonu Pro Cinema Player "

@@ -37,22 +37,32 @@ class YouTubeDirectPlayerV160Test(unittest.TestCase):
         url = yv._watch_clean_url("BddP6PYo2gs")
         self.assertEqual(url, "https://www.youtube.com/watch?v=BddP6PYo2gs")
 
-    def test_chrome_checked_before_edge(self):
+    def test_no_system_browser_host(self):
+        """The YouTube player must never launch Chrome/Edge (user directive
+        2026-12-31): Sonu's own native window hosts playback now."""
         from actions import youtube_video as yv
         src = Path(yv.__file__).read_text(encoding="utf-8")
-        c_pos = src.index('"Google", "Chrome", "Application", "chrome.exe"')
-        e_pos = src.index(r"Microsoft\Edge\Application\msedge.exe")
-        self.assertLess(c_pos, e_pos)
+        self.assertNotIn("chrome.exe", src)
+        self.assertNotIn("msedge.exe", src)
+        self.assertNotIn("--app=", src)
+        self.assertIn("get_native_window().show(", src)
 
     def test_pause_and_resume_actions_supported(self):
         from actions import youtube_video as yv
-        with mock.patch.object(yv, "_ACTIVE_CDP_PORT", 9222), \
-             mock.patch.object(yv, "_cdp_find_page_ws", return_value="ws://127.0.0.1:9222/devtools/page/1"), \
-             mock.patch.object(yv, "_ws_send_command", return_value=True):
-            r_pause = yv.youtube_video({"action": "pause"})
-            r_resume = yv.youtube_video({"action": "resume"})
-            self.assertTrue("Paused" in r_pause or "paused" in r_pause.lower())
-            self.assertTrue("Resumed" in r_resume or "resumed" in r_resume.lower())
+        fake_win = mock.MagicMock()
+        fake_win.is_open.return_value = True
+        yv._PLAYER_STATE["video_id"] = "dQw4w9WgXcQ"
+        try:
+            with mock.patch("core.media.native_window.get_native_window", return_value=fake_win):
+                r_pause = yv.youtube_video({"action": "pause"})
+                r_resume = yv.youtube_video({"action": "resume"})
+        finally:
+            yv._PLAYER_STATE["video_id"] = ""
+        self.assertTrue("Paused" in r_pause or "paused" in r_pause.lower())
+        self.assertTrue("Resumed" in r_resume or "resumed" in r_resume.lower())
+        scripts = " ".join(c.args[0] for c in fake_win.evaluate.call_args_list if c.args)
+        self.assertIn("sonuPlayer.pause()", scripts)
+        self.assertIn("sonuPlayer.play()", scripts)
 
 
 class ProjectsOpenRouterAndFreeLLMV160Test(unittest.TestCase):

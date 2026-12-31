@@ -31,11 +31,15 @@ class YouTubeError153Test(unittest.TestCase):
         self.assertIn("def _close_previous_player", YT_SRC)
         self.assertIn("_close_previous_player()", YT_SRC,
                       "play must close the previous player first")
-        self.assertIn("youtube_player", YT_SRC)   # dedicated profile match
+        # Single native window is reused/closed — no browser process at all
+        self.assertIn("_close_native_window", YT_SRC)
+        self.assertNotIn("--app=", YT_SRC)
 
-    def test_only_our_profile_is_killed(self):
-        # never kill the user's everyday browser
-        self.assertIn("--app=", YT_SRC)
+    def test_only_our_window_is_closed(self):
+        # never launch or kill the user's everyday browser
+        self.assertNotIn("--app=", YT_SRC)
+        self.assertNotIn("taskkill", YT_SRC)
+        self.assertIn("get_native_window().close()", YT_SRC)
 
 
 class IdentityTimezoneTest(unittest.TestCase):

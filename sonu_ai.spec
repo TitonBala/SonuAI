@@ -83,8 +83,8 @@ for _pkg in (
     "google.genai", "google.api_core",
     "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
     "edge_tts", "aiohttp", "imageio_ffmpeg",
-    "playwright", "openwakeword", "mediapipe",
-    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss",
+    "playwright", "openwakeword", "mediapipe", "webview", "clr", "pythonnet", "cffi",
+    "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss", "piper_tts",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
     "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf", "reportlab",
@@ -103,6 +103,10 @@ datas = [
 for _mp in sorted((ROOT / "models").glob("*")):
     if _mp.suffix.lower() in (".onnx", ".task", ".tflite"):
         datas.append((str(_mp), "models"))
+# Offline voice assets (ear+mouth) — staged by CI into assets/voice/;
+# lands next to SonuAI.exe as assets/voice/<files> (flat onedir layout).
+if (ROOT / "assets" / "voice").exists():
+    datas.append((str(ROOT / "assets" / "voice"), "assets/voice"))
 # Character persona overlays + language lock (wizard / character system)
 if (ROOT / "core" / "persona").exists():
     datas.append((str(ROOT / "core" / "persona"), "core/persona"))
@@ -123,7 +127,35 @@ for _example in sorted((ROOT / "config").glob("*.example.json")):
     datas.append((str(_example), "config"))
 
 datas += _data("playwright")     # browser-automation driver
+datas += _data("webview")        # WebView2 managed DLLs + native loaders (native player windows)
+datas += _data("pythonnet")      # Python.Runtime.dll (.NET bridge for pywebview)
+datas += _data("clr")            # clr loader shim assets
 datas += _data("openwakeword")   # wake-word resources
+# Haar cascades for the local face-privacy blur; cv2 hook collection is
+# unreliable across PyInstaller versions, so ship the two XMLs explicitly.
+try:
+    import cv2 as _cv2_spec
+
+    _haar_dir = Path(_cv2_spec.data.haarcascades)
+    for _haar_name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+        _haar_file = _haar_dir / _haar_name
+        if _haar_file.is_file():
+            datas.append((str(_haar_file), "cv2/data"))
+except Exception:
+    pass
+# piper-tts data, pruned hard for the 320 MiB offline-voice budget:
+# drop unused phonemizer bundles (hebrew/tashkeel/lithuanian/train, ~29 MB)
+# and every espeak *_dict except bn/hi/en (~18 MB). Inference never loads them.
+_PIPER_PRUNE_DIRS = {"hebrew", "tashkeel", "lithuanian", "train"}
+for _entry in _data("piper_tts"):
+    _src = str(_entry[0]).replace("\\", "/").lower()
+    _parts = _src.split("/")
+    if any(_p in _PIPER_PRUNE_DIRS for _p in _parts):
+        continue
+    _leaf = _parts[-1]
+    if _leaf.endswith("_dict") and not _leaf.startswith(("bn", "hi", "en")):
+        continue
+    datas.append(_entry)
 datas += _data("mediapipe")      # MediaPipe graphs / task resources
 datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE
@@ -134,6 +166,9 @@ binaries = []
 binaries += _bins("mediapipe")   # mediapipe/tasks/c/libmediapipe.dll (fixes frozen camera load!)
 binaries += _bins("onnxruntime") # DirectML.dll +onnxruntime_providers_shared.dll
 binaries += _bins("imageio_ffmpeg")
+binaries += _bins("webview")     # WebView2 native loader DLLs
+binaries += _bins("pythonnet")
+binaries += _bins("clr")
 
 a = Analysis(
     [str(ROOT / "main.py")],

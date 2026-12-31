@@ -370,138 +370,66 @@ class PureIframeYouTubePlayerV170Test(unittest.TestCase):
 
 # ── 6. Persistent Connected Apps CDP & Unicode Messaging ────────────────────
 
-class _MockCDPWebSocketServer:
-    """Tiny local RFC-6455 WebSocket server to test `_CDPClient` & social messaging."""
+class _FakeNativeClient:
+    """Duck-typed stand-in for connected_apps._NativeAppClient (v2.7.10:
+    the CDP websocket transport was replaced by Sonu's native windows)."""
 
-    def __init__(self, eval_responder):
-        self.eval_responder = eval_responder
+    def __init__(self, responder):
+        self.responder = responder
         self.calls = []
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.bind(("127.0.0.1", 0))
-        self.sock.listen(4)
-        self.port = self.sock.getsockname()[1]
-        self._stop = False
-        self.thread = threading.Thread(target=self._accept_loop, daemon=True)
-        self.thread.start()
 
-    def _accept_loop(self):
-        self.sock.settimeout(0.5)
-        while not self._stop:
-            try:
-                conn, _ = self.sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            threading.Thread(target=self._handle_conn, args=(conn,), daemon=True).start()
+    def __enter__(self):
+        return self
 
-    def _handle_conn(self, conn: socket.socket):
-        with conn:
-            buf = b""
-            while b"\r\n\r\n" not in buf:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    return
-                buf += chunk
-            headers_txt = buf.decode("latin1")
-            key = ""
-            for line in headers_txt.split("\r\n"):
-                if line.lower().startswith("sec-websocket-key:"):
-                    key = line.split(":", 1)[1].strip()
-            accept = base64.b64encode(
-                hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-            ).decode("ascii")
-            conn.sendall(
-                (
-                    "HTTP/1.1 101 Switching Protocols\r\n"
-                    "Upgrade: websocket\r\n"
-                    "Connection: Upgrade\r\n"
-                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                ).encode("ascii")
-            )
-            while not self._stop:
-                hdr = conn.recv(2)
-                if len(hdr) < 2:
-                    break
-                masked = bool(hdr[1] & 0x80)
-                ln = hdr[1] & 0x7F
-                if ln == 126:
-                    ln = struct.unpack("!H", conn.recv(2))[0]
-                elif ln == 127:
-                    ln = struct.unpack("!Q", conn.recv(8))[0]
-                mkey = conn.recv(4) if masked else b""
-                data = bytearray()
-                while len(data) < ln:
-                    c = conn.recv(ln - len(data))
-                    if not c:
-                        return
-                    data.extend(c)
-                if masked:
-                    data = bytearray(b ^ mkey[i % 4] for i, b in enumerate(data))
-                req = json.loads(bytes(data).decode("utf-8"))
-                self.calls.append(req)
-                val = self.eval_responder(req["method"], req.get("params") or {})
-                resp_bytes = json.dumps({"id": req["id"], "result": val}).encode("utf-8")
-                out_hdr = bytearray([0x81])
-                if len(resp_bytes) < 126:
-                    out_hdr.append(len(resp_bytes))
-                else:
-                    out_hdr.append(126)
-                    out_hdr.extend(struct.pack("!H", len(resp_bytes)))
-                conn.sendall(bytes(out_hdr) + resp_bytes)
+    def __exit__(self, *exc):
+        return False
 
-    def close(self):
-        self._stop = True
-        try:
-            self.sock.close()
-        except Exception:
-            pass
+    def eval_js(self, expression, await_promise=True):
+        return self.responder(expression or "")
+
+    def call(self, method, params=None):
+        params = params or {}
+        self.calls.append((method, params))
+        if method == "Runtime.evaluate":
+            return {"result": {"value": self.responder(params.get("expression") or "")}}
+        return {}
 
 
-class ConnectedAppsCDPMessagingV170Test(unittest.TestCase):
-    def test_whatsapp_and_messenger_unicode_contact_send_via_cdp(self):
+class ConnectedAppsNativeMessagingV170Test(unittest.TestCase):
+    def test_whatsapp_and_messenger_unicode_contact_send_via_native_client(self):
         import connected_apps as ca
         from actions.send_message import send_message
 
-        def fake_wa_eval(method, params):
-            if method != "Runtime.evaluate":
-                return {}
-            expr = params.get("expression", "")
+        def fake_wa_eval(expr):
             if "location.href" in expr:
-                return {"result": {"value": "https://web.whatsapp.com/"}}
+                return "https://web.whatsapp.com/"
             if "qr_needed" in expr:
-                return {"result": {"value": "list_ready"}}
+                return "list_ready"
             if "Search input" in expr:
-                return {"result": {"value": {"x": 120, "y": 90}}}
+                return {"x": 120, "y": 90}
             if "span[title]" in expr:
-                return {"result": {"value": {"x": 160, "y": 210, "title": "Milan Mama"}}}
+                return {"x": 160, "y": 210, "title": "Milan Mama"}
             if "#main footer" in expr and "getBoundingClientRect" in expr:
-                return {"result": {"value": {"x": 420, "y": 560}}}
-            if 'aria-label="Send"' in expr:
-                return {"result": {"value": True}}
-            return {"result": {"value": True}}
+                return {"x": 420, "y": 560}
+            return True
 
-        srv = _MockCDPWebSocketServer(fake_wa_eval)
-        try:
-            ws_url = f"ws://127.0.0.1:{srv.port}/devtools/page/1"
-            with tempfile.TemporaryDirectory() as td:
-                with mock.patch.object(ca, "CONFIG_PATH", Path(td) / "apps.json"), \
-                     mock.patch.object(ca, "_find_or_open_app_ws", return_value=(ws_url, "Google Chrome")):
-                    res = send_message({
-                        "platform": "whatsapp",
-                        "receiver": "Milan Mama",
-                        "message_text": "মিলন মামা কেমন আছো?",
-                    })
-            self.assertIn("Message sent to Milan Mama via WhatsApp", res)
-            inserted = [
-                c["params"]["text"]
-                for c in srv.calls
-                if c["method"] == "Input.insertText"
-            ]
-            self.assertIn("Milan Mama", inserted)
-            self.assertTrue(any("মিলন মামা কেমন আছো?" in x for x in inserted))
-        finally:
-            srv.close()
+        fake = _FakeNativeClient(fake_wa_eval)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(ca, "CONFIG_PATH", Path(td) / "apps.json"), \
+                 mock.patch.object(ca, "_find_or_open_app_ws", return_value=("native:whatsapp", "Sonu Native App")), \
+                 mock.patch.object(ca, "_open_app_client", return_value=fake):
+                res = send_message({
+                    "platform": "whatsapp",
+                    "receiver": "Milan Mama",
+                    "message_text": "মিলন মামা কেমন আছো?",
+                })
+        self.assertIn("Message sent to Milan Mama via WhatsApp", res)
+        inserted = [
+            c[1].get("text", "")
+            for c in fake.calls
+            if c[0] == "Input.insertText"
+        ]
+        self.assertTrue(any("মিলন মামা কেমন আছো?" in x for x in inserted), inserted)
 
     def test_whatsapp_contact_search_reaches_contacts_beyond_visible_first_chat(self):
         import connected_apps as ca
@@ -537,37 +465,31 @@ class ConnectedAppsCDPMessagingV170Test(unittest.TestCase):
     def test_messenger_send_via_connected_app_tool(self):
         import connected_apps as ca
 
-        def fake_ms_eval(method, params):
-            if method != "Runtime.evaluate":
-                return {}
-            expr = params.get("expression", "")
+        def fake_ms_eval(expr):
             if "location.href" in expr:
-                return {"result": {"value": "https://www.messenger.com/"}}
+                return "https://www.messenger.com/"
             if "login_needed" in expr:
-                return {"result": {"value": "ready"}}
+                return "ready"
             if 'input[type="search"]' in expr:
-                return {"result": {"value": {"x": 100, "y": 80}}}
+                return {"x": 100, "y": 80}
             if 'a[href*="/t/"]' in expr:
-                return {"result": {"value": {"x": 140, "y": 180, "href": "/t/100012345", "label": "Rahim Uddin"}}}
+                return {"x": 140, "y": 180, "href": "/t/100012345", "label": "Rahim Uddin"}
             if 'role="textbox"' in expr:
-                return {"result": {"value": {"x": 400, "y": 540}}}
-            return {"result": {"value": True}}
+                return {"x": 400, "y": 540}
+            return True
 
-        srv = _MockCDPWebSocketServer(fake_ms_eval)
-        try:
-            ws_url = f"ws://127.0.0.1:{srv.port}/devtools/page/2"
-            with tempfile.TemporaryDirectory() as td:
-                with mock.patch.object(ca, "CONFIG_PATH", Path(td) / "apps.json"), \
-                     mock.patch.object(ca, "_find_or_open_app_ws", return_value=(ws_url, "Google Chrome")):
-                    out = ca.connected_app_tool({
-                        "action": "send",
-                        "app": "messenger",
-                        "to": "Rahim",
-                        "message": "আগামীকাল দেখা হবে!",
-                    })
-            self.assertIn("Message sent to Rahim Uddin via Messenger", out)
-        finally:
-            srv.close()
+        fake = _FakeNativeClient(fake_ms_eval)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(ca, "CONFIG_PATH", Path(td) / "apps.json"), \
+                 mock.patch.object(ca, "_find_or_open_app_ws", return_value=("native:messenger", "Sonu Native App")), \
+                 mock.patch.object(ca, "_open_app_client", return_value=fake):
+                out = ca.connected_app_tool({
+                    "action": "send",
+                    "app": "messenger",
+                    "to": "Rahim",
+                    "message": "আগামীকাল দেখা হবে!",
+                })
+        self.assertIn("Message sent to Rahim Uddin via Messenger", out)
 
 
 # ── 7. Single-Instance Lock, Laptop Echo Fix, App Volume & Planner Fixes ────
