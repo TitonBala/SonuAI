@@ -1,4 +1,4 @@
-"""v2.7.8 offline-voice bugfix regressions.
+"""v2.7.9 offline-voice bugfix regressions.
 
 - Sister/girlfriend + calm mood -> sulky (অভিমান) profile in the router.
 - Daughter + calm stays calm (no false sulky).

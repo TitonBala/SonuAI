@@ -101,3 +101,8 @@ def source_control(source: str) -> str | None:
         return frame_source_control(source)
     except Exception:
         return None
+
+def next_live_source(current: str) -> str:
+    """Cycle for the 👁 Vision chip: off -> screen -> camera -> off."""
+    cur = str(current or "off").strip().lower()
+    return {"off": "screen", "screen": "camera", "camera": "off"}.get(cur, "off")

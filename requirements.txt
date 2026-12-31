@@ -27,6 +27,7 @@ beautifulsoup4>=4.12.0
 ddgs>=6.0.0
 duckduckgo-search>=7.0.0
 playwright>=1.40.0
+pywebview>=6.0,<7.0  # native Sonu player windows via WebView2 (no system browser)
 python-docx>=1.1.0
 python-pptx>=1.0.0
 openpyxl>=3.1.0

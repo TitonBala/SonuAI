@@ -159,10 +159,12 @@ class MasterUpgradesV180Test(unittest.TestCase):
     def test_youtube_player_audio_guarantee_and_exact_title_parser(self):
         from actions import youtube_video as ytv
 
-        # 1. _YT_AD_SHIELD_JS must NOT mute on hidden .ytp-ad-player-overlay placeholders
-        self.assertNotIn('document.querySelector(".ytp-ad-player-overlay', ytv._YT_AD_SHIELD_JS)
-        self.assertIn("player.unMute()", ytv._YT_AD_SHIELD_JS)
-        self.assertIn("if (v.muted) { v.muted = false; }", ytv._YT_AD_SHIELD_JS)
+        # 1. Audio guarantee (native page): onReady applies the saved volume
+        # and un-mutes unless the user explicitly muted — never silent-mute.
+        html = ytv._PURE_IFRAME_PAGE_HTML
+        self.assertIn("applyAudioState()", html)
+        self.assertIn('ytCmd("setVolume", [curVol])', html)
+        self.assertIn('"unMute"', html)
 
         # 2. _resolve_search must ignore "Search filters" UI header and return real videoRenderer title
         fake_yt_html = (
@@ -176,19 +178,12 @@ class MasterUpgradesV180Test(unittest.TestCase):
         self.assertEqual(vid, "dQw4w9WgXcQ")
         self.assertEqual(title, "Arijit Singh - Kesariya Official Audio")
 
-        # 3. _cdp_find_all_player_ws must attach to BOTH top page AND cross-origin youtube.com/embed OOPiF
-        fake_cdp_targets = json.dumps([
-            {"type": "page", "url": "http://127.0.0.1:51234/player?v=dQw4w9WgXcQ", "webSocketDebuggerUrl": "ws://127.0.0.1:51234/devtools/page/TOP"},
-            {"type": "iframe", "url": "https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", "webSocketDebuggerUrl": "ws://127.0.0.1:51234/devtools/page/EMBED"},
-        ]).encode("utf-8")
-        ctx_mock = mock.MagicMock()
-        ctx_mock.__enter__.return_value.read.return_value = fake_cdp_targets
-        with mock.patch("urllib.request.urlopen", return_value=ctx_mock):
-            targets = ytv._cdp_find_all_player_ws(51234)
-        self.assertEqual(targets, [
-            "ws://127.0.0.1:51234/devtools/page/TOP",
-            "ws://127.0.0.1:51234/devtools/page/EMBED",
-        ])
+        # 3. Native transport replaces CDP: agent commands go through the
+        # native window's evaluate_js into window.sonuPlayer / sonuLoad.
+        self.assertFalse(hasattr(ytv, "_cdp_find_all_player_ws"))
+        self.assertTrue(hasattr(ytv, "_native_switch_track"))
+        self.assertIn("window.sonuLoad", html)
+        self.assertIn("window.sonuPlayer", html)
 
     def test_dedicated_connected_apps_background_routing_and_safety_gate(self):
         import connected_apps as ca

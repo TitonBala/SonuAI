@@ -66,15 +66,17 @@ class TestSessionStability(unittest.TestCase):
                          "status pill must never say OFFLINE")
         self.assertIn('pill_txt, pill_col = "RECONNECTING"', src)
 
-    def test_youtube_uses_dedicated_profile(self):
-        """Song playback must launch its OWN browser instance/profile."""
-        from actions.youtube_video import _dedicated_profile_args
-        args = _dedicated_profile_args(
-            "C:\\Program Files (x86)\\Microsoft\\Edge\\msedge.exe")
-        self.assertTrue(any("--user-data-dir=" in a for a in args),
-                        f"no dedicated profile in {args}")
-        fargs = _dedicated_profile_args("/usr/bin/firefox")
-        self.assertIn("-profile", fargs)
+    def test_youtube_uses_native_window(self):
+        """Song playback opens Sonu's OWN native window — never a system
+        browser (user directive 2026-12-31: every agent app is its own app)."""
+        import actions.youtube_video as yv
+
+        src = pathlib.Path(yv.__file__).read_text(encoding="utf-8")
+        self.assertIn("get_native_window().show(", src)
+        self.assertNotIn("--user-data-dir=", src)
+        self.assertNotIn("--app=", src)
+        self.assertFalse(hasattr(yv, "_dedicated_profile_args"))
+        self.assertFalse(hasattr(yv, "_find_player_exe"))
 
     def test_browser_tool_declares_routing(self):
         """Schema must expose browser_name + forbid songs in browser tool."""

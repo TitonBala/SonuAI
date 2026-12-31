@@ -4056,6 +4056,15 @@ class SonuAIUI:
             highlightthickness=1, highlightbackground=chat_border,
         )
         self._agent_chip.pack(side="left", padx=(0, 6))
+        self._vision_chip = tk.Button(
+            chips, text="👁 Vision: Off", compound="left",
+            command=self._cycle_vision_chip,
+            bg=col["input"], fg=col["dim"], relief="flat", borderwidth=0,
+            cursor="hand2", font=("Segoe UI", 8, "bold"), padx=9, pady=4,
+            activebackground=col["mid"], activeforeground=col["text"],
+            highlightthickness=1, highlightbackground=chat_border,
+        )
+        self._vision_chip.pack(side="left", padx=(0, 6))
         self._new_chat_button = tk.Button(
             chips, text=" New Chat", image=self._chat_ui_icons.get("plus"), compound="left",
             command=self._on_new_chat,
@@ -4270,6 +4279,38 @@ class SonuAIUI:
             mobile_state = "Mobile linked" if mobile_ready else "Mobile not linked"
             detail = f"{mic_state} · {mobile_state}"
 
+        # 👁 Vision chip state + consent hint in the status detail line.
+        _vsrc = "off"
+        try:
+            import user_profile as _up_v
+
+            _vsrc = str(_up_v.get_profile().get("vision_live_source") or "off").strip().lower()
+        except Exception:
+            _vsrc = "off"
+        if _vsrc not in ("screen", "camera"):
+            _vsrc = "off"
+        try:
+            _vchip = getattr(self, "_vision_chip", None)
+            if _vchip is not None:
+                _von = _vsrc != "off"
+                _vchip.configure(
+                    text=f"👁 Vision: {_vsrc.title() if _von else 'Off'}",
+                    fg=self.col["acc2"] if _von else self.col["dim"],
+                )
+        except Exception:
+            pass
+        if agent_on and _vsrc != "off":
+            try:
+                from core.privacy import is_enabled as _pen
+
+                _need = "screen" if _vsrc == "screen" else "camera"
+                if not (_pen(_need) and _pen("cloud_vision")):
+                    detail = (
+                        f"{detail} · 👁 {_vsrc} blocked — enable {_need} + cloud vision in Settings"
+                    )
+            except Exception:
+                pass
+
         try:
             if label is not None:
                 label.configure(text=text, fg=color)
@@ -4337,6 +4378,35 @@ class SonuAIUI:
             self.on_agent_control("off")
         else:
             self.on_agent_control("on")
+
+    def _cycle_vision_chip(self):
+        """👁 Vision chip: cycle the live feed Off -> Screen -> Camera."""
+        try:
+            from core.vision.source_selection import next_live_source
+            import user_profile as _up
+
+            cur = str(_up.get_profile().get("vision_live_source") or "off").strip().lower()
+            nxt = next_live_source(cur)
+            _up.save_profile({"vision_live_source": nxt})
+            if nxt == "off":
+                self.write_log("SYS: 👁 Live vision feed OFF.")
+            else:
+                hint = ""
+                try:
+                    from core.privacy import is_enabled as _pen
+
+                    need = "screen" if nxt == "screen" else "camera"
+                    if not (_pen(need) and _pen("cloud_vision")):
+                        hint = (
+                            f" (blocked until {need} + cloud vision are ON "
+                            "in Settings → Privacy)"
+                        )
+                except Exception:
+                    pass
+                self.write_log(f"SYS: 👁 Live vision feed ON: {nxt}{hint}.")
+        except Exception:
+            pass
+        self._refresh_chat_status()
 
     def _build_topbar_controls(self):
         """Rose top-right controls: language <select> + Settings gear."""
@@ -9226,17 +9296,27 @@ class SonuAIUI:
 
     # ── PC actions feed (separate from conversation, 2026-12-30) ──────────
     _ACTION_EMOJI_PREFIXES = (
-        "\u25b6", "\u25b6\ufe0f", "\u2713", "\u2714", "\U0001f50c", "\U0001f6d1",
-        "\U0001f4e5", "\u23f3", "\U0001f50a", "\U0001f4f7", "\U0001f5a5\ufe0f",
-        "\U0001f310", "\U0001f50d", "\u26a1", "\U0001f680", "\U0001f4c2",
-        "\U0001f4f1", "\U0001f4bb", "\U0001f3b5", "\u25cf",
+        "\u25b6", "\u2713", "\u2714", "\u2705", "\u274c", "\u26a0", "\u2139",
+        "\U0001f50c", "\U0001f6d1", "\U0001f4e5", "\U0001f4e4", "\u23f3",
+        "\U0001f50a", "\U0001f507", "\U0001f4f7", "\U0001f5a5", "\U0001f5a5\ufe0f",
+        "\U0001f310", "\U0001f50d", "\U0001f50e", "\u26a1", "\U0001f680",
+        "\U0001f4c2", "\U0001f4c4", "\U0001f4cb", "\U0001f4dd", "\U0001f4be",
+        "\U0001f4f1", "\U0001f4bb", "\U0001f3b5", "\U0001f3a7", "\U0001f3a4",
+        "\U0001f3ac", "\U0001f3a5", "\U0001f5bc", "\U0001f4ca", "\U0001f517",
+        "\U0001f527", "\U0001f9f9", "\U0001f4e6", "\U0001f504", "\U0001f501",
+        "\u23f9", "\u23f8", "\u23ef", "\u26d4", "\u23ed", "\U0001f40d",
+        "\U0001f3af", "\u25cf", "\U0001f534", "\U0001f7e2",
+        "\U0001f4ac", "\U0001f514", "\u2709", "\U0001f197", "\u2b07", "\u2b06",
     )
 
     @classmethod
     def _is_action_line(cls, s: str) -> bool:
         t = str(s or "").strip()
-        if t.lower().startswith("sys:"):
-            t = t[4:].strip()
+        low = t.lower()
+        for _pfx in ("sys:", "tool:"):
+            if low.startswith(_pfx):
+                t = t[len(_pfx):].strip()
+                break
         return any(t.startswith(p) for p in cls._ACTION_EMOJI_PREFIXES)
 
     def write_action(self, text: str):
@@ -9247,8 +9327,11 @@ class SonuAIUI:
         s = str(raw_text or "").strip()
         if not s:
             return
-        if s.lower().startswith("sys:"):
-            s = s[4:].strip()
+        _slow = s.lower()
+        for _pfx in ("sys:", "tool:"):
+            if _slow.startswith(_pfx):
+                s = s[len(_pfx):].strip()
+                break
         widget = getattr(self, "_action_text", None)
         if widget is None:
             return

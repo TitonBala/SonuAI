@@ -2197,6 +2197,15 @@ class SonuAILive:
         except Exception as _tsup_e:
             print(f"[SONUAI] ⚠️ TaskSupervisor init note: {_tsup_e}")
 
+        # PC-ACTIONS feed bridge: executor/task progress lines go to the
+        # dedicated ⚡ PC ACTIONS section of the UI — never into the chat.
+        try:
+            from agent.executor import set_ui_log_callback as _set_exec_ui_log
+
+            _set_exec_ui_log(self.ui.write_log)
+        except Exception:
+            pass
+
         # v2.5.0: Strict Source-Locked Dual Audio System ("pc" <-> PC Speaker/Headphones ONLY;
         # "mobile" <-> Mobile Speaker/Headphones ONLY — zero cross-device speaker hijacking!)
         self._active_audio_target = "pc"
@@ -5966,6 +5975,27 @@ class SonuAILive:
                 pinned_device = selected_device_id(profile, live_kind)
                 if not pinned_source:
                     continue
+
+                # One clear notice when the feed is pinned but consent blocks
+                # it (otherwise the failure is silent and looks like a bug).
+                if not _allowed(pinned_source, sess):
+                    if getattr(self, "_vision_notice_state", "") != "blocked":
+                        self._vision_notice_state = "blocked"
+                        try:
+                            self.ui.write_log(
+                                f"SYS: 👁 Live vision ({live_kind}) is blocked — turn ON the "
+                                f"{'screen' if live_kind == 'screen' else 'camera'} and "
+                                "cloud-vision permissions in Settings → Privacy."
+                            )
+                        except Exception:
+                            pass
+                    continue
+                if getattr(self, "_vision_notice_state", "") == "blocked":
+                    self._vision_notice_state = "sending"
+                    try:
+                        self.ui.write_log(f"SYS: 👁 Live vision sending {live_kind} frames.")
+                    except Exception:
+                        pass
 
                 frame = None
                 source = pinned_source

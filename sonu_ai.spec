@@ -83,7 +83,7 @@ for _pkg in (
     "google.genai", "google.api_core",
     "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
     "edge_tts", "aiohttp", "imageio_ffmpeg",
-    "playwright", "openwakeword", "mediapipe",
+    "playwright", "openwakeword", "mediapipe", "webview", "clr", "pythonnet", "cffi",
     "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss", "piper_tts",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
@@ -127,7 +127,22 @@ for _example in sorted((ROOT / "config").glob("*.example.json")):
     datas.append((str(_example), "config"))
 
 datas += _data("playwright")     # browser-automation driver
+datas += _data("webview")        # WebView2 managed DLLs + native loaders (native player windows)
+datas += _data("pythonnet")      # Python.Runtime.dll (.NET bridge for pywebview)
+datas += _data("clr")            # clr loader shim assets
 datas += _data("openwakeword")   # wake-word resources
+# Haar cascades for the local face-privacy blur; cv2 hook collection is
+# unreliable across PyInstaller versions, so ship the two XMLs explicitly.
+try:
+    import cv2 as _cv2_spec
+
+    _haar_dir = Path(_cv2_spec.data.haarcascades)
+    for _haar_name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+        _haar_file = _haar_dir / _haar_name
+        if _haar_file.is_file():
+            datas.append((str(_haar_file), "cv2/data"))
+except Exception:
+    pass
 # piper-tts data, pruned hard for the 320 MiB offline-voice budget:
 # drop unused phonemizer bundles (hebrew/tashkeel/lithuanian/train, ~29 MB)
 # and every espeak *_dict except bn/hi/en (~18 MB). Inference never loads them.
@@ -151,6 +166,9 @@ binaries = []
 binaries += _bins("mediapipe")   # mediapipe/tasks/c/libmediapipe.dll (fixes frozen camera load!)
 binaries += _bins("onnxruntime") # DirectML.dll +onnxruntime_providers_shared.dll
 binaries += _bins("imageio_ffmpeg")
+binaries += _bins("webview")     # WebView2 native loader DLLs
+binaries += _bins("pythonnet")
+binaries += _bins("clr")
 
 a = Analysis(
     [str(ROOT / "main.py")],
