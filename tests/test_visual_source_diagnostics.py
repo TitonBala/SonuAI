@@ -9,9 +9,15 @@ import types
 def test_live_visual_feed_defaults_off_when_profile_is_missing_or_malformed():
     import user_profile
 
+    # v2.9.6 (user directive): vision is ALWAYS ON — a missing or
+    # malformed pin defaults to the SCREEN live feed (capture remains
+    # gated by the Privacy consents). Only an explicit saved "off"
+    # (user switched it off in Privacy / by voice) stays off.
     normalized = user_profile._normalize_vision_preferences({})
-    assert normalized["vision_live_source"] == "off"
+    assert normalized["vision_live_source"] == "screen"
     normalized = user_profile._normalize_vision_preferences({"vision_live_source": "unknown"})
+    assert normalized["vision_live_source"] == "screen"
+    normalized = user_profile._normalize_vision_preferences({"vision_live_source": "off"})
     assert normalized["vision_live_source"] == "off"
 
 

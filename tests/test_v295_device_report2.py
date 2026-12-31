@@ -63,13 +63,14 @@ def test_center_greeting_much_smaller():
 def test_chat_pane_and_bubbles_use_right_space():
     ui = _src("ui.py")
     assert "self.CHW = 488" in ui
-    assert ui.count("pane_w * 0.80") == 2
+    assert ui.count("pane_w * 0.96") == 2  # v2.9.6: 0.80 -> 0.96 (<=10px side gap)
 
 
 def test_autofollow_scroll_logic():
     ui = _src("ui.py")
     assert "def _chat_should_follow(self):" in ui
-    assert ui.count("was_bottom = self._chat_should_follow()") == 3
+    # v2.9.6: +1 site in the typing-reveal tick (follows while revealing).
+    assert ui.count("was_bottom = self._chat_should_follow()") == 4
     assert "_chat_user_up_ts" in ui
     body = _slice(ui, "def _chat_scroll_bottom", "def _chat_on_body_configure")
     assert "after_idle" in body
@@ -181,10 +182,15 @@ def test_player_js_sends_tried_list():
 # ── 6. Native windows: stamp-before-show + dark caption ────────────────
 
 def test_windows_created_hidden_stamped_then_shown():
+    # v2.9.6 supersedes the v2.9.5 always-hidden dance: pre-start
+    # win.show() is lost (native form absent) and made player windows
+    # invisible on device. Windows now take their REQUESTED visibility
+    # at creation, and _started() re-shows visible-intent windows.
     nw = _src("core/media/native_window.py")
     body = _slice(nw, "win = webview.create_window(", "entry.win = win")
-    assert "hidden=True" in body
-    assert "win.show()" in nw
+    assert 'hidden=bool(req.get("hidden"))' in body
+    assert "def _started():" in nw
+    assert "_e.win.show()" in nw
     assert "apply_dark_caption_hwnd(int(handle))" in nw
 
 

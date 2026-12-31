@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-__version__ = "2.9.5"
+__version__ = "2.9.6"
 APP_VERSION = __version__  # convenient alias (MCP servers, tools)
 
 _match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", __version__)

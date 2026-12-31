@@ -432,10 +432,15 @@ class VisionDiagnosticsSourceTest(unittest.TestCase):
         self.assertIn("_vision_notice_state", src)
 
     def test_vision_chip_wired(self):
+        # v2.9.6 (user directive): the extra top-bar Vision button/pill
+        # is REMOVED. Vision is always on (screen live feed default in
+        # user_profile); control is by voice + Settings -> Privacy only.
         src = (ROOT / "ui.py").read_text(encoding="utf-8")
-        self.assertIn("👁 Vision:", src)
-        self.assertIn("_cycle_vision_chip", src)
-        self.assertIn("next_live_source", src)
+        self.assertNotIn("_vision_chip = tk.Button", src)
+        self.assertNotIn("_cycle_vision_chip", src)
+        self.assertNotIn("Vision: Off", src)
+        prof = (ROOT / "user_profile.py").read_text(encoding="utf-8")
+        self.assertIn('"vision_live_source": "screen"', prof)
 
     def test_spec_bundles_webview_and_haar(self):
         src = (ROOT / "sonu_ai.spec").read_text(encoding="utf-8")

@@ -99,9 +99,9 @@ def test_short_text_gets_tight_bubble_geometry():
 def test_long_text_wraps_inside_bubble():
     ui, _actions = _bare_ui()
     chars, lines = ui._chat_bubble_geometry("word " * 200, ("Segoe UI", 11), 1000)
-    # v2.9.5: bubble max-width fraction 0.68 -> 0.80 (wider pane use);
-    # ~115 chars at 1000px pane still wraps inside the bubble.
-    assert chars <= 130
+    # v2.9.6: bubble max-width fraction 0.80 -> 0.96 (user: <=10px
+    # empty beside boxes); ~138 chars at 1000px pane wraps inside.
+    assert chars <= 150
     assert lines >= 5
     _c2, lines2 = ui._chat_bubble_geometry("x" * 400, ("Segoe UI", 11), 1000)
     assert lines2 >= 2

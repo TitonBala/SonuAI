@@ -43,6 +43,19 @@ def _format_citations(items: Any, claim_key: str) -> list[str]:
     return rows
 
 
+def _introduction_preserved(original: Any, current: Any) -> bool:
+    """True when the current intro still carries the Charter's original
+    brief verbatim. The runtime appends build tasks / update briefs /
+    reference notes to ``intro`` after Charter preparation (append-only
+    growth keeps the original at the head) — that must not be treated
+    as tampering. Rewriting or truncating the original still fails."""
+    orig = str(original or "").strip()
+    cur = str(current or "").strip()
+    if not orig:
+        return True
+    return cur == orig or cur.startswith(orig)
+
+
 def render_charter_markdown(charter: dict[str, Any]) -> str:
     title = str(charter.get("refined_title") or charter.get("original_title") or "Project Charter")
     sections: list[str] = [
@@ -410,7 +423,7 @@ def set_project_charter_status(
         raise ValueError("Only a current draft Charter can be approved or rejected.")
     if str(charter.get("original_title") or "") != str(project.get("title") or ""):
         raise ValueError("Project title changed after this Charter draft was prepared.")
-    if str(charter.get("original_introduction") or "") != str(project.get("intro") or ""):
+    if not _introduction_preserved(charter.get("original_introduction"), project.get("intro")):
         raise ValueError("Project introduction changed after this Charter draft was prepared.")
     if str(charter.get("original_project_kind") or "auto") != str(project.get("project_kind") or project.get("app_kind") or "auto"):
         raise ValueError("Project deliverable type changed after this Charter draft was prepared.")
@@ -548,7 +561,7 @@ def edit_project_charter_draft(
         raise PermissionError("Only an unapproved draft can be edited.")
     if str(charter.get("original_title") or "") != str(project.get("title") or ""):
         raise ValueError("The project title changed; refresh the Charter instead of editing this stale draft.")
-    if str(charter.get("original_introduction") or "") != str(project.get("intro") or ""):
+    if not _introduction_preserved(charter.get("original_introduction"), project.get("intro")):
         raise ValueError("The project brief changed; refresh the Charter instead of editing this stale draft.")
 
     editable = {
