@@ -113,6 +113,11 @@ class TestRunSurvivesSwitchReload(unittest.TestCase):
 
         live._scheduler_loop = _idle_background_service
         live._monitor_loop = _idle_background_service
+        # _watch_screen submits native screen grabs via asyncio.to_thread;
+        # on a headless CI runner a wedged grab can block an executor
+        # thread forever, and asyncio.run() joins executor threads at
+        # shutdown — the >180s CI hangs. Vision is not under test here.
+        live._watch_screen = _idle_background_service
 
         async def scenario():
             run_task = asyncio.create_task(live.run())

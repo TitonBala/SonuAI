@@ -2036,8 +2036,28 @@ def _block_rms(data: bytes) -> float:
         return 0.0
 
 
+_CAPTURE_IN_FLIGHT = threading.Lock()
+
+
 def _capture_screen_frame() -> bytes | None:
-    """Capture one active-monitor JPEG only after explicit screen opt-in."""
+    """Capture one active-monitor JPEG only after explicit screen opt-in.
+
+    v2.9.9 guard: a native grab can wedge inside a broken/headless
+    display driver. The vision loop submits captures via
+    ``asyncio.to_thread`` — without this in-flight lock, wedged grabs
+    pile up executor threads until shutdown joins them forever
+    (the CI a3-reconnect hangs). One grab at a time; later calls
+    skip cleanly while one is stuck.
+    """
+    if not _CAPTURE_IN_FLIGHT.acquire(blocking=False):
+        return None
+    try:
+        return _capture_screen_frame_inner()
+    finally:
+        _CAPTURE_IN_FLIGHT.release()
+
+
+def _capture_screen_frame_inner() -> bytes | None:
     try:
         from core.privacy import is_enabled
         if not is_enabled("screen"):
