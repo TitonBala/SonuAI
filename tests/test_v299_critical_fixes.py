@@ -387,5 +387,44 @@ class AppIconHardeningTest(unittest.TestCase):
         self.assertIn("_icon_logged", src)
 
 
+class CaptureGuardTest(unittest.TestCase):
+    """A wedged native grab must not pile up executor threads."""
+
+    def test_second_capture_skips_while_first_is_stuck(self):
+        import threading
+
+        import main as mainmod
+
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def _slow_inner():
+            entered.set()
+            gate.wait(10)
+            return b"frame"
+
+        orig = mainmod._capture_screen_frame_inner
+        mainmod._capture_screen_frame_inner = _slow_inner
+        try:
+            result = {}
+
+            def _first():
+                result["v"] = mainmod._capture_screen_frame()
+
+            t = threading.Thread(target=_first, daemon=True)
+            t.start()
+            self.assertTrue(entered.wait(5))
+            # second call must return None immediately, not queue up
+            self.assertIsNone(mainmod._capture_screen_frame())
+            gate.set()
+            t.join(5)
+            self.assertEqual(result.get("v"), b"frame")
+            # after release the guard is free again
+            self.assertEqual(mainmod._capture_screen_frame(), b"frame")
+        finally:
+            gate.set()
+            mainmod._capture_screen_frame_inner = orig
+
+
 if __name__ == "__main__":
     unittest.main()
