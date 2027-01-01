@@ -40,7 +40,7 @@ def test_v250_quiet_mobile_voice_boost_gapless_stream_and_4g_burst_slicing(tmp_p
     import main as main_mod
     from core.mobile.mobile_bridge import SonuMobileBridge
 
-    assert main_mod.APP_VERSION == "2.9.8"
+    assert main_mod.APP_VERSION == "2.9.9"
 
     bridge = SonuMobileBridge(config_path=tmp_path / "mob250.json")
     bridge.register_or_update_device({

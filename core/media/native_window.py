@@ -131,8 +131,17 @@ class NativeWindowManager:
         entry.win = win
         entry.closed.clear()
         entry.hidden = bool(req.get("hidden"))
+        def _on_loaded():
+            entry.ready.set()
+            # v2.9.9: WebView2 navigation can reset the caption/taskbar
+            # icon — re-apply shortly after each load (cheap, idempotent).
+            try:
+                threading.Timer(0.4, _apply_window_icon).start()
+            except Exception:
+                pass
+
         try:
-            win.events.loaded += lambda: entry.ready.set()
+            win.events.loaded += _on_loaded
         except Exception:
             entry.ready.set()
         try:
@@ -157,7 +166,20 @@ class NativeWindowManager:
                     apply_icon_to_hwnd, ensure_app_ico, sonuai_ico_path)
 
                 app_key = "youtube" if entry.name == PLAYER_WINDOW else icon_app
-                apply_icon_to_hwnd(int(handle), app_key)
+                _icon_ok = apply_icon_to_hwnd(int(handle), app_key)
+                # v2.9.9: icon failures were silent (bare excepts) — the
+                # "my apps have no icons" report was undiagnosable.
+                # Log once per window name so the log panel shows it.
+                try:
+                    _logged = getattr(self, "_icon_logged", None)
+                    if _logged is None:
+                        _logged = self._icon_logged = set()
+                    if entry.name not in _logged:
+                        _logged.add(entry.name)
+                        print(f"[NativeWindow] icon for {entry.name} -> {app_key}: "
+                              f"{'applied' if _icon_ok else 'FAILED'} (hwnd={int(handle)})")
+                except Exception:
+                    pass
                 try:
                     from core.ui.app_icons import apply_dark_caption_hwnd
                     apply_dark_caption_hwnd(int(handle))
@@ -184,7 +206,7 @@ class NativeWindowManager:
         # is attached, the native handle can appear a beat later, and
         # WinForms can re-assert its own icon after first show. Re-apply
         # a few times — cheap and idempotent.
-        for _delay in (0.25, 0.9, 2.0):
+        for _delay in (0.3, 0.9, 1.8, 3.5, 6.0):
             try:
                 threading.Timer(_delay, _apply_window_icon).start()
             except Exception:

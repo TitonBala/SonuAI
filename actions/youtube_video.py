@@ -96,6 +96,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000000; font-family: "Segoe UI", sans-serif; }
   #yt-iframe { position: fixed; left: 0; right: 0; top: 0; bottom: 52px; width: 100vw; height: calc(100vh - 52px); border: 0; display: block; background: #000000; }
+  #sonu-video { position: fixed; left: 0; right: 0; top: 0; bottom: 52px; width: 100vw; height: calc(100vh - 52px); border: 0; display: none; background: #000000; z-index: 1; }
   #sonu-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: rgba(12, 10, 18, 0.94); border-top: 1px solid rgba(244, 114, 182, 0.35); color: #f8fafc; z-index: 10; }
   #sonu-bar .ttl { font-size: 12px; font-weight: 700; color: #f472b6; letter-spacing: 0.4px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
   #sonu-bar button { background: #2a2438; color: #f8fafc; border: 1px solid rgba(244, 114, 182, 0.4); border-radius: 8px; min-width: 36px; height: 34px; padding: 0 10px; font-size: 15px; cursor: pointer; }
@@ -113,6 +114,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   allowfullscreen
   referrerpolicy="strict-origin-when-cross-origin"
 ></iframe>
+<video id="sonu-video" playsinline preload="auto"></video>
 <div id="sonu-bar">
   <span class="ttl" id="sonu-title">SONU&nbsp;AI</span>
   <button id="btn-play" title="Play / Pause">▶</button>
@@ -126,6 +128,8 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
 <script>
 (() => {
   const frame = document.getElementById("yt-iframe");
+  const videoEl = document.getElementById("sonu-video");
+  let playMode = "embed";  // "embed" (iframe) | "video" (direct stream)
   const qs = new URLSearchParams(location.search);
   let curVid = qs.get("v") || "";
   let curSeq = parseInt(qs.get("seq") || "0", 10);
@@ -147,6 +151,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     firstDur = 0; adSkipArmed = false; adSkipDone = false;
     gotInfo = false;
     hideFallback();
+    setMode("embed");
     armPlayWatchdog(vid);
     frame.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(vid)
       + "?autoplay=1&controls=1&rel=0&modestbranding=1"
@@ -161,8 +166,57 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   }
 
   function applyAudioState() {
+    if (playMode === "video") {
+      try {
+        videoEl.volume = Math.max(0, Math.min(1, curVol / 100));
+        videoEl.muted = curMuted || curVol <= 0;
+      } catch (_) {}
+      return;
+    }
     ytCmd("setVolume", [curVol]);
     ytCmd(curMuted || curVol <= 0 ? "mute" : "unMute");
+  }
+
+  function setMode(m) {
+    playMode = m;
+    if (m === "video") {
+      try { ytCmd("pauseVideo"); } catch (_) {}
+      frame.style.display = "none";
+      videoEl.style.display = "block";
+    } else {
+      try { videoEl.pause(); } catch (_) {}
+      videoEl.style.display = "none";
+      frame.style.display = "block";
+    }
+  }
+
+  function cmdPlay() {
+    if (playMode === "video") {
+      const p = videoEl.play();
+      if (p && p.catch) p.catch(() => {
+        try { videoEl.muted = true; } catch (_) {}
+        const p2 = videoEl.play();
+        if (p2 && p2.catch) p2.catch(() => {});
+      });
+    } else {
+      ytCmd("playVideo");
+    }
+  }
+
+  function cmdPause() {
+    if (playMode === "video") {
+      try { videoEl.pause(); } catch (_) {}
+    } else {
+      ytCmd("pauseVideo");
+    }
+  }
+
+  function cmdSeek(t) {
+    if (playMode === "video") {
+      try { videoEl.currentTime = Number(t) || 0; } catch (_) {}
+    } else {
+      ytCmd("seekTo", [Number(t) || 0, true]);
+    }
   }
 
   function hideFallback() {
@@ -188,7 +242,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     ov.style.cssText = "position:fixed;left:0;right:0;top:0;bottom:52px;z-index:9;background:#000;";
     document.body.appendChild(ov);
     const bp = document.getElementById("sonu-fb-play");
-    if (bp) bp.addEventListener("click", () => { ytCmd("playVideo"); ytCmd("unMute"); });
+    if (bp) bp.addEventListener("click", () => { curMuted = false; cmdPlay(); applyAudioState(); });
     const br = document.getElementById("sonu-fb-retry");
     if (br) br.addEventListener("click", () => { hideFallback(); loadIframe(vid); });
   }
@@ -208,7 +262,12 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
         if (token !== loadToken || lastState === 1 || lastState === 0) { clearInterval(retry); return; }
         if (++tries > 8) {
           clearInterval(retry);
-          if (!gotInfo && lastState === -1) showFallbackOverlay(vid);
+          if (!gotInfo && lastState === -1 && playMode === "embed") {
+            // The embed never reported anything (blocked/slow/policy):
+            // fall back to the direct stream of the SAME video before
+            // ever showing a dead-end overlay.
+            tryStream(vid).then((ok) => { if (!ok) showFallbackOverlay(vid); });
+          }
           return;
         }
         ytCmd("playVideo"); ytCmd("unMute");
@@ -233,19 +292,75 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   }
 
   async function handleTrackEnded() {
-    if (adSkipArmed) { adSkipArmed = false; return; }  // an ad ending is not the track ending
+    if (playMode === "embed" && adSkipArmed) { adSkipArmed = false; return; }  // an ad ending is not the track ending
     if (endedSent) return;
     endedSent = true;
-    try { ytCmd("stopVideo"); } catch (_) {}
-    frame.src = "about:blank";
+    try { if (playMode === "video") { videoEl.pause(); } else { ytCmd("stopVideo"); } } catch (_) {}
+    if (playMode === "embed") frame.src = "about:blank";
     document.body.innerHTML = "<div style='display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#07080d;color:#f8fafc;font-family:Segoe UI,sans-serif;gap:10px;'><div style='font-size:20px;font-weight:700;'>✓ Playback Completed</div><div style='font-size:13px;color:#94a3b8;'>Single-Track Mode — Stopped cleanly (No Auto-Next)</div></div>";
     try { await fetch("/ended", { method: "POST" }); } catch (_) {}
     setTimeout(() => { window.close(); }, 900);
   }
 
+  function armVideoWatchdog(vid) {
+    const token = ++loadToken;
+    setTimeout(() => {
+      if (token !== loadToken || vid !== curVid || playMode !== "video") return;
+      if (lastState !== 1 && videoEl.readyState < 2) showFallbackOverlay(vid);
+    }, 8000);
+  }
+
+  // Direct-stream playback for embedding-blocked videos: ask the
+  // local server for a playable URL (yt-dlp), then play it in the
+  // <video> element with the same Sonu control bar driving it.
+  async function tryStream(vid) {
+    if (!vid) return false;
+    try {
+      const r = await fetch("/stream_info?vid=" + encodeURIComponent(vid), { cache: "no-store" });
+      if (!r.ok) return false;
+      const st = await r.json();
+      let src = "";
+      if (st.mode === "file" && st.url) src = st.url;
+      else if (st.mode === "proxy") src = "/stream_proxy?vid=" + encodeURIComponent(vid);
+      if (!src) return false;
+      setMode("video");
+      try { videoEl.removeAttribute("src"); videoEl.load(); } catch (_) {}
+      videoEl.src = src;
+      applyAudioState();
+      armVideoWatchdog(vid);
+      cmdPlay();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  videoEl.addEventListener("loadedmetadata", () => {
+    if (videoEl.duration && isFinite(videoEl.duration)) {
+      durTime = videoEl.duration;
+      if (!firstDur) firstDur = durTime;
+    }
+    gotInfo = true;
+    hideFallback();
+    paint();
+  });
+  videoEl.addEventListener("timeupdate", () => {
+    curTime = videoEl.currentTime || 0;
+    if (videoEl.duration && isFinite(videoEl.duration)) durTime = videoEl.duration;
+    paint();
+  });
+  videoEl.addEventListener("play", () => { lastState = 1; paint(); });
+  videoEl.addEventListener("playing", () => { lastState = 1; gotInfo = true; hideFallback(); paint(); });
+  videoEl.addEventListener("pause", () => { if (lastState === 1) lastState = 2; paint(); });
+  videoEl.addEventListener("ended", () => { lastState = 0; handleTrackEnded(); });
+
   async function handleEmbedBlocked(vid) {
     if (triedVids.has(vid)) { showBlockedOverlay(vid); return; }
     triedVids.add(vid);
+    // v2.9.9: before hunting for another upload, play THIS video via
+    // its direct stream (owners who block embedding still allow
+    // plain playback) — inside Sonu's own window, same controls.
+    if (await tryStream(vid)) return;
     try {
       const r = await fetch("/embed_blocked?vid=" + encodeURIComponent(vid)
         + "&tried=" + encodeURIComponent([...triedVids].join(",")), { cache: "no-store" });
@@ -277,12 +392,12 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   }
 
   window.sonuPlayer = {
-    play: () => ytCmd("playVideo"),
-    pause: () => ytCmd("pauseVideo"),
-    seekTo: (s) => ytCmd("seekTo", [Number(s) || 0, true]),
-    setVolume: (v) => { curVol = Math.max(0, Math.min(100, Math.round(Number(v) || 0))); ytCmd("setVolume", [curVol]); paint(); },
-    mute: () => { curMuted = true; ytCmd("mute"); paint(); },
-    unMute: () => { curMuted = false; ytCmd("unMute"); paint(); },
+    play: () => cmdPlay(),
+    pause: () => cmdPause(),
+    seekTo: (s) => cmdSeek(Number(s) || 0),
+    setVolume: (v) => { curVol = Math.max(0, Math.min(100, Math.round(Number(v) || 0))); applyAudioState(); paint(); },
+    mute: () => { curMuted = true; applyAudioState(); paint(); },
+    unMute: () => { curMuted = false; applyAudioState(); paint(); },
     loadVideoById: (id) => loadIframe(id),
     getPlayerState: () => lastState,
     getCurrentTime: () => curTime,
@@ -296,7 +411,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     try { msg = JSON.parse(ev.data); } catch (_) { return; }
     if (msg.event === "onReady") {
       applyAudioState();
-      if (!curPaused) ytCmd("playVideo");
+      if (!curPaused) cmdPlay();
     } else if (msg.infoDelivery && msg.info) {
       gotInfo = true;
       hideFallback();
@@ -336,7 +451,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
 
   document.addEventListener("pointerdown", () => {
     if (!curPaused && lastState !== 1 && lastState !== 0) {
-      ytCmd("playVideo"); ytCmd("unMute");
+      curMuted = false; cmdPlay(); applyAudioState();
     }
   });
 
@@ -351,11 +466,11 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   });
 
   $("btn-play").addEventListener("click", () => {
-    if (lastState === 1) { ytCmd("pauseVideo"); } else { ytCmd("playVideo"); ytCmd("unMute"); }
+    if (lastState === 1) { cmdPause(); } else { curMuted = false; cmdPlay(); applyAudioState(); }
   });
   $("btn-mute").addEventListener("click", () => {
     curMuted = !curMuted;
-    ytCmd(curMuted ? "mute" : "unMute");
+    applyAudioState();
     paint();
   });
   $("btn-fs").addEventListener("click", () => {
@@ -372,13 +487,13 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   seekEl.addEventListener("input", () => { seeking = true; });
   seekEl.addEventListener("change", () => {
     const v = Number(seekEl.value) / 1000;
-    if (durTime > 0) ytCmd("seekTo", [v * durTime, true]);
+    if (durTime > 0) cmdSeek(v * durTime);
     seeking = false;
   });
   $("vol").addEventListener("input", (e) => {
     curVol = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
-    ytCmd("setVolume", [curVol]);
-    if (curVol > 0 && curMuted) { curMuted = false; ytCmd("unMute"); }
+    if (curVol > 0 && curMuted) curMuted = false;
+    applyAudioState();
     paint();
   });
 
@@ -388,17 +503,17 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
       const k = (e.key || "").toLowerCase();
       if (k === " " || k === "k") {
         e.preventDefault();
-        if (lastState === 1) ytCmd("pauseVideo"); else { ytCmd("playVideo"); ytCmd("unMute"); }
+        if (lastState === 1) cmdPause(); else { curMuted = false; cmdPlay(); applyAudioState(); }
       } else if (k === "arrowright") {
-        ytCmd("seekTo", [curTime + 10, true]);
+        cmdSeek(curTime + 10);
       } else if (k === "arrowleft") {
-        ytCmd("seekTo", [Math.max(0, curTime - 10), true]);
+        cmdSeek(Math.max(0, curTime - 10));
       } else if (k === "arrowup") {
-        e.preventDefault(); curVol = Math.min(100, curVol + 10); ytCmd("setVolume", [curVol]); paint();
+        e.preventDefault(); curVol = Math.min(100, curVol + 10); applyAudioState(); paint();
       } else if (k === "arrowdown") {
-        e.preventDefault(); curVol = Math.max(0, curVol - 10); ytCmd("setVolume", [curVol]); paint();
+        e.preventDefault(); curVol = Math.max(0, curVol - 10); applyAudioState(); paint();
       } else if (k === "m") {
-        curMuted = !curMuted; ytCmd(curMuted ? "mute" : "unMute"); paint();
+        curMuted = !curMuted; applyAudioState(); paint();
       } else if (k === "f") {
         $("btn-fs").click();
       }
@@ -416,11 +531,11 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
       try { if (st.title) $("sonu-title").textContent = st.title; } catch (_) {}
       if (typeof st.volume === "number" && st.volume !== curVol) {
         curVol = Math.max(0, Math.min(100, Math.round(st.volume)));
-        ytCmd("setVolume", [curVol]);
+        applyAudioState();
       }
       if (Boolean(st.muted) !== curMuted) {
         curMuted = Boolean(st.muted);
-        ytCmd(curMuted || curVol <= 0 ? "mute" : "unMute");
+        applyAudioState();
       }
       if (st.video_id && (st.video_id !== curVid || st.seq > curSeq)) {
         curSeq = st.seq;
@@ -428,7 +543,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
         loadIframe(st.video_id);
       } else if (Boolean(st.paused) !== curPaused) {
         curPaused = Boolean(st.paused);
-        ytCmd(curPaused ? "pauseVideo" : "playVideo");
+        if (curPaused) cmdPause(); else cmdPlay();
       }
       paint();
     } catch (_) {}
@@ -438,6 +553,185 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+
+# ── Direct-stream playback for embedding-blocked videos (v2.9.9) ──────
+# Owners can disable iframe embedding (embed error 150) — most music-
+# label uploads do exactly that, so an embed-only player can NEVER play
+# them (device report: "YouTube player still plays nothing"). The fix
+# plays the SAME video inside Sonu's own player window via a direct
+# stream URL extracted with yt-dlp: single-file MP4s go straight into
+# the <video> element; split audio/video pairs are merged on the fly
+# by the bundled ffmpeg and piped through /stream_proxy. The window
+# stays Sonu's own pywebview window — never a system browser.
+_STREAM_CACHE: dict[str, tuple[dict, float]] = {}
+_STREAM_CACHE_LOCK = threading.Lock()
+_STREAM_CACHE_TTL = 900.0
+
+
+def _pick_stream_formats(formats) -> dict:
+    """Choose playable stream(s) from yt-dlp format dicts (pure)."""
+    cands = []
+    for f in formats or []:
+        if not isinstance(f, dict):
+            continue
+        url = str(f.get("url") or "")
+        if not url.startswith("http"):
+            continue
+        vcodec = str(f.get("vcodec") or "none").lower()
+        acodec = str(f.get("acodec") or "none").lower()
+        try:
+            height = int(f.get("height") or 0)
+        except Exception:
+            height = 0
+        try:
+            tbr = float(f.get("tbr") or 0)
+        except Exception:
+            tbr = 0.0
+        cands.append({
+            "url": url, "ext": str(f.get("ext") or "").lower(),
+            "height": height, "tbr": tbr,
+            "has_v": vcodec not in ("", "none"),
+            "has_a": acodec not in ("", "none"),
+            "headers": f.get("http_headers") or {},
+        })
+    singles = [c for c in cands if c["has_v"] and c["has_a"]]
+    if singles:
+        def _skey(c):
+            return (0 if c["ext"] == "mp4" else 1,
+                    0 if (720 >= c["height"] > 0) else 1,
+                    -min(c["height"], 1080))
+        best = sorted(singles, key=_skey)[0]
+        return {"mode": "file", "url": best["url"], "headers": best["headers"]}
+    videos = [c for c in cands if c["has_v"] and not c["has_a"]]
+    audios = [c for c in cands if c["has_a"] and not c["has_v"]]
+    if videos and audios:
+        def _vkey(c):
+            return (0 if c["ext"] in ("mp4", "m4v") else 1,
+                    0 if c["height"] <= 1080 else 1, -c["height"])
+        def _akey(c):
+            return (0 if c["ext"] in ("m4a", "mp4") else 1, -c["tbr"])
+        v = sorted(videos, key=_vkey)[0]
+        a = sorted(audios, key=_akey)[0]
+        hdrs = dict(v["headers"] or {})
+        hdrs.update(a["headers"] or {})
+        return {"mode": "proxy", "video_url": v["url"],
+                "audio_url": a["url"], "headers": hdrs}
+    return {"mode": "none"}
+
+
+def _ffmpeg_exe() -> str:
+    try:
+        import imageio_ffmpeg
+
+        p = imageio_ffmpeg.get_ffmpeg_exe()
+        if p and os.path.isfile(p):
+            return p
+    except Exception:
+        pass
+    import shutil
+
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def _headers_arg(headers) -> str:
+    parts = [f"{k}: {v}" for k, v in (headers or {}).items() if v]
+    return "\r\n".join(parts) + ("\r\n" if parts else "")
+
+
+def _proxy_cmd(video_url: str, audio_url: str, headers=None) -> list[str]:
+    """ffmpeg argv: merge the split pair into fragmented MP4 on stdout."""
+    h = _headers_arg(headers)
+    cmd = [_ffmpeg_exe(), "-hide_banner", "-loglevel", "error"]
+    if h:
+        cmd += ["-headers", h]
+    cmd += ["-i", str(video_url)]
+    if h:
+        cmd += ["-headers", h]
+    cmd += ["-i", str(audio_url),
+            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
+            "-f", "mp4", "pipe:1"]
+    return cmd
+
+
+def _extract_streams(video_id: str) -> dict:
+    """Stream URLs for one video via yt-dlp (cached; never raises)."""
+    vid = str(video_id or "").strip()
+    if not vid:
+        return {"mode": "none"}
+    now = time.time()
+    with _STREAM_CACHE_LOCK:
+        hit = _STREAM_CACHE.get(vid)
+        if hit and hit[1] > now:
+            return dict(hit[0])
+    try:
+        import yt_dlp
+    except Exception:
+        return {"mode": "none"}
+    try:
+        opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+                "socket_timeout": 15, "retries": 2, "extract_flat": False}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(_watch_clean_url(vid), download=False)
+        picked = _pick_stream_formats((info or {}).get("formats") or [])
+        if picked.get("mode") == "none" and (info or {}).get("url"):
+            picked = {"mode": "file", "url": str(info["url"]),
+                      "headers": info.get("http_headers") or {}}
+        if picked.get("mode") != "none" and not picked.get("headers"):
+            picked["headers"] = (info or {}).get("http_headers") or {}
+    except Exception:
+        return {"mode": "none"}
+    with _STREAM_CACHE_LOCK:
+        _STREAM_CACHE[vid] = (dict(picked), now + _STREAM_CACHE_TTL)
+    return picked
+
+
+def _serve_stream_proxy(handler, video_id: str) -> None:
+    """Pipe an ffmpeg-merged MP4 for one embedding-blocked video."""
+    info = _extract_streams(video_id)
+    if info.get("mode") != "proxy":
+        try:
+            handler.send_response(409)
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+        except Exception:
+            pass
+        return
+    cmd = _proxy_cmd(info.get("video_url", ""), info.get("audio_url", ""),
+                     info.get("headers"))
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+    except Exception:
+        try:
+            handler.send_response(502)
+            handler.end_headers()
+        except Exception:
+            pass
+        return
+    try:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "video/mp4")
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        if proc.stdout is not None:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                handler.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass
+    except Exception:
+        pass
+    finally:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
 
 
 def _ensure_iframe_server() -> int:
@@ -496,6 +790,20 @@ def _ensure_iframe_server() -> int:
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
+                    return
+                if parsed.path == "/stream_info":
+                    _vid = (parse_qs(parsed.query).get("vid") or [""])[0]
+                    payload = json.dumps(_extract_streams(_vid)).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if parsed.path == "/stream_proxy":
+                    _vid = (parse_qs(parsed.query).get("vid") or [""])[0]
+                    _serve_stream_proxy(self, _vid)
                     return
                 if parsed.path == "/state":
                     payload = json.dumps({

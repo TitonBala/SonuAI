@@ -64,6 +64,36 @@ def find_voice_asset(*patterns: str) -> Path | None:
     return None
 
 
+def _swara_model_speed(pipeline_speed: float) -> float:
+    """Map the shared pipeline speed (1.0 = natural) onto tiny-swara's
+    own ``speed`` input. Measured on the real bundled model (v2.9.9):
+    the model saturates at 1.5 (≈2.0 Bengali words/s — its natural
+    ceiling) and our old 1.0 mapping dragged at ~1.5 words/s, which
+    reads as slow/robotic. Neutral delivery must land at the ceiling;
+    gentle emotions scale down from there, never below the drag zone.
+    """
+    try:
+        v = float(pipeline_speed or 1.0)
+    except Exception:
+        v = 1.0
+    return min(1.5, max(0.75, v * 1.5))
+
+
+def _swara_safe_semitones(pitch_pct: float) -> float:
+    """Clamp tiny-swara pitch_shift to the measured safe band.
+
+    Real-model sweep (v2.9.9): |shift| > ~0.5 semitone collapses the
+    F0 contour (matched-power std fell 341c → 29c at +1 st = monotone
+    robot voice; −1 st turned chaotic). Emotion must ride speed /
+    volume / pauses on this engine — pitch stays in ±0.45 st.
+    """
+    try:
+        st = _ep.semitones_for_pct(float(pitch_pct or 0.0))
+    except Exception:
+        st = 0.0
+    return min(0.45, max(-0.45, st))
+
+
 def normalize_lang(lang: str) -> str:
     s = str(lang or "").strip().lower()
     if s.startswith(("bn", "ben")):
@@ -368,11 +398,13 @@ class _TinySwaraEngine:
             pieces: list[np.ndarray] = []
             for sent in sentences:
                 # v2.9.7: per-sentence prosody, same shaping as piper.
+                # v2.9.9: speed remapped to the model's measured sweet
+                # spot and pitch clamped to its safe band (see helpers).
                 _pros = _ep.sentence_prosody(sent)
-                sent_speed = min(1.35, max(0.7, speed * float(_pros["speed_mult"])))
-                sent_pitch_shift = _ep.semitones_for_pct(
-                    pitch_pct + float(_pros.get("pitch_add", 0.0))
-                )
+                sent_speed = _swara_model_speed(
+                    speed * float(_pros["speed_mult"]))
+                sent_pitch_shift = _swara_safe_semitones(
+                    pitch_pct + float(_pros.get("pitch_add", 0.0)))
                 silence = np.zeros(
                     int(self.SR * pause_s * float(_pros.get("pause_mult", 1.0))),
                     dtype=np.float32,
@@ -397,7 +429,7 @@ class _TinySwaraEngine:
                         np.asarray([sent_pitch_shift], dtype=np.float32)
                     ),
                     "pitch_range": ort.OrtValue.ortvalue_from_numpy(
-                        np.asarray([float(params.get("pitch_range", 1.0) or 1.0)], dtype=np.float32)
+                        np.asarray([0.95], dtype=np.float32)
                     ),
                 }
                 out = self._session.run(None, feeds)
@@ -409,6 +441,10 @@ class _TinySwaraEngine:
                     audio = audio * (0.9 / peak)
                 pieces.append(audio)
                 pieces.append(silence)
+            # Never trail off into a long tail of silence: the per-
+            # sentence pause after the FINAL sentence is dropped.
+            while len(pieces) > 1 and not np.any(pieces[-1]):
+                pieces.pop()
             if not pieces:
                 return None
             full = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
@@ -422,6 +458,21 @@ class _TinySwaraEngine:
 
 class OfflineTTS:
     """Language router over the bundled offline engines. Never raises."""
+
+    def _note_engine(self, lang: str, engine: str) -> None:
+        """Log (once per lang+engine) which bundled voice actually
+        spoke — silent fallbacks made "robotic voice" reports
+        undiagnosable. Cheap, never raises."""
+        try:
+            seen = getattr(self, "_engine_seen", None)
+            if seen is None:
+                seen = self._engine_seen = set()
+            key = (str(lang), str(engine))
+            if key not in seen:
+                seen.add(key)
+                print(f"[OfflineTTS] {lang} voice via {engine}")
+        except Exception:
+            pass
 
     def __init__(self):
         self._piper = {
@@ -512,9 +563,11 @@ class OfflineTTS:
                     bn_pitch = float(_ep.CHARACTER_PITCH_PCT.get(cid, 0.0))
                     res = bn_eng.synthesize(clean, bn_adj, bn_pitch)
                     if res is not None:
+                        self._note_engine("bn", "piper-rasa")
                         return res
                 _sw = self._swara.synthesize(clean, params, cid)
                 if _sw is not None:
+                    self._note_engine("bn", "tiny-swara")
                     return _sw
                 # Last resort (v2.9.5): never silent while ANY mouth is
                 # bundled — fall back hi → en so EN/HI/BN offline speech

@@ -132,7 +132,9 @@ def test_ci_builds_real_tinyasr_dll_and_verifies_assets():
     assert "hi_IN-priyamvada" in wf
     assert "en_US-amy" in wf
     assert "bn_IN-rasa_female" in wf
-    assert "quantize_dynamic" in wf
+    # v2.9.9: bn piper ships FP32 (int8 sounded harsh/robotic on device).
+    assert "quantize_dynamic" not in wf
+    assert "bn_IN-rasa_female-medium.onnx" in wf
 
 
 # ── YouTube embeddability ───────────────────────────────────────────────

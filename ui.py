@@ -3588,7 +3588,7 @@ class SonuAIUI:
     _CALIB_STAGES = (
         ("system", "Detecting display & hardware"),
         ("apps", "Scanning installed applications"),
-        ("files", "Indexing folders & essential files"),
+        ("files", "Indexing your Desktop files"),
         ("saving", "Saving calibration to Sonu's memory"),
     )
 
@@ -3600,7 +3600,7 @@ class SonuAIUI:
             "intro": "আপনার PC calibration শুরু করছি। এটি শুধু একবারই হবে, প্রথম setup-এর সময়।",
             "system": "আপনার screen আর hardware দেখছি।",
             "apps": "এবার installed apps গুলো খুঁজছি।",
-            "files": "এবার জরুরি folders আর files গুলো মিলিয়ে নিচ্ছি।",
+            "files": "এবার আপনার ডেস্কটপের ফাইলগুলো দেখছি।",
             "saving": "সব গোছানো হচ্ছে, Sonu-র memory-তে save করছি।",
             "done": "হয়ে গেছে! calibration সম্পূর্ণ — {apps}টি অ্যাপ, {files}টি ফাইল আর {folders}টি folder চিনে রাখলাম।",
             "error": "দুঃখিত, calibration থেমে গেছে। পরে Sonu-কে recalibrate বললে আবার চালানো যাবে।",
@@ -3609,7 +3609,7 @@ class SonuAIUI:
             "intro": "आपका PC calibration शुरू कर रहा हूँ। यह सिर्फ़ एक बार होगा, पहले setup के समय।",
             "system": "आपकी screen और hardware देख रहा हूँ।",
             "apps": "अब installed apps खोज रहा हूँ।",
-            "files": "अब ज़रूरी folders और files मिला रहा हूँ।",
+            "files": "अब आपके Desktop की files देख रहा हूँ।",
             "saving": "सब सहेजा जा रहा है, Sonu की memory में।",
             "done": "हो गया! calibration पूरा — {apps} apps, {files} files और {folders} folders पहचान लिए।",
             "error": "माफ़ कीजिए, calibration रुक गया। बाद में Sonu से recalibrate कहने पर फिर चल जाएगा।",
@@ -3618,7 +3618,7 @@ class SonuAIUI:
             "intro": "Starting your one-time PC calibration. This happens only once, during first setup.",
             "system": "Checking your screen and hardware.",
             "apps": "Now finding your installed apps.",
-            "files": "Now matching your important folders and files.",
+            "files": "Now indexing the files on your Desktop.",
             "saving": "Saving everything into Sonu's memory.",
             "done": "Done! Calibration complete — {apps} apps, {files} files and {folders} folders learned.",
             "error": "Sorry, calibration stopped. Ask Sonu to recalibrate anytime and it will run again.",
@@ -3830,9 +3830,9 @@ class SonuAIUI:
                  font=("Segoe UI", 15, "bold")).pack(anchor="w")
         intro = tk.Label(
             body,
-            text=("Sonu learns your computer once — screen, installed apps, key folders and "
-                  "files — so it can find and open everything instantly later. The scan runs "
-                  "locally; only names/paths are indexed on this PC."),
+            text=("Sonu learns your computer once — screen, installed apps and the files "
+                  "on your Desktop — so it can find and open everything instantly later. "
+                  "The scan runs locally; only names/paths are indexed on this PC."),
             bg=col["panel"], fg=col["dim"], justify="left", wraplength=520,
             font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 8))
 
@@ -3856,7 +3856,7 @@ class SonuAIUI:
             except Exception:
                 return True
 
-        def _calib_speak(key: str, **kw) -> None:
+        def _calib_speak(key: str, mood: str = "", **kw) -> None:
             try:
                 if not _calib_guidance_on():
                     return
@@ -3885,8 +3885,12 @@ class SonuAIUI:
                         except Exception:
                             pass
                         if _vm is not None:
+                            # Warm greeting/completion, calm narration
+                            # for the working stages (v2.9.9).
+                            _mood = mood or ("happy" if key in ("intro", "done")
+                                             else "calm")
                             _vm.speak(_text, _calib_lang(),
-                                      character_id=_cid, mood="calm")
+                                      character_id=_cid, mood=_mood)
                     except Exception:
                         pass
 
@@ -4603,7 +4607,7 @@ class SonuAIUI:
         try:
             import user_profile as _up_v
 
-            _vsrc = str(_up_v.get_profile().get("vision_live_source") or "off").strip().lower()
+            _vsrc = str(_up_v.get_profile().get("vision_live_source") or "screen").strip().lower()
         except Exception:
             _vsrc = "off"
         if _vsrc not in ("screen", "camera"):

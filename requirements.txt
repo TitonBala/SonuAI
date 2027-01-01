@@ -34,6 +34,7 @@ openpyxl>=3.1.0
 pypdf>=5.0.0
 reportlab>=4.4.0
 youtube-transcript-api>=0.6.0
+yt-dlp>=2024.10.0  # direct-stream extraction so Sonu's native player can play embedding-blocked videos
 
 # Google OAuth Integrations
 google-auth-oauthlib>=1.2.0

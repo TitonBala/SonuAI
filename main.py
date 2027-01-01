@@ -4080,7 +4080,7 @@ class SonuAILive:
                 selected_source,
             )
             profile = up.get_profile()
-            kind = str(profile.get("vision_live_source") or "off").strip().lower()
+            kind = str(profile.get("vision_live_source") or "screen").strip().lower()
             if kind not in {"screen", "camera"}:
                 return ""
             source = selected_source(profile, kind)
@@ -6278,7 +6278,8 @@ class SonuAILive:
                 if (time.monotonic() - getattr(self, "_last_user_voice_ts", 0.0)) < 0.5:
                     continue
                 out_q = getattr(self, "out_queue", None)
-                if out_q is not None:
+                # v2.9.9: >20s since last SENT frame → capture anyway.
+                if out_q is not None and (time.monotonic() - float(getattr(self, "_last_frame_sent_ts", 0.0) or 0.0)) < 20.0:
                     try:
                         if out_q.qsize() > 8:
                             continue
@@ -6287,10 +6288,19 @@ class SonuAILive:
                             continue
 
                 profile = up.get_profile()
-                live_kind = str(profile.get("vision_live_source") or "off").strip().lower()
-                if live_kind == "off":
-                    continue
+                live_kind = str(profile.get("vision_live_source") or "screen").strip().lower()
                 if live_kind not in {"screen", "camera"}:
+                    # v2.9.9: a dead feed must NEVER be silent again
+                    # (the old bare `continue` hid exactly this).
+                    if getattr(self, "_vision_notice_state", "") != "off":
+                        self._vision_notice_state = "off"
+                        try:
+                            self.ui.write_log(
+                                "SYS: 👁 Live vision is OFF (source pin) — Sonu cannot see your screen. "
+                                "Say 'turn vision on' or check Settings → Privacy."
+                            )
+                        except Exception:
+                            pass
                     continue
                 pinned_source = selected_source(profile, live_kind)
                 pinned_device = selected_device_id(profile, live_kind)
@@ -6469,6 +6479,7 @@ class SonuAILive:
                         timeout=FRAME_TIMEOUT_S,
                     )
                 _HEALTH.inc("screen_frames_sent")
+                self._last_frame_sent_ts = time.monotonic()
                 if getattr(self, "_vision_notice_state", "") not in ("", "sending"):
                     self._vision_notice_state = "sending"
                     try:

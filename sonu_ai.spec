@@ -88,7 +88,7 @@ for _pkg in (
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
     "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf", "reportlab",
-    "youtube_transcript_api", "pytesseract",
+    "youtube_transcript_api", "yt_dlp", "pytesseract",
 ):
     hiddenimports += _subs(_pkg)
 
@@ -161,6 +161,7 @@ datas += _data("docx")           # python-docx default.docx OOXML template for f
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE
 datas += _data("reportlab")       # lazy local PDF rendering resources
 datas += _data("imageio_ffmpeg") # Bundled standalone FFmpeg binary for guaranteed video+audio muxing
+datas += _data("yt_dlp")       # stream extraction data files (native player direct-stream playback)
 
 binaries = []
 binaries += _bins("mediapipe")   # mediapipe/tasks/c/libmediapipe.dll (fixes frozen camera load!)

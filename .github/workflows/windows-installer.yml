@@ -89,37 +89,12 @@ jobs:
             } else { $failed += "en-piper-extract"; Write-Warning "ASSET-FAIL en-piper-extract: no .onnx inside tar" }
           }
           # Bengali mouth: piper bn_IN rasa_female (natural female voice).
-          # HF ships fp32 only — quantize to int8 here (onnxruntime is in
-          # requirements); fp32 is staged untouched if quantization fails.
-          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx" "$env:RUNNER_TEMP\bn-rasa-fp32.onnx" "bn-piper-onnx"
-          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx.json" "$env:RUNNER_TEMP\bn-rasa.json" "bn-piper-json"
-          if (Test-Path "$env:RUNNER_TEMP\bn-rasa-fp32.onnx") {
-            $bnStocked = $false
-            # quantize_dynamic needs the `onnx` package (not in
-            # requirements) — install it in CI or quantization silently
-            # fails and the 63 MB fp32 voice gets staged instead.
-            python -m pip install -q onnx
-            foreach ($qType in @("QUInt8", "QInt8")) {
-              try {
-                python -c "from onnxruntime.quantization import quantize_dynamic, QuantType; quantize_dynamic(r'$env:RUNNER_TEMP\bn-rasa-fp32.onnx', r'assets\voice\bn_IN-rasa_female-medium-int8.onnx', weight_type=getattr(QuantType, '$qType'))"
-                if ($LASTEXITCODE -ne 0) { throw "quantize exit $LASTEXITCODE" }
-                $qFile = Get-Item "assets\voice\bn_IN-rasa_female-medium-int8.onnx" -ErrorAction Stop
-                if ($qFile.Length -gt 40MB) { throw "quantized bn voice still $($qFile.Length) bytes (expected shrink)" }
-                if (Test-Path "$env:RUNNER_TEMP\bn-rasa.json") { Copy-Item "$env:RUNNER_TEMP\bn-rasa.json" "assets\voice\bn_IN-rasa_female-medium-int8.onnx.json" -Force }
-                Write-Host "ASSET-OK bn-piper-int8 ($qType, $([math]::Round($qFile.Length/1MB,1)) MB)"
-                $bnStocked = $true
-                break
-              } catch {
-                Write-Warning "bn piper quantization ($qType) failed: $($_.Exception.Message)"
-                Remove-Item "assets\voice\bn_IN-rasa_female-medium-int8.onnx" -ErrorAction SilentlyContinue
-              }
-            }
-            if (-not $bnStocked) {
-              Write-Warning "bn piper int8 quantization failed entirely; staging fp32 voice instead"
-              Copy-Item "$env:RUNNER_TEMP\bn-rasa-fp32.onnx" "assets\voice\bn_IN-rasa_female-medium.onnx" -Force
-              if (Test-Path "$env:RUNNER_TEMP\bn-rasa.json") { Copy-Item "$env:RUNNER_TEMP\bn-rasa.json" "assets\voice\bn_IN-rasa_female-medium.onnx.json" -Force }
-            }
-          }
+          # v2.9.9: ship the FP32 voice as-is. The old step dynamically
+          # quantized it to int8 — VITS int8 voices come out harsh/buzzy
+          # (part of the device "robotic voice" report), and the 63 MB
+          # is worth correct sound on the always-on localized mouth.
+          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx" "assets\voice\bn_IN-rasa_female-medium.onnx" "bn-piper-onnx"
+          Get-Asset "https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_IN/rasa_female/medium/bn_IN-rasa_female-medium.onnx.json" "assets\voice\bn_IN-rasa_female-medium.onnx.json" "bn-piper-json"
           # Bengali mouth: tiny-swara INT8 ONNX (Apache-2.0, BF/BM voices)
           Get-Asset "https://raw.githubusercontent.com/Xeven777/tiny-swara-gh/main/onnx/tiny-swara-int8.onnx" "assets\voice\tiny-swara-int8.onnx" "tiny-swara-bn"
           # Bengali ear: tinyasr bn model (Apache-2.0) - gunzip .tzf.gz to .tzf
@@ -134,13 +109,12 @@ jobs:
           # Silero VAD required by the tinyasr loader (repo default branch is master)
           Get-Asset "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx" "assets\voice\silero_vad.onnx" "silero-vad"
           Get-ChildItem assets\voice | ForEach-Object { Write-Host "voice asset: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
-          # When the natural piper Bengali voice is stocked, the tiny-swara
-          # fallback model is redundant weight — drop it to keep the
-          # installer lean (code falls back only if bn piper is absent).
-          if (((Test-Path "assets\voice\bn_IN-rasa_female-medium-int8.onnx") -or (Test-Path "assets\voice\bn_IN-rasa_female-medium.onnx")) -and (Test-Path "assets\voice\tiny-swara-int8.onnx")) {
-            Remove-Item "assets\voice\tiny-swara-int8.onnx" -Force
-            Write-Host "ASSET-SKIP tiny-swara (superseded by bn piper voice)"
-          }
+          # v2.9.9: ALWAYS ship tiny-swara alongside the piper voice.
+          # Dropping it whenever the piper asset existed meant a piper
+          # load/synth failure on device fell through to the HINDI voice
+          # reading Bengali text — the worst-sounding failure mode.
+          # (bn fallback order in code: piper rasa -> tiny-swara -> hi.)
+          Write-Host "voice assets kept: piper bn + tiny-swara fallback"
           $mouth = (Test-Path "assets\voice\hi_IN-priyamvada-medium.onnx") -or (Test-Path "assets\voice\bn_IN-rasa_female-medium-int8.onnx") -or (Test-Path "assets\voice\bn_IN-rasa_female-medium.onnx") -or (Test-Path "assets\voice\tiny-swara-int8.onnx")
           if (-not $mouth) { throw "All offline mouth assets failed: $($failed -join ', ')" }
           if ($failed.Count -gt 0) { Write-Warning "Some voice assets missing (offline engine degrades gracefully): $($failed -join ', ')" }
@@ -272,16 +246,18 @@ jobs:
           $installer = "installer\SonuAI-Setup-$version.exe"
           $bytes = (Get-Item $installer).Length
           $mib = [math]::Round($bytes/1MB,1)
-          # v2.9.5: three natural offline voices (bn/hi/en piper) are a
-          # user-mandated feature. int8-quantized total is ~340 MiB; even
-          # the fp32 Bengali fallback (~371 MiB) must ship rather than
-          # block the release. Caps: 384 MiB target on main, 416 MiB
-          # absolute sanity cap (still catches runaway bloat).
-          Write-Host "Installer size: $bytes bytes ($mib MiB; offline-voice cap <= 384 MiB)"
+          # Three natural offline voices (bn/hi/en piper) are a
+          # user-mandated feature. v2.9.9 ships the bn voice in FP32
+          # (int8 sounded harsh/robotic on device), always keeps the
+          # tiny-swara bn fallback, and bundles yt-dlp so the native
+          # player can stream videos whose owners block embedding.
+          # Caps: 400 MiB target on main, 416 MiB absolute sanity cap
+          # (still catches runaway bloat).
+          Write-Host "Installer size: $bytes bytes ($mib MiB; offline-voice cap <= 400 MiB)"
           if ($bytes -gt 436207616) { throw "Installer exceeds 416 MiB sanity cap: $mib MiB" }
-          if ($bytes -gt 402653184) {
-            if ($env:GITHUB_REF -eq "refs/heads/main") { throw "Installer $mib MiB exceeds 384 MiB offline-voice cap" }
-            Write-Warning "Installer over 384 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
+          if ($bytes -gt 419430400) {
+            if ($env:GITHUB_REF -eq "refs/heads/main") { throw "Installer $mib MiB exceeds 400 MiB offline-voice cap" }
+            Write-Warning "Installer over 400 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
           }
 
       - name: Resolve source version

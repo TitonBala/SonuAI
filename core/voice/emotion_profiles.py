@@ -114,13 +114,28 @@ def pitch_shift_samples(samples, pct: float):
     if n_out <= 0 or n_out == arr.size:
         return arr.astype(np.float32)
     try:
-        # Short crossfade-free FFT resample; zero-pad ends to soften the
-        # periodic-boundary click.
-        spec = np.fft.rfft(arr)
-        out_spec = np.zeros(n_out // 2 + 1, dtype=np.complex128)
+        # FFT resample with reflect-padding on both ends: without it the
+        # periodic boundary clicks at every sentence edge (a real
+        # contributor to the "robotic/buzzy" complaint). The pad is
+        # trimmed back off after resampling so length semantics hold.
+        _pad = min(512, arr.size // 2)
+        arr_p = np.pad(arr, _pad, mode="reflect") if _pad > 0 else arr
+        spec = np.fft.rfft(arr_p)
+        n_out_p = int(round(arr_p.size / ratio))
+        out_spec = np.zeros(n_out_p // 2 + 1, dtype=np.complex128)
         keep = min(spec.size, out_spec.size)
         out_spec[:keep] = spec[:keep]
-        out = np.fft.irfft(out_spec, n=n_out)
+        out = np.fft.irfft(out_spec, n=n_out_p)
+        if _pad > 0:
+            _trim = int(round(_pad / ratio))
+            out = out[_trim:len(out) - _trim] if len(out) > 2 * _trim else out
+        # Exact-length contract (tests + downstream stitching rely on
+        # it): double rounding can drift ±1 sample — fix by edge-pad
+        # or truncate.
+        if len(out) > n_out:
+            out = out[:n_out]
+        elif len(out) < n_out:
+            out = np.pad(out, (0, n_out - len(out)), mode="edge")
         # Normalise away any FFT gain drift on partial-band copies.
         if arr.size:
             in_peak = float(np.max(np.abs(arr))) or 1.0

@@ -147,10 +147,13 @@ def wizard_voice_line(lang: str, step_idx: int) -> str:
     return lines[idx]
 
 
-def speak_wizard_line(text: str, lang: str, character_id: str = "") -> bool:
+def speak_wizard_line(text: str, lang: str, character_id: str = "",
+                      mood: str = "calm") -> bool:
     """Speak one guidance line with the bundled OFFLINE voice on a worker
     thread (never blocks the Tk loop; silent no-op without assets).
-    Works with no network and no API key — first-run safe."""
+    Works with no network and no API key — first-run safe. The welcome
+    line rides a warm "happy" tint (calm everywhere else) so the first
+    voice a new user hears already sounds alive, not flat."""
     line = str(text or "").strip()
     if not line:
         return False
@@ -164,7 +167,7 @@ def speak_wizard_line(text: str, lang: str, character_id: str = "") -> bool:
                 get_offline_voice_manager().speak(
                     line, normalize_lang(lang) or DEFAULT_LANG,
                     character_id=str(character_id or ""),
-                    mood="calm", mode="",
+                    mood=str(mood or "calm"), mode="",
                 )
             except Exception:
                 pass
@@ -448,7 +451,8 @@ def run_wizard() -> dict:
             if state["voice_guidance"]:
                 speak_wizard_line(
                     wizard_voice_line(state["lang"], state["step"]),
-                    state["lang"], state.get("cid") or "")
+                    state["lang"], state.get("cid") or "",
+                    mood="happy" if state["step"] == 0 else "calm")
 
         tk.Checkbutton(
             _vg_row, variable=_vg_var, command=_vg_toggled,
@@ -871,7 +875,7 @@ def run_wizard() -> dict:
             state["_pc_var"] = _pc_var
             tk.Label(
                 body,
-                text="Sonu learns your installed apps and key folders once so it can find and open everything instantly later. Only names/paths are indexed, on this PC only.",
+                text="Sonu learns your installed apps and the files on your Desktop once so it can find and open everything instantly later. Only names/paths are indexed, on this PC only.",
                 bg=F.WIZ_PANEL, fg=F.WIZ_DIM, font=(F.PRIMARY, 9),
                 justify="left", wraplength=720, anchor="w",
             ).pack(fill="x", padx=26, pady=(2, 0))
@@ -951,7 +955,8 @@ def run_wizard() -> dict:
         if state.get("voice_guidance"):
             speak_wizard_line(
                 wizard_voice_line(state["lang"], idx),
-                state["lang"], state.get("cid") or "")
+                state["lang"], state.get("cid") or "",
+                mood="happy" if idx == 0 else "calm")
 
     def on_close():
         if not state["done"]:
