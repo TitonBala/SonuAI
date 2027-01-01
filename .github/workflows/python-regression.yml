@@ -73,4 +73,6 @@ jobs:
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
-        run: timeout 90s python -m pytest -q tests/test_a3_live_reconnect_integration.py::TestRunSurvivesSwitchReload::test_reconnect_after_reload_close_1000
+        run: # 180s (was 90s): the test itself runs in ~6s; the 90s budget died on
+          # cold CI runners (import storms), not on a real hang.
+          timeout 180s python -m pytest -q tests/test_a3_live_reconnect_integration.py::TestRunSurvivesSwitchReload::test_reconnect_after_reload_close_1000
