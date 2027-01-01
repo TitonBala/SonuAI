@@ -526,36 +526,31 @@ def _discover_user_folders(custom_roots: Optional[list[Path]] = None) -> list[tu
         except Exception:
             pass
 
-    # Check OneDrive-redirected folders on Windows first + standard user folders
+    # v2.9.9 (user directive): calibration is FAST and shallow — it
+    # indexes ONLY the files on the Desktop plus the installed-apps
+    # registry scan. The old whole-profile walk (Documents, Downloads,
+    # Pictures, Videos, Music...) burned the full scan budget on real
+    # PCs (slow OneDrive trees, huge Downloads) while finding little
+    # the user actually asked Sonu to open. OneDrive-redirected
+    # Desktops still win over the local one (deduped by real path).
     od_env = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
     if od_env:
-        od = Path(od_env)
-        _try_push("Desktop", od / "Desktop")
-        _try_push("Documents", od / "Documents")
-        _try_push("Pictures", od / "Pictures")
-
+        _try_push("Desktop", Path(od_env) / "Desktop")
     _try_push("Desktop", home / "Desktop")
-    _try_push("Documents", home / "Documents")
-    _try_push("Downloads", home / "Downloads")
-    _try_push("Projects", home / "Projects")
-    _try_push("Work", home / "Work")
-    _try_push("Pictures", home / "Pictures")
-    _try_push("Videos", home / "Videos")
-    _try_push("Music", home / "Music")
     return candidates
 
 
 def _scan_essential_files_and_workspaces(
     custom_roots: Optional[list[Path]] = None,
-    max_depth: int = 3,
+    max_depth: int = 2,
     max_files: int = 550,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
     roots = _discover_user_folders(custom_roots=custom_roots)
     folder_map: dict[str, str] = {lbl: str(p) for lbl, p in roots}
-    # Hard bounds (v2.9.5): a huge Downloads/Documents tree (or a slow
-    # OneDrive sync folder) must never hang the app at launch. The scan
-    # keeps what it found so far and finishes within budget.
-    _scan_deadline = time.monotonic() + 20.0
+    # Hard bounds (v2.9.5, tightened v2.9.9): the Desktop is a shallow
+    # tree, so a few seconds is generous — calibration must feel
+    # instant, never a 20s hang at first launch.
+    _scan_deadline = time.monotonic() + 8.0
     _scan_budget = {"n": 0}
     raw_files: list[dict[str, Any]] = []
     workspaces: list[dict[str, Any]] = []
@@ -567,7 +562,7 @@ def _scan_essential_files_and_workspaces(
             or _CALIBRATION_CANCEL.is_set()
             or not _pc_inventory_enabled()
             or time.monotonic() > _scan_deadline
-            or _scan_budget["n"] > 6000
+            or _scan_budget["n"] > 3000
         ):
             return
         try:
@@ -594,7 +589,7 @@ def _scan_essential_files_and_workspaces(
                 _CALIBRATION_CANCEL.is_set()
                 or not _pc_inventory_enabled()
                 or time.monotonic() > _scan_deadline
-                or _scan_budget["n"] > 6000
+                or _scan_budget["n"] > 3000
             ):
                 return
             nm = entry.name
