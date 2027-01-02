@@ -388,14 +388,41 @@ def _capture_window_png_b64(name: str, clip: dict | None = None) -> str:
         if win is None:
             return ""
         ox, oy = _window_client_origin(win)
+        # v3.0.0 DPI fix: clip coordinates are CSS pixels, but
+        # mss/pyautogui grab PHYSICAL pixels. At 125%/150% display
+        # scaling the unscaled crop landed offset + undersized — the
+        # "broken QR" (cut-off modules). Scale CSS->physical by
+        # (physical client width / CSS client width).
+        _scale = 1.0
+        try:
+            if sys.platform == "win32":
+                import ctypes
+
+                _handle = getattr(getattr(win, "native", None), "Handle", None)
+                _css_w = int(getattr(win, "width", 0) or 0)
+                if _handle and _css_w > 0:
+                    class _R(ctypes.Structure):
+                        _fields_ = [("left", ctypes.c_long),
+                                    ("top", ctypes.c_long),
+                                    ("right", ctypes.c_long),
+                                    ("bottom", ctypes.c_long)]
+
+                    _rect = _R()
+                    if ctypes.windll.user32.GetClientRect(
+                            int(_handle), ctypes.byref(_rect)):
+                        _phys_w = int(_rect.right - _rect.left)
+                        if _phys_w > 0:
+                            _scale = min(3.0, max(0.5, _phys_w / float(_css_w)))
+        except Exception:
+            _scale = 1.0
         if isinstance(clip, dict) and clip:
-            cx = ox + int(float(clip.get("x") or 0))
-            cy = oy + int(float(clip.get("y") or 0))
-            cw = int(float(clip.get("width") or 0))
-            ch = int(float(clip.get("height") or 0))
+            cx = ox + int(float(clip.get("x") or 0) * _scale)
+            cy = oy + int(float(clip.get("y") or 0) * _scale)
+            cw = int(float(clip.get("width") or 0) * _scale)
+            ch = int(float(clip.get("height") or 0) * _scale)
         else:
-            cw = int(getattr(win, "width", 0) or 0)
-            ch = int(getattr(win, "height", 0) or 0)
+            cw = int(int(getattr(win, "width", 0) or 0) * _scale)
+            ch = int(int(getattr(win, "height", 0) or 0) * _scale)
             cx, cy = ox, oy
         if cw <= 0 or ch <= 0:
             return ""
@@ -3479,6 +3506,38 @@ def open_whatsapp_chat(phone_or_query: str, message: str = "") -> dict:
     return open_in_chrome_or_default(url)
 
 
+def _page_canvas_qr_png(eval_js, selectors) -> bytes | None:
+    """Crisp QR PNG straight from the page's <canvas> (v3.0.0).
+
+    Screenshot-cropping a WebView2 window mangles QRs under display
+    DPI scaling; the canvas bitmap itself is exact at any DPI and
+    needs no screen-capture crop geometry at all. Returns None when
+    no suitably large canvas exists (caller falls back to the
+    DPI-scaled screenshot crop).
+    """
+    try:
+        data_url = eval_js(
+            "(() => { const sels = " + json.dumps(list(selectors)) + ";"
+            " for (const sel of sels) {"
+            "  const els = [...document.querySelectorAll(sel)];"
+            "  els.sort((a, b) => ((b.width || 0) * (b.height || 0))"
+            "                    - ((a.width || 0) * (a.height || 0)));"
+            "  const c = els[0];"
+            "  if (c && c.width >= 120 && c.height >= 120) {"
+            "    try { return c.toDataURL('image/png'); }"
+            "    catch (_) { return null; }"
+            "  }"
+            " }"
+            " return null; })()"
+        )
+        if (isinstance(data_url, str)
+                and data_url.startswith("data:image/png;base64,")):
+            return base64.b64decode(data_url.split(",", 1)[1]) or None
+    except Exception:
+        return None
+    return None
+
+
 class WhatsAppQRSession:
     """Streams live WhatsApp Web QR code directly from Sonu's persistent
     native app window (window-crop screenshot) — works 100% inside
@@ -3546,6 +3605,19 @@ class WhatsAppQRSession:
                         self.on_status("✓ WhatsApp Connected & Saved Permanently!")
                         self.on_connected()
                         break
+
+                    # v3.0.0: canvas-direct capture first (DPI-proof);
+                    # the screenshot crop below remains the fallback.
+                    _canvas_png = _page_canvas_qr_png(
+                        cdp.eval_js,
+                        ('canvas[aria-label*="Scan" i]',
+                         'div[data-ref] canvas', 'canvas'))
+                    if _canvas_png:
+                        self.on_qr(_canvas_png)
+                        self.on_status(
+                            "Open WhatsApp on phone → Linked Devices → Link a Device → Scan QR")
+                        time.sleep(2.0)
+                        continue
 
                     clip = cdp.eval_js("""
                     (() => {
@@ -3687,6 +3759,19 @@ class TelegramQRSession:
                       }
                     })()
                     """)
+
+                    # v3.0.0: canvas-direct capture first (DPI-proof);
+                    # SVG QRs fall through to the screenshot crop.
+                    _canvas_png = _page_canvas_qr_png(
+                        cdp.eval_js,
+                        ('.qr-container canvas', '.auth-form canvas',
+                         'canvas'))
+                    if _canvas_png:
+                        self.on_qr(_canvas_png)
+                        self.on_status(
+                            "Open Telegram on phone \u2192 Settings \u2192 Devices \u2192 Link Desktop Device \u2192 Scan QR")
+                        time.sleep(2.0)
+                        continue
 
                     clip = cdp.eval_js("""
                     (() => {

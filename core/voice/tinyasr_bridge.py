@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import threading
+from pathlib import Path
 
 import numpy as np
 
@@ -21,6 +23,7 @@ from .offline_tts import find_voice_asset
 _LOCK = threading.Lock()
 _LIB = None
 _LIB_TRIED = False
+_LIB_ERROR = ""
 _MODELS = None
 _MODELS_KEY: tuple[str, str] | None = None
 
@@ -32,7 +35,7 @@ _LANG_MODELS = {
 
 
 def _load_lib():
-    global _LIB, _LIB_TRIED
+    global _LIB, _LIB_TRIED, _LIB_ERROR
     if _LIB_TRIED:
         return _LIB
     with _LOCK:
@@ -42,7 +45,17 @@ def _load_lib():
         try:
             path = find_voice_asset("tinyasr.dll", "libtinyasr.so", "libtinyasr.dylib")
             if path is None:
+                _LIB_ERROR = "tinyasr library asset not found"
                 return None
+            # v3.0.0: the VC-runtime DLLs (VCRUNTIME140 etc.) are now
+            # bundled NEXT TO tinyasr.dll; without this the loader only
+            # searches system dirs and fails on PCs that lack the VC++
+            # redistributable — the silent "mic hears nothing offline".
+            try:
+                if hasattr(os, "add_dll_directory"):
+                    os.add_dll_directory(str(Path(path).resolve().parent))
+            except Exception:
+                pass
             lib = ctypes.CDLL(str(path))
             lib.tinyasr_load_file.restype = ctypes.c_void_p
             lib.tinyasr_load_file.argtypes = [
@@ -78,7 +91,8 @@ def _load_lib():
             lib.tinyasr_lang.restype = ctypes.c_char_p
             lib.tinyasr_lang.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
             _LIB = lib
-        except Exception:
+        except Exception as _e:
+            _LIB_ERROR = f"{type(_e).__name__}: {_e}"
             _LIB = None
         return _LIB
 
@@ -100,6 +114,24 @@ def available(lang: str = "bn") -> bool:
         return find_voice_asset("silero_vad.onnx") is not None
     except Exception:
         return False
+
+
+def diagnose(lang: str = "bn") -> str:
+    """Human-readable reason the offline ear is/isn't usable (v3.0.0).
+
+    The device report "microphone hears nothing offline" was
+    undiagnosable because every failure path returned silently.
+    """
+    try:
+        if _load_lib() is None:
+            return f"native library unavailable ({_LIB_ERROR or 'not found'})"
+        if _model_path(lang) is None:
+            return f"ASR model for '{lang}' is not bundled"
+        if find_voice_asset("silero_vad.onnx") is None:
+            return "silero_vad.onnx (VAD) is not bundled"
+        return "ready"
+    except Exception as e:  # never raise into callers
+        return f"check failed: {type(e).__name__}: {e}"
 
 
 def _models_for(asr_path, vad_path):

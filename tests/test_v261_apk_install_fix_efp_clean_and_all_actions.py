@@ -70,7 +70,7 @@ def test_v276_capabilities_report_shared_version():
     from core.version import VERSION_CODE, __version__
     import main as sonu_main
 
-    assert sonu_main.APP_VERSION == __version__ == "2.9.9"
+    assert sonu_main.APP_VERSION == __version__ == "3.0.0"
     b = SonuMobileBridge()
     caps = b.get_sonulink_capabilities()
     assert caps["desktop_version"] == __version__

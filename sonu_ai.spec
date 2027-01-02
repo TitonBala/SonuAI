@@ -110,6 +110,15 @@ if (ROOT / "assets" / "voice").exists():
 # Character persona overlays + language lock (wizard / character system)
 if (ROOT / "core" / "persona").exists():
     datas.append((str(ROOT / "core" / "persona"), "core/persona"))
+# v3.0.0 ROOT-CAUSE FIX: tiny-swara reads tiny_swara_vocab.json +
+# tiny_swara_lexicon.json from core/voice/ at runtime, but PyInstaller
+# never collects loose .json files next to .py modules — the frozen
+# engine load ALWAYS failed and bn speech fell through to the Hindi
+# voice (the device "robotic voice" report). Ship them explicitly.
+for _swara_json in ("tiny_swara_vocab.json", "tiny_swara_lexicon.json"):
+    _swara_src = ROOT / "core" / "voice" / _swara_json
+    if _swara_src.exists():
+        datas.append((str(_swara_src), "core/voice"))
 # Character face art (skipped gracefully when absent)
 if (ROOT / "assets" / "faces").exists():
     datas.append((str(ROOT / "assets" / "faces"), "assets/faces"))

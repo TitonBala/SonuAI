@@ -101,8 +101,19 @@ APP_ICON_THEMES: dict[str, dict] = {
 
 
 def _base_dir() -> Path:
+    # v3.0.0 ROOT-CAUSE FIX ("apps have no icons", reported ~5 times):
+    # frozen PyInstaller onedir builds keep their data files under
+    # ``sys._MEIPASS`` (the ``_internal/`` dir next to the exe), NOT
+    # next to the exe itself. The old exe-parent answer meant the
+    # shipped ``assets/app_icons/*.ico`` were NEVER found on device,
+    # so every icon depended on a fragile runtime render+write.
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
+        exe_dir = Path(sys.executable).resolve().parent
+        internal = exe_dir / "_internal"
+        return internal if internal.is_dir() else exe_dir
     return Path(__file__).resolve().parent.parent.parent
 
 
@@ -265,25 +276,71 @@ def _render_app_icon_rgba(app_id: str, size: int = 256):
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def _icon_search_roots() -> list[Path]:
+    """Dirs that may hold shipped/generated app .ico files (v3.0.0)."""
+    roots: list[Path] = []
+    try:
+        roots.append(_base_dir() / "assets" / "app_icons")
+    except Exception:
+        pass
+    try:
+        from core.storage.paths import get_state_dir
+
+        roots.append(get_state_dir("app_icons", create=False))
+    except Exception:
+        pass
+    try:
+        exe_extra = Path(sys.executable).resolve().parent / "assets" / "app_icons"
+        if exe_extra not in roots:
+            roots.append(exe_extra)
+    except Exception:
+        pass
+    return roots
+
+
+def _valid_ico(p: Path) -> bool:
+    try:
+        return p.is_file() and p.stat().st_size > 200
+    except Exception:
+        return False
+
+
 def ensure_app_ico(app_id: str) -> Path | None:
-    """Ensure `assets/app_icons/<app_id>.ico` exists and return its Path."""
+    """Return the app's .ico path.
+
+    v3.0.0: a SHIPPED pre-generated .ico (``assets/app_icons`` in the
+    repo / ``_MEIPASS`` when frozen) always wins — the device must
+    never depend on rendering at window-open time. Rendering is only
+    a dev fallback, written to the first writable search root (then
+    remembered in the state dir).
+    """
     key = (app_id or "").strip().lower()
     if key not in APP_ICON_THEMES:
         return None
-    out_path = app_icons_dir() / f"{key}.ico"
-    if out_path.exists() and out_path.stat().st_size > 200:
-        return out_path
+    for root in _icon_search_roots():
+        cand = root / f"{key}.ico"
+        if _valid_ico(cand):
+            return cand
     try:
         base_img = _render_app_icon_rgba(key, 256)
-        base_img.save(
-            out_path,
-            format="ICO",
-            sizes=[(16, 16), (32, 32), (48, 48), (256, 256)],
-        )
-        return out_path
     except Exception as e:
-        print(f"[AppIcons] Could not generate {key}.ico: {e}")
+        print(f"[AppIcons] Could not render {key}.ico: {e}")
         return None
+    last_err = None
+    for root in _icon_search_roots():
+        out_path = root / f"{key}.ico"
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            base_img.save(
+                out_path,
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48), (256, 256)],
+            )
+            return out_path
+        except Exception as e:  # read-only shipped tree etc. — try next root
+            last_err = e
+    print(f"[AppIcons] Could not save {key}.ico in any search root: {last_err}")
+    return None
 
 
 def ensure_all_app_icons() -> dict[str, Path]:
@@ -431,6 +488,11 @@ def apply_dedicated_app_taskbar_icon(
     import ctypes
 
     user32 = ctypes.windll.user32
+    user32.LoadImageW.argtypes = [
+        ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint,
+        ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    user32.LoadImageW.restype = ctypes.c_void_p
     hint = title_hint or APP_ICON_THEMES.get(app_id, {}).get("title", app_id)
     hwnds: list[int] = []
     for _ in range(8):
@@ -499,10 +561,64 @@ def apply_dedicated_app_taskbar_icon(
 def sonuai_ico_path() -> Path | None:
     """Sonu's own application icon (fallback for generic web windows)."""
     try:
-        cand = _base_dir() / "assets" / "sonuai.ico"
-        return cand if cand.is_file() else None
+        cands = [_base_dir() / "assets" / "sonuai.ico"]
+        try:
+            cands.append(
+                Path(sys.executable).resolve().parent / "assets" / "sonuai.ico")
+        except Exception:
+            pass
+        for cand in cands:
+            if cand.is_file():
+                return cand
     except Exception:
-        return None
+        pass
+    return None
+
+
+def _send_seticon(hwnd: int, which: int, hicon: int) -> bool:
+    """WM_SETICON via SendMessageTimeoutW (v3.0.0).
+
+    Plain ``SendMessageW`` from a worker/timer thread blocks until the
+    window's GUI thread processes it — if that thread is busy (page
+    loading), the caller wedges and the window can show "Not
+    Responding". The timed variant (SMTO_ABORTIFHUNG, 1.5 s) fails
+    cleanly instead; the retry ladder reapplies later.
+    """
+    if not hwnd or not hicon:
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        user32.SendMessageTimeoutW.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p),
+        ]
+        user32.SendMessageTimeoutW.restype = ctypes.c_void_p
+        result = ctypes.c_void_p(0)
+        ctypes.set_last_error(0)
+        user32.SendMessageTimeoutW(
+            ctypes.c_void_p(int(hwnd)), 0x0080, ctypes.c_void_p(int(which)),
+            ctypes.c_void_p(int(hicon)), 0x0002, 1500, ctypes.byref(result))
+        return ctypes.get_last_error() == 0
+    except Exception:
+        return False
+
+
+_ICON_WARNED: set[str] = set()
+
+
+def _warn_missing_ico(key: str, ico_path) -> None:
+    """One loud log line per app when its taskbar icon could not be
+    applied (v3.0.0: silent failures made this undiagnosable)."""
+    try:
+        if key in _ICON_WARNED:
+            return
+        _ICON_WARNED.add(key)
+        print(f"[AppIcons] taskbar icon NOT applied for '{key}': "
+              f"ico={ico_path} (base={_base_dir()})")
+    except Exception:
+        pass
 
 
 def _hicons_for(ico_path: Path | None):
@@ -593,12 +709,17 @@ def apply_icon_to_hwnd(hwnd: int, app_id: str) -> bool:
             aumid = f"SonuAI.Window.{key or 'web'}"
         _set_window_app_user_model_id_win32(int(hwnd), aumid, ico_path)
         big, small = _hicons_for(ico_path)
-        user32 = ctypes.windll.user32
-        WM_SETICON = 0x0080
+        # v3.0.0: timed sends (never wedge a busy GUI thread) and a
+        # TRUTHFUL result — the old code returned True even when no
+        # .ico existed, so the log claimed "applied" for windows that
+        # kept the generic process icon.
+        icon_ok = False
         if small:
-            user32.SendMessageW(int(hwnd), WM_SETICON, 0, small)  # ICON_SMALL
+            icon_ok = _send_seticon(int(hwnd), 0, small) or icon_ok  # ICON_SMALL
         if big:
-            user32.SendMessageW(int(hwnd), WM_SETICON, 1, big)    # ICON_BIG
-        return True
+            icon_ok = _send_seticon(int(hwnd), 1, big) or icon_ok    # ICON_BIG
+        if not icon_ok:
+            _warn_missing_ico(key, ico_path)
+        return bool(icon_ok)
     except Exception:
         return False

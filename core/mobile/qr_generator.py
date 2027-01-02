@@ -367,3 +367,28 @@ def render_qr_png_bytes(
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def render_qr_png_bytes_for_display(
+    text: str,
+    target_px: int = 270,
+    border: int = 4,
+    dark_rgb: tuple[int, int, int] = (12, 16, 28),
+    light_rgb: tuple[int, int, int] = (255, 255, 255),
+) -> bytes:
+    """QR PNG sized for on-screen display WITHOUT any resampling (v3.0.0).
+
+    Picks an integer box size so the image lands at/just above
+    ``target_px`` with every module an exact integer number of
+    pixels — phones decode it reliably. (Resizing a rendered QR to
+    a fixed 270px afterwards bends module widths non-uniformly and
+    breaks scans: the mobile-pairing QR complaint.)
+    """
+    matrix = encode_qr_matrix(text)
+    modules = len(matrix) + border * 2
+    box = max(1, int(round(float(target_px) / max(1, modules))))
+    if box * modules < target_px:
+        box += 1
+    return render_qr_png_bytes(
+        text, box_size=box, border=border,
+        dark_rgb=dark_rgb, light_rgb=light_rgb)

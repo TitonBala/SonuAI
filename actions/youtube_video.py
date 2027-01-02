@@ -138,7 +138,7 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   let curMuted = false;
   let lastState = -1, curTime = 0, durTime = 0, endedSent = false, seeking = false;
   let firstDur = 0, adSkipArmed = false, adSkipDone = false;
-  let gotInfo = false, loadToken = 0;
+  let gotInfo = false, loadToken = 0, streamRetryDone = false;  // v3.0.0: one fresh-stream retry before giving up
   const triedVids = new Set();
   const originParam = encodeURIComponent(location.origin);
   const $ = (id) => document.getElementById(id);
@@ -306,17 +306,29 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     const token = ++loadToken;
     setTimeout(() => {
       if (token !== loadToken || vid !== curVid || playMode !== "video") return;
-      if (lastState !== 1 && videoEl.readyState < 2) showFallbackOverlay(vid);
+      if (lastState !== 1 && videoEl.readyState < 2) {
+        // v3.0.0: a picked stream can still fail (expired/throttled
+        // URL, ffmpeg hiccup) — re-extract FRESH once and retry
+        // before showing the dead "did not start" overlay.
+        if (!streamRetryDone) {
+          streamRetryDone = true;
+          tryStream(vid, true);
+          armVideoWatchdog(vid);
+          return;
+        }
+        showFallbackOverlay(vid);
+      }
     }, 8000);
   }
 
   // Direct-stream playback for embedding-blocked videos: ask the
   // local server for a playable URL (yt-dlp), then play it in the
   // <video> element with the same Sonu control bar driving it.
-  async function tryStream(vid) {
+  async function tryStream(vid, fresh) {
     if (!vid) return false;
+    if (!fresh) streamRetryDone = false;
     try {
-      const r = await fetch("/stream_info?vid=" + encodeURIComponent(vid), { cache: "no-store" });
+      const r = await fetch("/stream_info?vid=" + encodeURIComponent(vid) + (fresh ? "&fresh=1" : ""), { cache: "no-store" });
       if (!r.ok) return false;
       const st = await r.json();
       let src = "";
@@ -353,6 +365,15 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
   videoEl.addEventListener("playing", () => { lastState = 1; gotInfo = true; hideFallback(); paint(); });
   videoEl.addEventListener("pause", () => { if (lastState === 1) lastState = 2; paint(); });
   videoEl.addEventListener("ended", () => { lastState = 0; handleTrackEnded(); });
+  videoEl.addEventListener("error", () => {
+    // v3.0.0: dead direct-stream URL (403/expired) — retry once fresh.
+    if (playMode !== "video" || !curVid || !videoEl.getAttribute("src")) return;
+    if (!streamRetryDone) {
+      streamRetryDone = true;
+      tryStream(curVid, true);
+      armVideoWatchdog(curVid);
+    }
+  });
 
   async function handleEmbedBlocked(vid) {
     if (triedVids.has(vid)) { showBlockedOverlay(vid); return; }
@@ -656,23 +677,116 @@ def _proxy_cmd(video_url: str, audio_url: str, headers=None) -> list[str]:
     return cmd
 
 
-def _extract_streams(video_id: str) -> dict:
-    """Stream URLs for one video via yt-dlp (cached; never raises)."""
+_STREAM_FAIL_LOGGED: set[str] = set()
+
+
+def _log_stream_fail(vid: str, where: str, exc: Exception) -> None:
+    """One loud line per video (v3.0.0: v2.9.9 swallowed every
+    extraction exception, which is why the player 'just never
+    started' on device with zero diagnosable trace)."""
+    try:
+        if vid in _STREAM_FAIL_LOGGED:
+            return
+        _STREAM_FAIL_LOGGED.add(vid)
+        print(f"[YouTube] stream extraction failed ({where}) for {vid}: "
+              f"{type(exc).__name__}: {str(exc)[:180]}")
+    except Exception:
+        pass
+
+
+_INNERTUBE_UA = ("com.google.android.youtube/19.09.37 "
+                 "(Linux; U; Android 14) gzip")
+
+
+def _innertube_formats(video_id: str) -> list[dict]:
+    """Format dicts from the YouTube innertube ANDROID client (v3.0.0).
+
+    yt-dlp needs a JS runtime (deno/node/...) to solve YouTube's
+    signature challenge; the bundled app has none, so device-side
+    yt-dlp extraction returned ciphered URLs that 403 on use — the
+    "player starts nothing" report. The ANDROID innertube client
+    returns DIRECT media URLs with no JS solving at all.
+    """
+    import requests
+
+    key = "AIzaSyAO_FJ2SlqU8QSTEHLGCilw_Y9_11qcW8Q"
+    payload = {
+        "context": {"client": {
+            "clientName": "ANDROID", "clientVersion": "19.09.37",
+            "deviceMake": "Google", "deviceModel": "Pixel 8",
+            "androidSdkVersion": 34, "osName": "Android",
+            "osVersion": "14", "hl": "en", "gl": "US",
+        }},
+        "videoId": str(video_id),
+        "playbackContext": {"contentPlaybackContext": {"vis": 0}},
+        "racyCheckOk": True, "contentCheckOk": True,
+    }
+    r = requests.post(
+        f"https://www.youtube.com/youtubei/v1/player?key={key}",
+        json=payload, timeout=15,
+        headers={"User-Agent": _INNERTUBE_UA,
+                 "Content-Type": "application/json",
+                 "X-YouTube-Client-Name": "3",
+                 "X-YouTube-Client-Version": "19.09.37"})
+    r.raise_for_status()
+    data = r.json() or {}
+    sd = data.get("streamingData") or {}
+    out: list[dict] = []
+    for f in list(sd.get("formats") or []) + list(sd.get("adaptiveFormats") or []):
+        if not isinstance(f, dict):
+            continue
+        mime = str(f.get("mimeType") or "")
+        parts = mime.split(";")[0].split("/")
+        maintype = parts[0].strip().lower() if parts else ""
+        ext = parts[-1].strip().lower() if parts else ""
+        has_v = maintype == "video"
+        # Muxed formats carry audioChannels/audioQuality; adaptive
+        # video-only formats carry neither.
+        has_a = (maintype == "audio" or "audioChannels" in f
+                 or bool(f.get("audioQuality")))
+        try:
+            bitrate = float(f.get("bitrate") or 0)
+        except Exception:
+            bitrate = 0.0
+        try:
+            height = int(f.get("height") or 0)
+        except Exception:
+            height = 0
+        out.append({
+            "url": str(f.get("url") or ""), "ext": ext,
+            "height": height, "tbr": bitrate / 1000.0,
+            "vcodec": "video" if has_v else "none",
+            "acodec": "audio" if has_a else "none",
+            "http_headers": {"User-Agent": _INNERTUBE_UA},
+        })
+    return out
+
+
+def _extract_streams(video_id: str, fresh: bool = False) -> dict:
+    """Stream URLs for one video (cached; never raises).
+
+    v3.0.0 chain: yt-dlp with the ANDROID player client first (its
+    URLs need no JS signature solving), innertube ANDROID fallback
+    second, failures logged loudly once per video. ``fresh=True``
+    bypasses the cache (JS watchdog retry after a dead stream).
+    """
     vid = str(video_id or "").strip()
     if not vid:
         return {"mode": "none"}
     now = time.time()
-    with _STREAM_CACHE_LOCK:
-        hit = _STREAM_CACHE.get(vid)
-        if hit and hit[1] > now:
-            return dict(hit[0])
+    if not fresh:
+        with _STREAM_CACHE_LOCK:
+            hit = _STREAM_CACHE.get(vid)
+            if hit and hit[1] > now:
+                return dict(hit[0])
+    picked: dict = {"mode": "none"}
     try:
         import yt_dlp
-    except Exception:
-        return {"mode": "none"}
-    try:
+
         opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
-                "socket_timeout": 15, "retries": 2, "extract_flat": False}
+                "socket_timeout": 15, "retries": 2, "extract_flat": False,
+                "extractor_args": {"youtube": {
+                    "player_client": ["android", "web"]}}}
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(_watch_clean_url(vid), download=False)
         picked = _pick_stream_formats((info or {}).get("formats") or [])
@@ -681,12 +795,17 @@ def _extract_streams(video_id: str) -> dict:
                       "headers": info.get("http_headers") or {}}
         if picked.get("mode") != "none" and not picked.get("headers"):
             picked["headers"] = (info or {}).get("http_headers") or {}
-    except Exception:
-        return {"mode": "none"}
+    except Exception as e:
+        _log_stream_fail(vid, "yt-dlp", e)
+    if picked.get("mode") == "none":
+        try:
+            picked = _pick_stream_formats(_innertube_formats(vid))
+        except Exception as e:
+            _log_stream_fail(vid, "innertube", e)
+    ttl = _STREAM_CACHE_TTL if picked.get("mode") != "none" else 45.0
     with _STREAM_CACHE_LOCK:
-        _STREAM_CACHE[vid] = (dict(picked), now + _STREAM_CACHE_TTL)
+        _STREAM_CACHE[vid] = (dict(picked), now + ttl)
     return picked
-
 
 def _serve_stream_proxy(handler, video_id: str) -> None:
     """Pipe an ffmpeg-merged MP4 for one embedding-blocked video."""
@@ -703,7 +822,7 @@ def _serve_stream_proxy(handler, video_id: str) -> None:
                      info.get("headers"))
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE)
     except Exception:
         try:
             handler.send_response(502)
@@ -711,6 +830,25 @@ def _serve_stream_proxy(handler, video_id: str) -> None:
         except Exception:
             pass
         return
+
+    # v3.0.0: ffmpeg stderr was DEVNULL — merge failures (403s, dead
+    # URLs) were completely invisible. Drain + log the first lines.
+    def _drain_ffmpeg_stderr() -> None:
+        try:
+            if proc.stderr is not None:
+                _n = 0
+                for _line in proc.stderr:
+                    _n += 1
+                    if _n <= 4:
+                        print("[YouTubeProxy] ffmpeg: "
+                              + _line.decode("utf-8", "replace").strip()[:200])
+                    if _n > 200:
+                        break
+        except Exception:
+            pass
+
+    threading.Thread(target=_drain_ffmpeg_stderr, daemon=True,
+                     name="SonuFFmpegLog").start()
     try:
         handler.send_response(200)
         handler.send_header("Content-Type", "video/mp4")
@@ -730,6 +868,13 @@ def _serve_stream_proxy(handler, video_id: str) -> None:
     finally:
         try:
             proc.terminate()
+        except Exception:
+            pass
+        try:
+            _rc = proc.wait(timeout=3)
+            if _rc != 0:
+                print(f"[YouTubeProxy] ffmpeg exited {_rc} for {video_id} "
+                      "(ffmpeg stderr lines above)")
         except Exception:
             pass
 
@@ -792,8 +937,11 @@ def _ensure_iframe_server() -> int:
                     self.wfile.write(payload)
                     return
                 if parsed.path == "/stream_info":
-                    _vid = (parse_qs(parsed.query).get("vid") or [""])[0]
-                    payload = json.dumps(_extract_streams(_vid)).encode("utf-8")
+                    _qs = parse_qs(parsed.query)
+                    _vid = (_qs.get("vid") or [""])[0]
+                    _fresh = (_qs.get("fresh") or [""])[0] in ("1", "true")
+                    payload = json.dumps(
+                        _extract_streams(_vid, fresh=_fresh)).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")

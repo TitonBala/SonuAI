@@ -3549,7 +3549,19 @@ class SonuAILive:
                 tail_rms = float(
                     np.sqrt(np.mean(tail.astype(np.float32) ** 2))
                 ) if tail.size else 0.0
-                if tail_rms > 400.0:
+                # v3.0.0 adaptive endpoint: quiet laptop microphones
+                # never crossed the old fixed RMS-400 bar ("offline mic
+                # hears nothing"). Track a drifting noise floor from
+                # non-speech tails; speech must clear ~3.5x the floor
+                # (clamped 160..500: above AGC'd silence, below soft
+                # real speech after AGC gain).
+                if not getattr(self, "_offline_ear_speech", False):
+                    _floor = float(getattr(self, "_offline_ear_floor", 50.0) or 50.0)
+                    self._offline_ear_floor = min(
+                        320.0, _floor * 0.92 + tail_rms * 0.08)
+                _thr = min(500.0, max(
+                    160.0, float(getattr(self, "_offline_ear_floor", 50.0)) * 3.5))
+                if tail_rms > _thr:
                     self._offline_ear_speech = True
                     self._offline_ear_silence = 0.0
                 elif getattr(self, "_offline_ear_speech", False):
@@ -3578,6 +3590,17 @@ class SonuAILive:
                 except Exception:
                     pass
                 if not tinyasr_bridge.available(lang):
+                    # v3.0.0: say so ONCE, loudly — silent returns made
+                    # the dead offline microphone undiagnosable.
+                    if not getattr(self, "_offline_ear_warned", False):
+                        self._offline_ear_warned = True
+                        _why = tinyasr_bridge.diagnose(lang)
+                        print(f"[OfflineEar] \u26a0\ufe0f offline ear unavailable: {_why}")
+                        try:
+                            self.ui.write_log(
+                                f"\u26a0\ufe0f Offline microphone hearing unavailable ({_why}).")
+                        except Exception:
+                            pass
                     return
                 samples = np.frombuffer(pcm_bytes, dtype=np.int16)
                 if samples.size < 8000:  # < 0.5 s — not a real utterance
@@ -3725,7 +3748,26 @@ class SonuAILive:
                 code = "en"
             else:
                 code = code[:2]
+            # v3.0.0: trust the SCRIPT of the reply text over a stale/
+            # unset profile language ("hi" default read Bengali replies
+            # in Hindi = robotic; an unmapped code used to vanish
+            # silently). Latin text keeps the profile language.
+            _script = ""
+            for _ch in str(text or ""):
+                _o = ord(_ch)
+                if 0x0980 <= _o <= 0x09FF:
+                    _script = "bn"
+                    break
+                if 0x0900 <= _o <= 0x097F:
+                    _script = "hi"
+                    break
+            if _script and avail.get(_script):
+                code = _script
             if not avail.get(code):
+                if not getattr(self, "_offline_voice_warned", False):
+                    self._offline_voice_warned = True
+                    print(f"[OfflineVoice] no bundled voice for lang '{code}' "
+                          f"(available: {sorted(k for k, v in avail.items() if v)})")
                 return False
             cid = str(prof.get("active_character") or "")
             def _run_offline() -> None:
@@ -3744,6 +3786,19 @@ class SonuAILive:
                     try:
                         self._last_offline_voice_lang = code
                         self._last_offline_voice_ts = time.time()
+                        # v3.0.0: surface WHICH engine spoke (once) in
+                        # the UI log — "robotic voice" reports were
+                        # undiagnosable without it.
+                        _eng = getattr(
+                            getattr(mgr, "_tts", None), "_last_engine", None)
+                        if _eng:
+                            _seen = getattr(self, "_offline_engine_seen", None)
+                            if _seen is None:
+                                _seen = self._offline_engine_seen = set()
+                            if _eng not in _seen:
+                                _seen.add(_eng)
+                                self.ui.write_log(
+                                    f"\U0001f50a Offline voice: {_eng[1]} ({_eng[0]})")
                     except Exception:
                         pass
                 if not spoken:
