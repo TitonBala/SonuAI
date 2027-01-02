@@ -165,10 +165,22 @@ _SWITCH_ALIASES: tuple[tuple[str, str], ...] = (
 _SWITCH_INTENT_TOKENS = (
     "switch", "change", "speak", "talk", "reply", "respond", "language",
     "lang", "from now", "now speak", "now talk",
-    "ভাষা", "পরিবর্তন", "বদল", "পাল্টা", "কথা বলো", "কথা বলুন",
+    "পরিবর্তন", "বদল", "পাল্টা", "কথা বলো", "কথা বলুন",
     "বলো", "বলুন", "এখন থেকে", "ভাষার মডেল",
-    "भाषा", "बदल", "बात करो", "में बात", "से बात", "बोलो", "अब से",
+    "बदल", "बात करो", "में बात", "से बात", "बोलो", "अब से",
 )
+
+
+# v3.2.7: bare "say" tokens are too generic to flip the lock alone
+# ("বাংলা গান বাজাও বলো" = "play a Bengali song, tell me" — not a
+# switch). With only a bare-say intent, require a locative language
+# form ("হিন্দিতে বলো" = "say it in Hindi"). Compound intents such as
+# "কথা বলো" count as strong. The bare word ভাষা/भाषा was likewise
+# removed from the intent list: "what is বাংলা ভাষা" must not switch.
+_BARE_SAY_TOKENS = frozenset({"বলো", "বলুন", "बोलो"})
+_LOCATIVE_SWITCH_ALIASES = frozenset({
+    "ইংরেজিতে", "হিন্দিতে", "বাংলায়", "বাংলাতে", "इंग्लिश में",
+})
 
 
 def detect_language_switch(text: str) -> str | None:
@@ -182,18 +194,29 @@ def detect_language_switch(text: str) -> str | None:
     if not raw.strip():
         return None
     lowered = raw.lower()
-    if not any(token in lowered for token in _SWITCH_INTENT_TOKENS) and not any(
-        token in raw for token in _SWITCH_INTENT_TOKENS
-    ):
+    matched_intents = [
+        token for token in _SWITCH_INTENT_TOKENS
+        if token in lowered or token in raw
+    ]
+    if not matched_intents:
         return None
-    best: tuple[int, str] | None = None
+    best: tuple[int, str, str] | None = None
     for alias, code in _SWITCH_ALIASES:
         pos = lowered.find(alias) if alias == alias.lower() and alias.isascii() else raw.find(alias)
         if pos < 0:
             continue
-        if best is None or pos < best[0]:
-            best = (pos, code)
-    return best[1] if best else None
+        # v3.2.7: at equal positions the LONGEST alias wins, so the
+        # locative "হিন্দিতে" beats the base form "হিন্দি" it contains
+        # (the bare-say gate below depends on that distinction).
+        if (best is None or pos < best[0]
+                or (pos == best[0] and len(alias) > len(best[2]))):
+            best = (pos, code, alias)
+    if best is None:
+        return None
+    if set(matched_intents) <= _BARE_SAY_TOKENS:
+        if best[2] not in _LOCATIVE_SWITCH_ALIASES:
+            return None
+    return best[1]
 
 
 def live_language_code(default_lang: str) -> str:

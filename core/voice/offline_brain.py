@@ -80,6 +80,26 @@ def _has(text: str, markers) -> bool:
     return any(m in text for m in markers)
 
 
+def _has_any_lang(text: str, table: dict) -> bool:
+    """True when any language's marker set matches (v3.2.7)."""
+    low = str(text or "").lower()
+    return any(m in low for markers in table.values() for m in markers)
+
+
+def _marker_lang(text: str, table: dict, preferred: str) -> str:
+    """Language whose marker set matches `text` (preferred first, then
+    bn/hi/en) — v3.2.7: the offline brain must honour store/forget
+    commands in ANY of the three languages, not only the locked one
+    (a Bengali "মনে রাখো" spoken while the default is Hindi must
+    still save). The reply then uses the matched marker language."""
+    low = str(text or "").lower()
+    order = [preferred] + [_l for _l in ("bn", "hi", "en") if _l != preferred]
+    for _l in order:
+        if any(m in low for m in table.get(_l, ())):
+            return _l
+    return preferred
+
+
 def _slug(text: str, max_len: int = 40) -> str:
     slug = re.sub(r"[^\w]+", "_", str(text or "").strip().lower(), flags=re.UNICODE).strip("_")
     return slug[:max_len] or "note"
@@ -170,6 +190,7 @@ def _tail_after(text: str, markers) -> str | None:
 
 
 def _do_store(lang: str, text: str) -> str | None:
+    lang = _marker_lang(text, _STORE_MARKERS, lang)  # v3.2.7 cross-language
     tail = _tail_after(text, _STORE_MARKERS[lang])
     if not tail and "?" not in text and "？" not in text:
         # Trailing-marker form: "<fact> মনে রাখো" / "<fact>, remember it"
@@ -215,7 +236,20 @@ def _do_store(lang: str, text: str) -> str | None:
 
 
 def _do_forget(lang: str, text: str) -> str | None:
+    lang = _marker_lang(text, _FORGET_MARKERS, lang)  # v3.2.7 cross-language
     tail = _tail_after(text, _FORGET_MARKERS[lang])
+    if not tail and "?" not in text and "？" not in text:
+        # Trailing-marker form: "<thing> ভুলে যাও" / "<thing> भूल जाओ"
+        # (v3.2.7 audit: forget only understood the prefix order, so the
+        # natural trailing word order silently did nothing).
+        _low2 = text.lower()
+        for _m in _FORGET_MARKERS[lang]:
+            _idx2 = _low2.find(_m)
+            if _idx2 > 0:
+                _head = text[:_idx2].strip(" :—-।.!,,")
+                if len(_head) >= 3:
+                    tail = _head
+                break
     if not tail:
         return None
     try:
@@ -413,7 +447,7 @@ def offline_reply(text: str, *, lang: str | None = None,
         forgotten = _do_forget(code, raw)
         if forgotten:
             return forgotten
-        if _has(t, _ASSISTANT_NAME_MARKERS[code]):
+        if _has_any_lang(t, _ASSISTANT_NAME_MARKERS):
             return {
                 "bn": "আমি Sonu AI — আপনার offline সঙ্গী। ইন্টারনেট না থাকলেও আমি নিজের মেমরি থেকে কথা বলতে পারি।",
                 "hi": "मैं Sonu AI हूँ — आपका ऑफ़लाइन साथी। इंटरनेट न होने पर भी मैं अपनी मेमोरी से बात कर सकता हूँ।",
@@ -425,11 +459,11 @@ def offline_reply(text: str, *, lang: str | None = None,
         math = _do_math(code, raw)
         if math:
             return math
-        if _has(t, _USER_NAME_MARKERS[code]):
+        if _has_any_lang(t, _USER_NAME_MARKERS):
             named = _recall(code, "name নাম नाम", memory, rolling)
             if named:
                 return named
-        if _has(t, _SUMMARY_MARKERS[code]):
+        if _has_any_lang(t, _SUMMARY_MARKERS):
             return _summary_recall(code, memory)
         if _has(t, _THANKS_MARKERS[code]):
             return {"bn": "স্বাগতম!", "hi": "आपका स्वागत है!", "en": "You're welcome!"}[code]

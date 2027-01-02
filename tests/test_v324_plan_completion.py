@@ -170,6 +170,9 @@ class SelfCheckTest(unittest.TestCase):
                 mock.patch("memory.memory_manager.remember",
                            return_value="Remembered: notes/__self_check_probe__ = probe") as rem, \
                 mock.patch("memory.memory_manager.forget", return_value="forgotten"), \
+                mock.patch("actions.wake_word.WakeWordService",
+                           lambda: types.SimpleNamespace(
+                               status=lambda: "model=present; runtime=available")), \
                 mock.patch.dict(sys.modules, {}, clear=False):
             # screen module may not import in every CI env — stub it out
             fake_sp = types.ModuleType("actions.screen_processor")

@@ -100,7 +100,15 @@ datas = [
 ]
 # wake-word + CV models — runtime formats only (.onnx/.task/.tflite);
 # .pt stays in the repo for dev re-export but never ships (saves MB).
+# v3.2.7: mediapipe-only model files are NOT shipped — the mediapipe
+# runtime itself is excluded (v3.2.0 diet, owner-confirmed dropped),
+# so holistic_landmarker.task (13.7 MB) and face_detector.tflite were
+# pure dead weight in every installer. Their consumers
+# (vision_gesture / beauty_engine) already fall back gracefully.
+_DEAD_MODELS = {"holistic_landmarker.task", "face_detector.tflite"}
 for _mp in sorted((ROOT / "models").glob("*")):
+    if _mp.name.lower() in _DEAD_MODELS:
+        continue
     if _mp.suffix.lower() in (".onnx", ".task", ".tflite"):
         datas.append((str(_mp), "models"))
 # Offline voice assets (ear+mouth) — staged by CI into assets/voice/;

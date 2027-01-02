@@ -151,11 +151,26 @@ def run_self_check(*, live_up=None, probe_screen: bool = False) -> dict:
     # ── wake word ──────────────────────────────────────────────────────
     try:
         from actions.wake_word import DETECT_THRESHOLD as _wt
+        from actions.wake_word import WakeWordService as _WWS
 
+        # v3.2.7: the detector CODE shipping is not enough — the wake
+        # word only fires with the trained hey_sonuai model present.
+        # Reporting ✅ from the threshold import alone sent owners
+        # hunting for a mic fault that was really a missing model.
+        _wst = _WWS().status()
+        _model_present = "model=present" in _wst
+        _runtime_ok = "runtime=available" in _wst
+        if _model_present and _runtime_ok:
+            _wdetail = (f"trained model ready, threshold {_wt} "
+                        "(device tuning lives in actions/wake_word.py)")
+        elif not _model_present:
+            _wdetail = ("detector present but trained wake-word model "
+                        "missing — say 'wake word record', then "
+                        "'train wake word' once")
+        else:
+            _wdetail = f"wake-word runtime unavailable; threshold {_wt}"
         checks.append(_check(
-            "wake word", True,
-            f"bundled detector, threshold {_wt} "
-            "(device tuning lives in actions/wake_word.py)"))
+            "wake word", _model_present and _runtime_ok, _wdetail))
     except Exception as e:
         checks.append(_check("wake word", False, str(e)[:80]))
 
