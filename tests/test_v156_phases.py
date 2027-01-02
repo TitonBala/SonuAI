@@ -317,7 +317,7 @@ class V156WiringTest(unittest.TestCase):
     def test_app_version(self):
         import re
         version_src = (ROOT / "core" / "version.py").read_text(encoding="utf-8")
-        self.assertRegex(version_src, r'__version__\s*=\s*["\']3.2.2["\']')
+        self.assertRegex(version_src, r'__version__\s*=\s*["\']3.2.3["\']')
 
     def test_ui_literals_156(self):
         ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")

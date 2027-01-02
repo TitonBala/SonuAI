@@ -46,7 +46,7 @@ def _lang_code(lang: str | None) -> str:
         return "hi"
     if code.startswith("en"):
         return "en"
-    return "en"
+    return "hi"  # v3.2.3: agent default language is Hindi (user mandate)
 
 
 def _tokens(text: str) -> list[str]:
