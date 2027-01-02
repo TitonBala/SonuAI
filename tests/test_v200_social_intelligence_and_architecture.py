@@ -44,7 +44,7 @@ def setup_function():
 
 
 def test_v200_version_and_hard_default_social_config(tmp_path: Path):
-    assert main.APP_VERSION == "3.2.4"
+    assert main.APP_VERSION == "3.2.5"
 
     # Even if a tampered config tries to enable auto_post / unsolicited_dm / auto_delete, hard locks keep them False!
     cfg_file = tmp_path / "social_agent.json"

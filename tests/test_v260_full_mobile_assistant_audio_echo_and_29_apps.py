@@ -221,7 +221,7 @@ def test_v260_echo_shield_and_self_transcript_filter(tmp_path, monkeypatch):
     )
     import main as sonu_main
 
-    assert sonu_main.APP_VERSION == "3.2.4"
+    assert sonu_main.APP_VERSION == "3.2.5"
 
     bridge = SonuMobileBridge(config_path=tmp_path / "mb_v260.json")
     assert bridge.is_mobile_speaker_physically_playing() is False

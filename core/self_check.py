@@ -104,6 +104,17 @@ def run_self_check(*, live_up=None, probe_screen: bool = False) -> dict:
                     _mm.forget("__self_check_probe__", category="notes")
                 except Exception:
                     pass
+            # v3.2.5: verify the throwaway probe really is gone — a
+            # failed cleanup would otherwise leave a junk note in the
+            # user's ONE core memory forever, unreported.
+            try:
+                _after = _mm.load_memory() or {}
+                _notes = _after.get("notes") if isinstance(_after, dict) else None
+                if isinstance(_notes, dict) and "__self_check_probe__" in _notes:
+                    _probe_ok = False
+                    _probe_detail += "; probe cleanup incomplete (leftover probe fact)"
+            except Exception:
+                pass
             checks.append(_check(
                 "core memory (ONE store, online+offline)", _probe_ok,
                 f"{_n} saved facts; {_probe_detail}"))

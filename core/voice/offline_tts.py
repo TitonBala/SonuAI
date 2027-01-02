@@ -508,8 +508,13 @@ class OfflineTTS:
             ),
             "bn": _PiperEngine(
                 "bn",
-                "bn_IN-rasa_female-medium-int8.onnx",
+                # v3.2.5: FP32 first — the master-plan decision keeps the
+                # natural FP32 rasa voice (int8 sounds harsh/buzzy);
+                # int8 stays only as a last-resort fallback. CI stages
+                # FP32 only, so packaged behaviour is unchanged.
                 "bn_IN-rasa_female-medium.onnx",
+                "*rasa_female-medium.onnx",
+                "bn_IN-rasa_female-medium-int8.onnx",
                 "*rasa_female*.onnx",
             ),
             "en": _PiperEngine("en", "en_US-amy-medium.onnx", "*amy*.onnx"),
