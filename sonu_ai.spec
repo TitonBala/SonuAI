@@ -83,12 +83,12 @@ for _pkg in (
     "google.genai", "google.api_core",
     "google.auth", "google.oauth2", "google_auth_oauthlib", "googleapiclient",
     "edge_tts", "aiohttp", "imageio_ffmpeg",
-    "playwright", "openwakeword", "mediapipe", "webview", "clr", "pythonnet", "cffi",
+    "openwakeword", "webview", "clr", "pythonnet", "cffi",
     "onnxruntime", "cv2", "PIL", "numpy", "sounddevice", "mss", "piper_tts",
     "pystray", "keyboard", "pyautogui", "pygetwindow", "pywinauto",
     "pycaw", "comtypes", "winotify", "requests", "bs4",
     "ddgs", "primp", "duckduckgo_search", "docx", "pptx", "openpyxl", "pypdf", "reportlab",
-    "youtube_transcript_api", "yt_dlp", "pytesseract",
+    "youtube_transcript_api", "pytesseract",
 ):
     hiddenimports += _subs(_pkg)
 
@@ -135,7 +135,9 @@ for _asset_name in ("brand-icon.png", "sonuai.ico"):
 for _example in sorted((ROOT / "config").glob("*.example.json")):
     datas.append((str(_example), "config"))
 
-datas += _data("playwright")     # browser-automation driver
+# v3.2.0 size diet: playwright driver (161 MB incl. bundled Node) NOT
+# bundled — browser_control's _PLAYWRIGHT_OK=False fallback opens pages
+# in the system browser; the excludes entry below enforces the removal.
 datas += _data("webview")        # WebView2 managed DLLs + native loaders (native player windows)
 datas += _data("pythonnet")      # Python.Runtime.dll (.NET bridge for pywebview)
 datas += _data("clr")            # clr loader shim assets
@@ -165,15 +167,18 @@ for _entry in _data("piper_tts"):
     if _leaf.endswith("_dict") and not _leaf.startswith(("bn", "hi", "en")):
         continue
     datas.append(_entry)
-datas += _data("mediapipe")      # MediaPipe graphs / task resources
+# v3.2.0 size diet: mediapipe (63 MB) NOT bundled — beauty_engine
+# falls back to YuNet+cv2 when the holistic landmarker is unavailable.
 datas += _data("docx")           # python-docx default.docx OOXML template for frozen EXE
 datas += _data("pptx")           # python-pptx default.pptx OOXML template for frozen EXE
 datas += _data("reportlab")       # lazy local PDF rendering resources
 datas += _data("imageio_ffmpeg") # Bundled standalone FFmpeg binary for guaranteed video+audio muxing
-datas += _data("yt_dlp")       # stream extraction data files (native player direct-stream playback)
+# v3.2.0 size diet: yt_dlp (26 MB) NOT bundled — youtube_video falls
+# back to innertube stream extraction (device yt-dlp lacked a JS
+# runtime, so ciphered URLs 403'd and innertube played them anyway).
 
 binaries = []
-binaries += _bins("mediapipe")   # mediapipe/tasks/c/libmediapipe.dll (fixes frozen camera load!)
+# (mediapipe native binaries intentionally not bundled — see diet note)
 binaries += _bins("onnxruntime") # DirectML.dll +onnxruntime_providers_shared.dll
 binaries += _bins("imageio_ffmpeg")
 binaries += _bins("webview")     # WebView2 native loader DLLs
@@ -205,6 +210,11 @@ a = Analysis(
         # deprecated SDK — code now uses google.genai via _genai_compat
         "google.generativeai", "grpc", "google.ai.generativelanguage",
         "gensim", "librosa",
+        # ── size diet (v3.2.0): heavy deps with graceful fallbacks ──
+        # playwright: browser_control opens pages in the system browser.
+        # mediapipe: beauty_engine falls back to YuNet + cv2.
+        # yt_dlp: youtube_video falls back to innertube streams.
+        "playwright", "mediapipe", "yt_dlp",
     ],
     noarchive=False,
     optimize=1,                      # smaller/faster bytecode in the PYZ
