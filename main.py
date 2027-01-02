@@ -59,7 +59,8 @@ except ModuleNotFoundError:
 from ui import SonuAIUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
-    should_extract_memory, extract_memory, set_character_scope
+    should_extract_memory, extract_memory, set_character_scope,
+    extract_facts_locally, merged_memory_for_prompt
 )
 import user_profile as up
 
@@ -1986,6 +1987,26 @@ TOOL_DECLARATIONS = [
             "required": []
         }
     },
+    {
+        "name": "self_check",
+        "description": (
+            "Run a full on-device self-check and report what is ready: ears "
+            "(offline hearing in Bangla/Hindi/English), mouth (offline voices "
+            "per language), the ONE core memory (save probe), screen capture, "
+            "wake word, and the online Live connection. Use whenever the user "
+            "asks to test/check everything or whether everything is working "
+            "(সব ঠিক আছে কিনা পরীক্ষা করো, সব চেক করো). Read-only diagnostics "
+            "— it never changes settings or deletes anything (one throwaway "
+            "probe fact is written and immediately forgotten)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "deep": {"type": "BOOLEAN", "description": "Also capture one real screen frame to prove screen seeing works (slower; needs screen consent)"}
+            },
+            "required": []
+        }
+    },
 ]
 
 # ── Safety: inject a `confirm` flag into every tool that may be HIGH risk ────
@@ -3135,6 +3156,100 @@ class SonuAILive:
         except Exception:
             pass
 
+    def _offline_fact_extract(self, user_text: str, reply: str) -> None:
+        """v3.2.4 (master plan P2.1/P3.1): squeeze durable facts out of
+        an OFFLINE turn with zero network, then queue the pair for a
+        richer provider extraction the moment Live reconnects.
+
+        1) Rule-based local extraction (bn/hi/en clear patterns, no
+           LLM — project policy) persists into the SAME core memory
+           via update_memory, gated on local-memory consent only.
+        2) The (user, reply) pair is appended to
+           notes.offline_fact_backfill (core memory, cap 20) so the
+           reconnect drain can run the existing provider extractor
+           over it. Pairs survive restarts like the vibe queue.
+        Never raises."""
+        try:
+            if not _automatic_memory_enabled():
+                return
+            u = str(user_text or "").strip()
+            a = str(reply or "").strip()
+            if len(u) < 4:
+                return
+            try:
+                data = extract_facts_locally(u)
+            except Exception:
+                data = {}
+            if data:
+                try:
+                    update_memory(data, context_snippet=u[:220])
+                except Exception:
+                    pass
+            try:
+                lock = getattr(self, "_backfill_lock", None)
+                if lock is None:
+                    lock = self._backfill_lock = threading.Lock()
+                with lock:
+                    mem = load_memory() or {}
+                    entry = ((mem.get("notes") or {}).get("offline_fact_backfill") or {})
+                    raw = entry.get("value") if isinstance(entry, dict) else entry
+                    pairs = []
+                    if isinstance(raw, str) and raw.strip():
+                        try:
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, list):
+                                pairs = [[str(q[0]), str(q[1])]
+                                         for q in parsed
+                                         if isinstance(q, (list, tuple)) and len(q) >= 2]
+                        except Exception:
+                            pairs = []
+                    pairs.append([u[:500], a[:300]])
+                    pairs = pairs[-20:]
+                    update_memory({"notes": {"offline_fact_backfill": {"value": json.dumps(pairs)}}})
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _drain_offline_fact_backfill(self) -> None:
+        """Reconnect drain (v3.2.4 P3.1): run the existing consent-gated
+        provider extractor over turns that were handled offline.
+        Runs in its own thread; _update_memory_async re-checks both
+        memory + cloud consent per pair, so with cloud consent OFF the
+        queue simply drops (local extraction already ran)."""
+        try:
+            lock = getattr(self, "_backfill_lock", None)
+            if lock is None:
+                lock = self._backfill_lock = threading.Lock()
+            with lock:
+                mem = load_memory() or {}
+                entry = ((mem.get("notes") or {}).get("offline_fact_backfill") or {})
+                raw = entry.get("value") if isinstance(entry, dict) else entry
+                pairs = []
+                if isinstance(raw, str) and raw.strip():
+                    try:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, list):
+                            pairs = [[str(q[0]), str(q[1])] for q in parsed
+                                     if isinstance(q, (list, tuple)) and len(q) >= 2
+                                     and str(q[0]).strip()]
+                    except Exception:
+                        pairs = []
+                if pairs:
+                    try:
+                        update_memory({"notes": {"offline_fact_backfill": {"value": "[]"}}})
+                    except Exception:
+                        pass
+            for _u, _a in pairs:
+                try:
+                    _update_memory_async(_u, _a)
+                except Exception:
+                    pass
+            if pairs:
+                print(f"[Memory] 🔁 backfilled {len(pairs)} offline turn(s)")
+        except Exception:
+            pass
+
     def _maybe_auto_start_project(self, text: str) -> bool:
         """Start project work immediately when the user asks for it.
 
@@ -3372,7 +3487,7 @@ class SonuAILive:
                     reply = _off_reply(
                         text,
                         lang=self._current_live_language(),
-                        memory=load_memory(),
+                        memory=merged_memory_for_prompt(),
                         rolling=_rolling,
                     ) or ""
                 except Exception:
@@ -3399,6 +3514,13 @@ class SonuAILive:
                         self._persist_rolling_summary()
                     except Exception:
                         pass
+                    # v3.2.4 (master plan P2.1/P3.1): offline turns also
+                    # get zero-network local fact extraction into the
+                    # SAME core memory + a reconnect-backfill queue entry.
+                    try:
+                        self._offline_fact_extract(text, reply)
+                    except Exception:
+                        pass
                     # Live is down: also SPEAK the fallback answer with the
                     # bundled offline voice so it is heard, not just shown.
                     if self.session is None or not self._ready:
@@ -3421,7 +3543,26 @@ class SonuAILive:
                         _lang = str(self._current_live_language() or "").lower()
                     except Exception:
                         _lang = ""
-                    if _lang.startswith("bn"):
+                    # v3.2.4 (master-plan P2.2): a screen question offline
+                    # gets an honest screen-specific notice; the question
+                    # itself is already queued above for the reconnect
+                    # flush, where Live can actually look at the screen.
+                    _screen_q = False
+                    try:
+                        from core.voice.offline_brain import looks_like_screen_question as _slq
+                        _screen_q = bool(_slq(text))
+                    except Exception:
+                        _screen_q = False
+                    if _screen_q and _lang.startswith("bn"):
+                        _notice = ("আমি এখন অফলাইনে আছি, তাই স্ক্রিন দেখতে পারছি না। "
+                                   "আপনার প্রশ্নটি সংরক্ষণ করা হয়েছে — ইন্টারনেট ফিরলেই স্ক্রিন দেখে উত্তর দেব।")
+                    elif _screen_q and _lang.startswith("en"):
+                        _notice = ("I'm offline right now, so I can't look at your screen yet. "
+                                   "I've saved your question — I'll look at the screen and answer as soon as the internet is back.")
+                    elif _screen_q:
+                        _notice = ("मैं अभी ऑफ़लाइन हूँ, इसलिए स्क्रीन नहीं देख पा रहा। "
+                                   "आपका सवाल सहेज लिया गया है — इंटरनेट वापस आते ही स्क्रीन देखकर जवाब दूँगा।")
+                    elif _lang.startswith("bn"):
                         _notice = ("আমি এখন অফলাইনে আছি, তাই আপনার বার্তার উত্তর দিতে পারছি না। "
                                    "আপনার বার্তাটি সংরক্ষণ করা হয়েছে — ইন্টারনেট ফিরলেই আমি উত্তর দেব।")
                     elif _lang.startswith("en"):
@@ -4980,6 +5121,19 @@ class SonuAILive:
             import google_oauth
             return google_oauth.status()
 
+        def _self_check(args):
+            try:
+                from core.self_check import run_self_check
+                _live = bool(getattr(self, "session", None) is not None
+                             and getattr(self, "_ready", False)
+                             and not getattr(self, "_reconnecting", False))
+                _res = run_self_check(
+                    live_up=_live,
+                    probe_screen=bool((args or {}).get("deep")))
+                return _res.get("report") or _res.get("summary") or str(_res)
+            except Exception as e:
+                return f"Self-check failed to run: {e}"
+
         def _office_pptx(args):
             from actions.office_builder import create_presentation as _make_pptx
             return _make_pptx(
@@ -5041,6 +5195,7 @@ class SonuAILive:
             "vision_status":     (_vision_status, 10),
             "set_vision_source": (_set_vision_source, 15),
             "voice_status":      (_voice_status, 15),
+            "self_check":        (_self_check, 30),
             "computer_settings": (_lazy("actions.computer_settings", "computer_settings", response=None, player=ui), 120),
             "cmd_control":       (_lazy("actions.cmd_control", "cmd_control", player=ui), 120),
             "desktop_control":   (_lazy("actions.desktop", "desktop_control", player=ui), 60),
@@ -5239,7 +5394,7 @@ class SonuAILive:
         from datetime import datetime
 
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory, for_provider=True)
+        mem_str    = format_memory_for_prompt(merged_memory_for_prompt(), for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         sys_prompt = _load_system_prompt()
@@ -5912,7 +6067,7 @@ class SonuAILive:
     def _telegram_context(self) -> str:
         from datetime import datetime
         memory     = load_memory()
-        mem_str    = format_memory_for_prompt(memory, for_provider=True)
+        mem_str    = format_memory_for_prompt(merged_memory_for_prompt(), for_provider=True)
         mode, mood = _get_style_from_memory(memory)
         voice      = _get_voice_from_memory(memory)
         prof       = up.load_profile()
@@ -8296,6 +8451,13 @@ class SonuAILive:
                     # v3.1.0: fire vibe briefs saved while offline.
                     try:
                         self._flush_vibe_queue()
+                    except Exception:
+                        pass
+                    # v3.2.4: provider-extract facts from offline turns.
+                    try:
+                        threading.Thread(
+                            target=self._drain_offline_fact_backfill,
+                            daemon=True, name="SonuFactBackfill").start()
                     except Exception:
                         pass
                     if hasattr(self, "_fsm"):

@@ -701,6 +701,156 @@ def extract_memory(user_text: str, assistant_text: str, api_key: str) -> dict:
         return {}
 
 
+# ── Local (rule-based, zero-network) fact extraction — v3.2.4 ───────────
+# Offline turns cannot use the provider extractor above (it needs the
+# network + cloud consent). These conservative bn/hi/en patterns pull
+# only clearly-stated personal facts out of the USER's own words and
+# return the exact {category: {key: {"value": ...}}} shape the online
+# path persists via update_memory (which also strips secrets). Anything
+# ambiguous is skipped — the rolling log plus the reconnect backfill
+# (provider extraction, main._drain_offline_fact_backfill) remain the
+# safety net for everything else. Values stay verbatim in the user's
+# own script, exactly like the explicit "মনে রাখো" store.
+
+_LOCAL_DIGIT_TRANS = str.maketrans(
+    "০১২৩৪৫৬৭৮৯०१२३४५६७८९", "01234567890123456789")
+_LOCAL_Q_TOKENS = {
+    "কী", "কি", "কে", "কেন", "কখন", "কোথায়", "কোন", "কীভাবে",
+    "क्या", "कौन", "कहाँ", "कब", "कैसे", "क्यों", "कौनसा", "कौनसी",
+    "who", "what", "where", "when", "why", "which", "how",
+}
+_LOCAL_TAIL_TOKENS = {
+    "মনে", "রাখো", "রেখো", "রাখিস", "হলো", "হয়", "হবে",
+    "याद", "रखो", "रखना", "रखिए", "है", "हूँ", "हों", "होगा",
+    "remember", "it", "this", "that", "please", "now", "currently",
+    "today", "just", "also",
+}
+_LOCAL_FAV_BN = {"রঙ": "favorite_color", "খাবার": "favorite_food",
+                 "গান": "favorite_music", "সিনেমা": "favorite_film",
+                 "খেলা": "favorite_game", "বই": "favorite_book",
+                 "দেশ": "favorite_country"}
+_LOCAL_FAV_EN = {"color": "favorite_color", "colour": "favorite_color",
+                 "food": "favorite_food", "music": "favorite_music",
+                 "song": "favorite_music", "movie": "favorite_film",
+                 "film": "favorite_film", "game": "favorite_game",
+                 "sport": "favorite_sport", "book": "favorite_book",
+                 "country": "favorite_country"}
+_LOCAL_FAV_HI = {"रंग": "favorite_color", "खाना": "favorite_food",
+                 "गाना": "favorite_music", "फिल्म": "favorite_film",
+                 "खेल": "favorite_game", "किताब": "favorite_book",
+                 "देश": "favorite_country"}
+
+
+def _local_clean_capture(raw: str) -> str:
+    """Trim punctuation + trailing store-command tail tokens."""
+    s = " ".join(str(raw or "").split()).strip(" :—-।.!?,;")
+    toks = s.split()
+    while len(toks) > 1 and toks[-1].strip(" :—-।.!?,;").lower() in _LOCAL_TAIL_TOKENS:
+        toks.pop()
+    s = " ".join(toks).strip(" :—-।.!?,;")
+    return s[:80].strip()
+
+
+def _local_put(out: dict, category: str, key: str, raw: str) -> None:
+    val = _local_clean_capture(raw)
+    if not val or len(val) < 2:
+        return
+    first = val.split()[0].strip(" :—-।.!?,;").lower()
+    if first in _LOCAL_Q_TOKENS:
+        return  # it was a question ("আমার নাম কী?"), not a statement
+    if _SECRET_KEY_RE.search(str(key)) or _SECRET_VAL_RE.search(val):
+        return
+    out.setdefault(category, {})[key] = {"value": val}
+
+
+def _local_age(out: dict, raw_digits: str) -> None:
+    try:
+        digits = re.sub(r"\D", "", str(raw_digits or "").translate(_LOCAL_DIGIT_TRANS))
+        n = int(digits) if digits else 0
+    except Exception:
+        return
+    if 1 <= n <= 120:
+        out.setdefault("identity", {})["age"] = {"value": str(n)}
+
+
+def extract_facts_locally(user_text: str) -> dict:
+    """Rule-based offline fact extraction from ONE user utterance.
+
+    Returns the same `{category: {key: {"value": ...}}}` shape as
+    `extract_memory`, or {} when nothing clear was stated. Pure regex —
+    never raises, never touches the network or disk; the caller
+    persists via `update_memory` (secret-stripping). Only the USER's
+    words are scanned: Sonu's own sentences ("আমার নাম Sonu AI") must
+    never become user facts.
+    """
+    out: dict = {}
+    try:
+        t = str(user_text or "")
+        if len(t.strip()) < 4:
+            return out
+        low = t.lower()
+        m = None
+        # identity/name — bn / hi / en (1-2 tokens, question-guarded)
+        m = re.search(r"আমার\s+নাম\s+(?:হলো\s+)?([^\s।.!?,;]{2,40}(?:\s+[^\s।.!?,;]{2,40})?)", t)
+        if m:
+            _local_put(out, "identity", "name", m.group(1))
+        m = re.search(r"मेरा\s+नाम\s+([^\s।.!?,;]{2,40}(?:\s+[^\s।.!?,;]{2,40})?)", t)
+        if m:
+            _local_put(out, "identity", "name", m.group(1))
+        m = re.search(r"\bmy\s+name\s+is\s+([A-Za-z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*)?)", t, re.I)
+        if m:
+            _local_put(out, "identity", "name", m.group(1))
+        # identity/age — bn (বাংলা digits) / hi (देवनागरी) / en
+        m = re.search(r"আমার\s+বয়স\s+([০-৯0-9]+)", t) or re.search(r"(?:मेरी|मेरा)\s+उम्र\s+([०-९0-9]+)", t)
+        if m:
+            _local_age(out, m.group(1))
+        m = re.search(r"\b(?:i\s+am|i'm)\s+([0-9]{1,3})\s+years?\s+old\b", low) or re.search(r"\bmy\s+age\s+is\s+([0-9]{1,3})\b", low)
+        if m:
+            _local_age(out, m.group(1))
+        # identity/city — only unambiguous home statements
+        m = re.search(r"আমার\s+(?:বাড়ি|বাসা|বাসস্থান)\s+([^\s।.!?,;]{2,40})", t)
+        if m:
+            _local_put(out, "identity", "city", m.group(1))
+        m = re.search(r"मैं\s+([^\s।.!?,;]{2,40})\s+में\s+(?:रहता|रहती|रहते)", t)
+        if m:
+            _local_put(out, "identity", "city", m.group(1))
+        m = re.search(r"\bi\s+live\s+in\s+([A-Za-z][A-Za-z ]{1,40}?)(?:\s*(?:[.,;]|$))", t, re.I)
+        if m:
+            _local_put(out, "identity", "city", m.group(1))
+        # identity/birthday
+        m = re.search(r"আমার\s+জন্মদিন\s+([^\s।.!?,;]{1,40}(?:\s+[^\s।.!?,;]{1,40})?)", t)
+        if m:
+            _local_put(out, "identity", "birthday", m.group(1))
+        m = re.search(r"(?:मेरा|मेरी)\s+जन्मदिन\s+([^\s।.!?,;]{1,40}(?:\s+[^\s।.!?,;]{1,40})?)", t)
+        if m:
+            _local_put(out, "identity", "birthday", m.group(1))
+        m = re.search(r"\bmy\s+birthday\s+is\s+([^.,;]{2,40})", t, re.I)
+        if m:
+            _local_put(out, "identity", "birthday", m.group(1))
+        # identity/job — narrow forms only
+        m = re.search(r"আমার\s+পেশা\s+([^\s।.!?,;]{2,40}(?:\s+[^\s।.!?,;]{2,40})?)", t)
+        if m:
+            _local_put(out, "identity", "job", m.group(1))
+        m = re.search(r"\bi\s+work\s+as\s+(?:an?\s+)?([^.,;]{2,40})", t, re.I)
+        if m:
+            _local_put(out, "identity", "job", m.group(1))
+        # preferences/favorite_* — bn / hi / en noun maps
+        m = re.search(r"আমার\s+(?:প্রিয়|পছন্দের)\s+(রঙ|খাবার|গান|সিনেমা|খেলা|বই|দেশ)\s+([^\s।.!?,;]{1,40}(?:\s+[^\s।.!?,;]{1,40})?)", t)
+        if m and m.group(1) in _LOCAL_FAV_BN:
+            _local_put(out, "preferences", _LOCAL_FAV_BN[m.group(1)], m.group(2))
+        m = re.search(r"(?:मेरा|मेरी)\s+पसंदीदा\s+(रंग|खाना|गाना|फिल्म|खेल|किताब|देश)\s+([^\s।.!?,;]{1,40}(?:\s+[^\s।.!?,;]{1,40})?)", t)
+        if m and m.group(1) in _LOCAL_FAV_HI:
+            _local_put(out, "preferences", _LOCAL_FAV_HI[m.group(1)], m.group(2))
+        m = re.search(r"\bmy\s+favou?rite\s+(color|colour|food|music|song|movie|film|game|sport|book|country)\s+is\s+([^.,;]{1,40})", t, re.I)
+        if m:
+            _key = _LOCAL_FAV_EN.get(m.group(1).lower())
+            if _key:
+                _local_put(out, "preferences", _key, m.group(2))
+    except Exception:
+        return out
+    return out
+
+
 def format_memory_for_prompt(
     memory: dict | None,
     *,
@@ -908,6 +1058,60 @@ _MEMORY_QUERY_ALIASES = {
     "language": ("language", "ভাষা", "भाषा"),
     "job": ("job", "occupation", "work", "পেশা", "কাজ"),
 }
+
+
+
+def merged_memory_for_prompt() -> dict:
+    """Prompt-ready memory (v3.2.4, master-plan P3.2): the ACTIVE
+    character's facts always win, the shared global scope's JSON
+    mirror fills the gaps, and `user_profile` identity fills the rest.
+
+    Tool search already merged active + global + profile
+    (`_collect_memory_sources` / `search_memory`), but the system
+    prompt was built from the active file alone — facts saved under
+    another character (or the legacy global file) were invisible to
+    the model until searched for. This is that same union, for the
+    prompt. Never raises; returns the active memory on any failure.
+    """
+    try:
+        merged = load_memory() or {}
+    except Exception:
+        return {}
+    if not isinstance(merged, dict):
+        return {}
+    try:
+        if _SCOPE:
+            try:
+                gdata, ok = _read_memory_file(get_memory_dir() / "long_term.json")
+                if ok and isinstance(gdata, dict):
+                    for cat, entries in gdata.items():
+                        if not isinstance(entries, dict):
+                            continue
+                        target = merged.setdefault(str(cat), {})
+                        if not isinstance(target, dict):
+                            continue
+                        for k, v in entries.items():
+                            target.setdefault(k, v)
+            except Exception:
+                pass
+        try:
+            import user_profile as _up
+
+            prof = _up.load_profile() or {}
+            u_obj = prof.get("user") if isinstance(prof.get("user"), dict) else {}
+            ident = merged.setdefault("identity", {})
+            if isinstance(ident, dict):
+                for fld in ("name", "age", "birthday", "city", "job", "email", "language"):
+                    if fld in ident:
+                        continue
+                    v = str(u_obj.get(fld) or prof.get(fld) or "").strip()
+                    if v:
+                        ident[fld] = {"value": v}
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return merged
 
 
 def _collect_memory_sources() -> list[dict]:

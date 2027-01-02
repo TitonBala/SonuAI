@@ -34,8 +34,10 @@ def _load_main():
 class UnifiedStoreSourcePinsTest(unittest.TestCase):
     def test_both_paths_read_the_same_store(self):
         src = _read("main.py")
-        # Offline deliver path passes a FRESH load_memory() snapshot.
-        self.assertIn("memory=load_memory()", src)
+        # Offline deliver path passes a FRESH memory snapshot — since
+        # v3.2.4 the merged prompt view (active + shared global + profile,
+        # still the SAME single store) via merged_memory_for_prompt().
+        self.assertIn("memory=merged_memory_for_prompt()", src)
         # Live config builder also starts from load_memory().
         cfg = src.index("def _build_config")
         self.assertIn("load_memory()", src[cfg:cfg + 400])
