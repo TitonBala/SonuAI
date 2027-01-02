@@ -191,7 +191,7 @@ def test_typing_reveal_pacing_and_completion():
 def test_version_is_297():
     from core.version import VERSION_CODE, __version__
 
-    assert __version__ == "3.2.8"
-    assert VERSION_CODE == 30208
+    assert __version__ == "3.2.9"
+    assert VERSION_CODE == 30209
     iss = _src("SonuAI.iss")
-    assert '#define MyAppVersion "3.2.8"' in iss
+    assert '#define MyAppVersion "3.2.9"' in iss
