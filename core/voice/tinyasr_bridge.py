@@ -104,7 +104,7 @@ def _model_path(lang: str):
     return find_voice_asset(*pats)
 
 
-def available(lang: str = "bn") -> bool:
+def available(lang: str = "hi") -> bool:  # v3.2.3: agent default is Hindi
     """True when the native lib + this language's model + VAD are bundled."""
     try:
         if _load_lib() is None:
@@ -116,7 +116,7 @@ def available(lang: str = "bn") -> bool:
         return False
 
 
-def diagnose(lang: str = "bn") -> str:
+def diagnose(lang: str = "hi") -> str:
     """Human-readable reason the offline ear is/isn't usable (v3.0.0).
 
     The device report "microphone hears nothing offline" was
@@ -168,7 +168,7 @@ def _model_languages(lib, models) -> list[str]:
     return out
 
 
-def transcribe(samples, lang: str = "bn", beam: int = 4) -> str | None:
+def transcribe(samples, lang: str = "hi", beam: int = 4) -> str | None:
     """Transcribe mono 16 kHz samples (float32 or int16) offline.
 
     Returns joined plain text, or None when unavailable/empty.

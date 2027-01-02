@@ -66,7 +66,7 @@ class OfflineVoiceManager:
             return False
 
     # -- ear -------------------------------------------------------------
-    def ear_available(self, lang: str = "bn") -> bool:
+    def ear_available(self, lang: str = "hi") -> bool:  # v3.2.3 default
         code = normalize_lang(lang)
         cache = getattr(self, "_ear_cache", None)
         if cache is None:
@@ -105,7 +105,7 @@ class OfflineVoiceManager:
             "ears_wired": True,
         }
 
-    def hear(self, samples, lang: str = "bn") -> str | None:
+    def hear(self, samples, lang: str = "hi") -> str | None:
         """Transcribe mono 16 kHz samples (float32/int16) offline."""
         try:
             from . import tinyasr_bridge

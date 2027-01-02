@@ -3906,9 +3906,9 @@ class SonuAILive:
 
                 from core.voice import tinyasr_bridge
 
-                lang = "bn"
+                lang = "hi"  # v3.2.3: agent default language is Hindi
                 try:
-                    lang = str(self._current_live_language() or "bn").lower()[:2]
+                    lang = str(self._current_live_language() or "hi").lower()[:2]
                 except Exception:
                     pass
                 if not tinyasr_bridge.available(lang):
@@ -4069,7 +4069,7 @@ class SonuAILive:
             elif code.startswith("en"):
                 code = "en"
             else:
-                code = code[:2]
+                code = code[:2] or "hi"  # v3.2.3: never voiceless on empty lang
             # v3.0.0: trust the SCRIPT of the reply text over a stale/
             # unset profile language ("hi" default read Bengali replies
             # in Hindi = robotic; an unmapped code used to vanish

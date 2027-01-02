@@ -29,7 +29,7 @@ def test_v193_version_and_main_window_title_sonu_ai_agent():
     import main
     from actions import computer_settings as cs
 
-    assert main.APP_VERSION == "3.2.2"
+    assert main.APP_VERSION == "3.2.3"
     ui_src = (ROOT / "ui.py").read_text(encoding="utf-8")
     assert '_apply_window_identity(self.root, "Sonu AI Agent")' in ui_src
 

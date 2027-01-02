@@ -115,7 +115,9 @@ def normalize_lang(lang: str) -> str:
         return "hi"
     if s.startswith("en"):
         return "en"
-    return s[:2]
+    # v3.2.3: unknown/empty falls back to the agent default (Hindi),
+    # never to a garbage two-letter code that matches no engine.
+    return s[:2] if s[:2] in ("bn", "hi", "en") else "hi"
 
 
 class _PiperEngine:
