@@ -64,6 +64,19 @@ def find_voice_asset(*patterns: str) -> Path | None:
     return None
 
 
+def _swara_json_path(name: str):
+    """tiny-swara vocab/lexicon JSONs live next to this module in dev
+    and in the frozen ``core/voice`` datas dir (v3.0.0 spec fix) —
+    search both so a packaging slip degrades loudly, not silently."""
+    try:
+        here = Path(__file__).resolve().parent / name
+        if here.is_file():
+            return here
+    except Exception:
+        pass
+    return find_voice_asset(name)
+
+
 def _swara_model_speed(pipeline_speed: float) -> float:
     """Map the shared pipeline speed (1.0 = natural) onto tiny-swara's
     own ``speed`` input. Measured on the real bundled model (v2.9.9):
@@ -134,7 +147,11 @@ class _PiperEngine:
                 self._voice = PiperVoice.load(
                     str(model), str(cfg) if cfg.exists() else None
                 )
-            except Exception:
+            except Exception as _e:
+                # v3.0.0: never fail silently again — a dead piper load
+                # used to fall through to tiny-swara/Hindi with no trace.
+                print(f"[OfflineTTS] piper voice '{self.lang}' load FAILED: "
+                      f"{type(_e).__name__}: {_e}")
                 self._voice = None
             return self._voice
 
@@ -234,12 +251,16 @@ class _TinySwaraEngine:
                 self._session = ort.InferenceSession(
                     str(model), sess_options=opts, providers=["CPUExecutionProvider"]
                 )
-                vpath = Path(__file__).resolve().parent / "tiny_swara_vocab.json"
-                self._vocab = json.loads(vpath.read_text(encoding="utf-8"))
+                vpath = _swara_json_path("tiny_swara_vocab.json")
+                if vpath is None:
+                    raise FileNotFoundError(
+                        "tiny_swara_vocab.json not bundled (core/voice)")
+                self._vocab = json.loads(Path(vpath).read_text(encoding="utf-8"))
                 try:
-                    lpath = Path(__file__).resolve().parent / "tiny_swara_lexicon.json"
-                    if lpath.is_file():
-                        self._lexicon = json.loads(lpath.read_text(encoding="utf-8"))
+                    lpath = _swara_json_path("tiny_swara_lexicon.json")
+                    if lpath is not None:
+                        self._lexicon = json.loads(
+                            Path(lpath).read_text(encoding="utf-8"))
                 except Exception:
                     self._lexicon = {}
                 self._vocab_keys = sorted(
@@ -250,7 +271,9 @@ class _TinySwaraEngine:
                 from piper_tts.phonemize_espeak import EspeakPhonemizer
 
                 self._phonemizer = EspeakPhonemizer()
-            except Exception:
+            except Exception as _e:
+                print(f"[OfflineTTS] tiny-swara load FAILED: "
+                      f"{type(_e).__name__}: {_e}")
                 self._session = None
             return self._session is not None
 
@@ -263,8 +286,7 @@ class _TinySwaraEngine:
                 "tiny-swara-int8.onnx", "*tiny-swara*int8*.onnx", "*tiny-swara*.onnx"
             ) is None:
                 return False
-            vpath = Path(__file__).resolve().parent / "tiny_swara_vocab.json"
-            return vpath.is_file()
+            return _swara_json_path("tiny_swara_vocab.json") is not None
         except Exception:
             return False
 
@@ -464,6 +486,9 @@ class OfflineTTS:
         spoke — silent fallbacks made "robotic voice" reports
         undiagnosable. Cheap, never raises."""
         try:
+            # Remember the most recently USED engine so callers (main's
+            # offline-speak path) can surface it in the UI log (v3.0.0).
+            self._last_engine = (str(lang), str(engine))
             seen = getattr(self, "_engine_seen", None)
             if seen is None:
                 seen = self._engine_seen = set()

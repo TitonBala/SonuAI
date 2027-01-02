@@ -187,11 +187,25 @@ class NativeWindowManager:
                     pass
                 # Belt-and-braces for WinForms: also set Form.Icon so the
                 # title-bar icon survives even if WM_SETICON is reset.
+                # v3.0.0: this runs on Timer/worker threads — setting a
+                # WinForms property cross-thread throws
+                # InvalidOperationException (silently swallowed for five
+                # releases, which is why the icon never stuck). Marshal
+                # onto the GUI thread via Control.Invoke instead.
                 try:
                     _ico_p = ensure_app_ico(app_key) or sonuai_ico_path()
                     if native is not None and _ico_p is not None:
+                        from System import Action as _ClrAction
                         from System.Drawing import Icon as _WinIcon
-                        native.Icon = _WinIcon(str(_ico_p))
+
+                        def _set_form_icon(_p=str(_ico_p)):
+                            native.Icon = _WinIcon(_p)
+
+                        _act = _ClrAction(_set_form_icon)
+                        try:
+                            native.Invoke(_act)
+                        except Exception:
+                            native.BeginInvoke(_act)
                 except Exception:
                     pass
             except Exception:

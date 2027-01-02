@@ -53,7 +53,7 @@ def _slice(text, start_marker, end_marker):
 
 def test_chat_pane_widened():
     ui = _src("ui.py")
-    assert "self.CHW = 488" in ui
+    assert "self.CHW = 420"  # v3.0.0: user-requested smaller pane in ui
 
 
 def test_bubble_resize_measures_own_widget_width():

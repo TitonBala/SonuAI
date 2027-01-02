@@ -62,7 +62,7 @@ def test_center_greeting_much_smaller():
 
 def test_chat_pane_and_bubbles_use_right_space():
     ui = _src("ui.py")
-    assert "self.CHW = 488" in ui
+    assert "self.CHW = 420"  # v3.0.0: user-requested smaller pane in ui
     assert ui.count("pane_w * 0.96") == 2  # v2.9.6: 0.80 -> 0.96 (<=10px side gap)
 
 

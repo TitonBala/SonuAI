@@ -28,10 +28,17 @@ from core.ui.chat_style import (
 
 
 def get_base_dir():
+    # v3.0.0: frozen data lives under _MEIPASS (_internal/), not next
+    # to the exe — exe-parent made brand-icon.png / sonuai.ico
+    # invisible on device (missing main-window icons).
+    _mp = getattr(sys, "_MEIPASS", None)
+    if _mp:
+        return Path(_mp)
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
+        exe_dir = Path(sys.executable).resolve().parent
+        internal = exe_dir / "_internal"
+        return internal if internal.is_dir() else exe_dir
     return Path(__file__).resolve().parent
-
 
 BASE_DIR   = get_base_dir()
 CONFIG_DIR = get_config_dir()
@@ -106,10 +113,17 @@ def _apply_window_identity(win, title: str):
         pass
     _dark_titlebar(win)
     try:
-        base = Path(sys.executable).parent if getattr(sys, "frozen", False) \
-            else Path(__file__).resolve().parent
-        ico = base / "assets" / "sonuai.ico"
-        if ico.exists():
+        ico = None
+        try:
+            from core.ui.app_icons import sonuai_ico_path
+
+            ico = sonuai_ico_path()
+        except Exception:
+            ico = None
+        if ico is None:
+            cand = Path(get_base_dir()) / "assets" / "sonuai.ico"
+            ico = cand if cand.is_file() else None
+        if ico is not None:
             win.iconbitmap(str(ico))
     except Exception:
         pass
@@ -247,7 +261,7 @@ class SonuAIUI:
         self.W = W
         self.H = H
         self.SBW = 230                   # sidebar width (Rose structure; v2.9.6: user minimum 230px — 208 clipped project names/statuses)
-        self.CHW = 488                   # chat column width (widened again v2.9.5 per user: bubbles had dead space at right)
+        self.CHW = 420  # v3.0.0: user-requested smaller right-side live chat pane (was 488; v2.9.5 widening reverted)
         self._session_t0 = time.time()   # SESSION timer on the companion card
         self._last_job_dur_str = "\u2014"
         self._last_job_label   = "MEASURED DURATION"
@@ -6388,6 +6402,10 @@ class SonuAIUI:
                     self._safe_ui(lambda: sw("apps"))
 
         # ── LEFT CARD 1: Google Unified Suite (6 Services) ────────────────
+        # v3.0.0: completion targets for the async app-open path
+        self._apps_set_feedback = _set_app_feedback
+        self._refresh_apps_tab_fn = _refresh_apps_tab
+
         g_info = apps_map.get("google", {})
         g_conn = bool(g_info.get("connected") or g_info.get("oauth_ready"))
         g_email = g_info.get("email") or ""
@@ -6627,7 +6645,7 @@ class SonuAIUI:
         ).pack(side="left")
         tk.Button(
             wa_btn_row, text="\U0001f310 Sonu App Login",
-            command=lambda: _ca and (_ca.whatsapp_open_browser(), _set_app_feedback(f"\u2713 Opened WhatsApp Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
+            command=lambda: self._open_app_async("whatsapp"),
             bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
             activeforeground="#120b14", relief="flat", borderwidth=0,
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
@@ -6679,7 +6697,7 @@ class SonuAIUI:
         ).pack(side="left")
         tk.Button(
             tg_btn_row, text="\U0001f310 Sonu App Login",
-            command=lambda: _ca and (_ca.telegram_open_browser(), _set_app_feedback(f"\u2713 Opened Telegram Web in {browser_name}!", col["green"]), _refresh_apps_tab()),
+            command=lambda: self._open_app_async("telegram"),
             bg=col["pri"], fg="#120b14", activebackground=col["acc2"],
             activeforeground="#120b14", relief="flat", borderwidth=0,
             font=("Segoe UI", 8, "bold"), cursor="hand2", padx=10, pady=4,
@@ -6997,10 +7015,19 @@ class SonuAIUI:
                     return
                 try:
                     import io as _io
-                    im = Image.open(_io.BytesIO(png_bytes)).resize((270, 270))
+                    im = Image.open(_io.BytesIO(png_bytes))
+                    im.load()
+                    # v3.0.0: QR modules must stay pixel-crisp — the old
+                    # default-resample resize smeared them into an
+                    # unscannable "broken" QR. Native size when small;
+                    # NEAREST-only when it must shrink.
+                    if im.width > 300 or im.height > 300:
+                        _nearest = getattr(
+                            getattr(Image, "Resampling", Image), "NEAREST", 0)
+                        im = im.resize((270, 270), _nearest)
                     ph = ImageTk.PhotoImage(im, master=qwin)
                     self._wa_qr_photo = ph
-                    qr_box.configure(image=ph, text="", width=270, height=270)
+                    qr_box.configure(image=ph, text="", width=im.width, height=im.height)
                 except Exception:
                     pass
             self._safe_ui(_u)
@@ -7043,13 +7070,44 @@ class SonuAIUI:
             except Exception:
                 pass
 
+        def _open_in_app():
+            # v3.0.0: never block the Tk mainloop here (the old lambda
+            # ran whatsapp_open_browser() synchronously on the UI
+            # thread -> "Not Responding" ghost window for up to 25 s).
+            st_lbl.configure(text="\u23f3 Opening WhatsApp in its Sonu app window\u2026")
+
+            def _w():
+                ok = False
+                try:
+                    _res = __import__("connected_apps").whatsapp_open_browser()
+                    ok = bool(_res.get("ok")) if isinstance(_res, dict) else bool(_res)
+                except Exception:
+                    ok = False
+
+                def _d():
+                    if ok:
+                        _close_qr()
+                    else:
+                        try:
+                            if qwin.winfo_exists():
+                                st_lbl.configure(
+                                    text="Could not open the app window (see log). Scan the QR above or try again.",
+                                    fg=col["red"])
+                        except Exception:
+                            pass
+
+                self._safe_ui(_d)
+
+            threading.Thread(target=_w, daemon=True, name="SonuOpenAppQR").start()
+
+
         qwin.protocol("WM_DELETE_WINDOW", _close_qr)
 
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
             brow, text="\U0001f310 Open QR in Sonu App Window",
-            command=lambda: (__import__("connected_apps").whatsapp_open_browser(), _close_qr()),
+            command=_open_in_app,
             bg="#25D366", fg="#0b1a10", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
         ).pack(side="left")
@@ -7059,6 +7117,51 @@ class SonuAIUI:
             highlightthickness=1, highlightbackground=col["mid"],
             font=("Segoe UI", 9), cursor="hand2", padx=14, pady=5,
         ).pack(side="right")
+
+    def _open_app_async(self, app_key: str) -> None:
+        """Open WhatsApp/Telegram in its Sonu window OFF the Tk thread.
+
+        v3.0.0 ROOT-CAUSE FIX for the 'SonuAI (Not Responding)' white
+        ghost title bar: the old button commands called
+        whatsapp_open_browser() synchronously on the Tk mainloop,
+        blocking it for up to 25 s while the native window + page
+        loaded — Windows ghosts any window whose UI thread stalls
+        longer than ~5 s. The open now runs on a worker thread and
+        reports back through _safe_ui.
+        """
+        def _worker():
+            ok = False
+            try:
+                import connected_apps as _ca
+
+                _fn = (_ca.whatsapp_open_browser if app_key == "whatsapp"
+                       else _ca.telegram_open_browser)
+                _res = _fn()
+                ok = bool(_res.get("ok")) if isinstance(_res, dict) else bool(_res)
+            except Exception:
+                ok = False
+
+            def _done():
+                _fb = getattr(self, "_apps_set_feedback", None)
+                _rf = getattr(self, "_refresh_apps_tab_fn", None)
+                _label = "WhatsApp Web" if app_key == "whatsapp" else "Telegram Web"
+                if callable(_fb):
+                    if ok:
+                        _fb(f"✓ Opened {_label} in its Sonu app window!",
+                            self.col["green"])
+                    else:
+                        _fb(f"⚠️ {_label} window could not open — see log.",
+                            self.col["red"])
+                if callable(_rf):
+                    try:
+                        _rf()
+                    except Exception:
+                        pass
+
+            self._safe_ui(_done)
+
+        threading.Thread(target=_worker, daemon=True,
+                         name="SonuOpenApp").start()
 
     def _open_telegram_qr_modal(self):
         """Live Telegram QR pairing modal: streams the QR code from Sonu's own
@@ -7115,10 +7218,18 @@ class SonuAIUI:
                     return
                 try:
                     import io as _io
-                    im = Image.open(_io.BytesIO(png_bytes)).resize((270, 270))
+                    im = Image.open(_io.BytesIO(png_bytes))
+                    im.load()
+                    # v3.0.0: pixel-crisp QR only (see WhatsApp modal):
+                    # native size, or NEAREST shrink — never the old
+                    # default-resample smear.
+                    if im.width > 300 or im.height > 300:
+                        _nearest = getattr(
+                            getattr(Image, "Resampling", Image), "NEAREST", 0)
+                        im = im.resize((270, 270), _nearest)
                     ph = ImageTk.PhotoImage(im, master=qwin)
                     self._tg_qr_photo = ph
-                    qr_box.configure(image=ph, text="", width=270, height=270)
+                    qr_box.configure(image=ph, text="", width=im.width, height=im.height)
                 except Exception:
                     pass
             self._safe_ui(_u)
@@ -7161,13 +7272,44 @@ class SonuAIUI:
             except Exception:
                 pass
 
+        def _open_in_app():
+            # v3.0.0: never block the Tk mainloop here (the old lambda
+            # ran telegram_open_browser() synchronously on the UI
+            # thread -> "Not Responding" ghost window for up to 25 s).
+            st_lbl.configure(text="\u23f3 Opening Telegram in its Sonu app window\u2026")
+
+            def _w():
+                ok = False
+                try:
+                    _res = __import__("connected_apps").telegram_open_browser()
+                    ok = bool(_res.get("ok")) if isinstance(_res, dict) else bool(_res)
+                except Exception:
+                    ok = False
+
+                def _d():
+                    if ok:
+                        _close_qr()
+                    else:
+                        try:
+                            if qwin.winfo_exists():
+                                st_lbl.configure(
+                                    text="Could not open the app window (see log). Scan the QR above or try again.",
+                                    fg=col["red"])
+                        except Exception:
+                            pass
+
+                self._safe_ui(_d)
+
+            threading.Thread(target=_w, daemon=True, name="SonuOpenAppQR").start()
+
+
         qwin.protocol("WM_DELETE_WINDOW", _close_qr)
 
         brow = tk.Frame(qwin, bg=col["bg"])
         brow.pack(fill="x", padx=24, pady=(6, 10))
         tk.Button(
             brow, text="\U0001f310 Open QR in Sonu App Window",
-            command=lambda: (__import__("connected_apps").telegram_open_browser(), _close_qr()),
+            command=_open_in_app,
             bg="#2AABEE", fg="#071620", relief="flat", borderwidth=0,
             font=("Segoe UI", 9, "bold"), cursor="hand2", padx=12, pady=5,
         ).pack(side="left")
@@ -7298,12 +7440,17 @@ class SonuAIUI:
                     )
                     return
                 pair_url = mb.get_pairing_url()
-                png_b = mb.get_pairing_qr_png(box_size=7)
-                _nearest = getattr(getattr(Image, "Resampling", Image), "NEAREST", 0)
-                im = Image.open(_io.BytesIO(png_b)).resize((270, 270), _nearest)
+                # v3.0.0: integer-module rendering at display size —
+                # NO resampling afterwards (non-integer scaling bent
+                # module widths and broke phone scans).
+                from core.mobile.qr_generator import (
+                    render_qr_png_bytes_for_display)
+                png_b = render_qr_png_bytes_for_display(pair_url, target_px=270)
+                im = Image.open(_io.BytesIO(png_b))
+                im.load()
                 ph = ImageTk.PhotoImage(im, master=qwin)
                 self._mob_qr_photo = ph
-                qr_box.configure(image=ph, text="", width=270, height=270)
+                qr_box.configure(image=ph, text="", width=im.width, height=im.height)
                 url_lbl.configure(text=pair_url)
                 if wan_now:
                     st_lbl.configure(
