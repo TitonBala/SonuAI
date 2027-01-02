@@ -112,11 +112,16 @@ class HardwareGpuCpuAutoSelectionTest(unittest.TestCase):
 # ── 2. Camera & Vision Reliability ──────────────────────────────────────────
 
 class CameraAndVisionFixesTest(unittest.TestCase):
-    def test_pyinstaller_spec_bundles_mediapipe_and_onnxruntime_native_libs(self):
+    def test_pyinstaller_spec_bundles_onnxruntime_native_libs(self):
+        # v3.2.0 size diet: mediapipe no longer bundled (beauty_engine
+        # falls back to YuNet+cv2) — deliberate spec exclusion, pinned
+        # here so the 63 MB cannot creep back silently. onnxruntime
+        # native libs stay (piper voices + wake word depend on them).
         spec_src = (ROOT / "sonu_ai.spec").read_text(encoding="utf-8")
         self.assertIn("collect_dynamic_libs", spec_src)
-        self.assertIn('_bins("mediapipe")', spec_src)
-        self.assertIn('_data("mediapipe")', spec_src)
+        self.assertNotIn('_bins("mediapipe")', spec_src)
+        self.assertNotIn('_data("mediapipe")', spec_src)
+        self.assertIn('"playwright", "mediapipe", "yt_dlp"', spec_src)
         self.assertIn('_bins("onnxruntime")', spec_src)
 
     def test_screen_processor_infers_camera_angle_multilingually(self):

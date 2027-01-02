@@ -124,6 +124,7 @@ class VibeDispatchTest(unittest.TestCase):
 
     def test_unrelated_text_untouched_when_mode_off(self):
         fake = _FakeSonu()
+        fake._vibe_coding = False  # v3.2.0: default is ON; pin legacy path
         self.assertIs(fake._maybe_vibe_coding("একটা গান বাজাও"), False)
         self.assertFalse(getattr(fake, "_vibe_coding", False))
         self.assertEqual(fake.offline_calls, [])
@@ -228,19 +229,23 @@ class VoiceFirstSourcePinsTest(unittest.TestCase):
         self.assertLess(auto, vibe)
 
 
-class TrilingualEarStagingTest(unittest.TestCase):
-    def test_ci_stages_en_hi_models_matching_bridge(self):
+class EarStagingSizeDietTest(unittest.TestCase):
+    def test_ci_stages_bn_ear_only_and_caps_restored(self):
+        # v3.2.0 reversal of the v3.1.0 en/hi ears (+63 MB): user
+        # directive is smallest size; bn ear (primary language) stays,
+        # en/hi offline hearing reports unavailable loudly via the
+        # bridge diagnose path instead of silently mistranscribing.
         from core.voice import tinyasr_bridge
 
         ci = _read(".github/workflows/windows-installer.yml")
-        en_name = tinyasr_bridge._LANG_MODELS["en"][0]
-        hi_name = tinyasr_bridge._LANG_MODELS["hi"][0]
-        self.assertEqual(en_name, "en-es-it-pt.tzf")
-        self.assertEqual(hi_name, "hi-mr-ur.tzf")
-        self.assertIn(f"models/{en_name}.gz", ci)
-        self.assertIn(f"models/{hi_name}.gz", ci)
-        self.assertIn(f"assets\\voice\\{en_name}", ci)
-        self.assertIn(f"assets\\voice\\{hi_name}", ci)
+        self.assertEqual(tinyasr_bridge._LANG_MODELS["bn"], ("bn.tzf",))
+        self.assertIn("models/bn.tzf.gz", ci)
+        self.assertNotIn("en-es-it-pt", ci)
+        self.assertNotIn("hi-mr-ur", ci)
+        # Original 400/416 MiB caps restored with the size diet.
+        self.assertIn("436207616", ci)
+        self.assertIn("419430400", ci)
+        self.assertNotIn("536870912", ci)
 
 
 if __name__ == "__main__":

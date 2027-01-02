@@ -2142,6 +2142,36 @@ def _vibe_strip_toggle_words(text: str) -> str:
     return s.strip()
 
 
+_VIBE_TASK_TOKENS = (
+    # Bengali build/create/fix vocabulary
+    "বানাও", "বানিয়ে", "তৈরি করো", "তৈরি করে", "কোড লেখো",
+    "কোডিং করো", "ওয়েবসাইট", "অ্যাপ বানাও", "প্রোগ্রাম বানাও",
+    "স্ক্রিপ্ট বানাও", "বাগ ফিক্স", "বাগ ঠিক",
+    # Hindi
+    "बनाओ", "बनाकर", "तैयार करो", "कोड लिखो",
+    # English (matched on lowered text)
+    "build", "create", "make a", "make an", "make the",
+    "code a", "code an", "coding", "website", "web app",
+    "script", "fix the", "debug", "develop",
+)
+
+
+def _vibe_looks_like_task(text: str) -> bool:
+    """True when an utterance reads like a build/create/fix brief.
+
+    v3.2.0: gates the OFFLINE vibe queue so ordinary chat still gets
+    an immediate offline_brain answer (always-on must never silence
+    offline conversation). Pure + testable.
+    """
+    raw = str(text or "")
+    if len(raw.strip()) < 4:
+        return False
+    if any(t in raw for t in _VIBE_TASK_TOKENS):
+        return True
+    low = raw.lower()
+    return any(t in low for t in _VIBE_TASK_TOKENS if t.isascii())
+
+
 class SonuAILive:
 
     # Class-level defaults: the PortAudio mic callback can fire BEFORE
@@ -2156,6 +2186,11 @@ class SonuAILive:
     _barge_hot         = 0
     _mic_noise         = 0.0
     _agent_off         = False
+    # v3.2.0: the agent is voice-operated by design — vibe-coding
+    # one-shot mode is ALWAYS on by default (user directive). Saying
+    # "vibe coding off" / "ভাইব কোডিং বন্ধ করো" restores the classic
+    # behaviour for the session.
+    _vibe_coding       = True
 
     def __init__(self, ui: SonuAIUI, enable_bluetooth: bool = False,
                  initial_active: bool = True):
@@ -2963,7 +2998,7 @@ class SonuAILive:
                 return False
             low = raw.lower()
             has_vibe = any(t in low for t in _VIBE_TOKENS) or "ভাইব" in raw
-            mode_on = bool(getattr(self, "_vibe_coding", False))
+            mode_on = bool(getattr(self, "_vibe_coding", True))
             kind = _vibe_toggle_kind(raw)
             if kind == "off":
                 if mode_on or has_vibe:
@@ -3003,6 +3038,12 @@ class SonuAILive:
                         "files, run and verify) without asking follow-up "
                         "questions. If it is not a coding task, just respond "
                         "normally. Brief: " + brief)
+            # Offline (v3.2.0): only real task briefs queue for the
+            # reconnect flush. Ordinary chat falls through (False) so
+            # offline_brain answers it right now, exactly as before —
+            # always-on must never silence offline conversation.
+            if not has_vibe and not _vibe_looks_like_task(brief):
+                return False
             # Offline: save the brief; it fires the moment Live reconnects.
             _q = getattr(self, "_vibe_queue", None)
             if _q is None:
