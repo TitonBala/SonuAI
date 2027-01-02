@@ -41,7 +41,7 @@ HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/130.0.0.0 Safari/537.36"
+        "Chrome/141.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "en-US,en;q=0.9",
 }
@@ -382,6 +382,9 @@ _PURE_IFRAME_PAGE_HTML = r"""<!DOCTYPE html>
     // its direct stream (owners who block embedding still allow
     // plain playback) — inside Sonu's own window, same controls.
     if (await tryStream(vid)) return;
+    // v3.2.8: one fresh re-extraction before giving up on this upload
+    // (a transient network/extraction hiccup should not kill the track).
+    if (await tryStream(vid, true)) return;
     try {
       const r = await fetch("/embed_blocked?vid=" + encodeURIComponent(vid)
         + "&tried=" + encodeURIComponent([...triedVids].join(",")), { cache: "no-store" });
@@ -734,73 +737,130 @@ def _log_stream_fail(vid: str, where: str, exc: Exception) -> None:
         pass
 
 
-_INNERTUBE_UA = ("com.google.android.youtube/19.09.37 "
-                 "(Linux; U; Android 14) gzip")
+# Innertube JS-less player clients (v3.2.8). The bundle ships no JS
+# runtime, so WEB-client cipher solving is impossible; yt-dlp itself
+# falls back to these direct-URL clients when no JS runtime exists
+# (versions/params mirrored from yt-dlp 2026.12). v3.2.7 and older
+# used a single ANDROID 19.09.37 context that YouTube now rejects
+# outright (LOGIN_REQUIRED / empty streamingData), which is why
+# embedding-blocked videos silently never played on device.
+_INNERTUBE_PLAYER_CLIENTS = (
+    {"id": 101, "name": "VISIONOS",
+     "ua": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+            "Version/26.0 Safari/605.1.15"),
+     "client": {"clientName": "VISIONOS", "clientVersion": "1.02",
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS", "osVersion": "26.5.23O471",
+                "hl": "en", "gl": "US"}},
+    {"id": 28, "name": "ANDROID_VR",
+     "ua": ("com.google.android.apps.youtube.vr.oculus/1.65.10 "
+            "(Linux; U; Android 12L; eureka-user "
+            "Build/SQ3A.220605.009.A1) gzip"),
+     "client": {"clientName": "ANDROID_VR", "clientVersion": "1.65.10",
+                "deviceMake": "Oculus", "deviceModel": "Quest 3",
+                "androidSdkVersion": 32, "osName": "Android",
+                "osVersion": "12L", "hl": "en", "gl": "US"}},
+    {"id": 3, "name": "ANDROID",
+     "ua": ("com.google.android.youtube/21.26.364 "
+            "(Linux; U; Android 11) gzip"),
+     "client": {"clientName": "ANDROID", "clientVersion": "21.26.364",
+                "androidSdkVersion": 30, "osName": "Android",
+                "osVersion": "11", "hl": "en", "gl": "US"}},
+    {"id": 5, "name": "IOS",
+     "ua": ("com.google.ios.youtube/21.26.4 "
+            "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"),
+     "client": {"clientName": "IOS", "clientVersion": "21.26.4",
+                "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+                "osName": "iPhone", "osVersion": "18.3.2.22D82",
+                "hl": "en", "gl": "US"}},
+)
+_INNERTUBE_UA = _INNERTUBE_PLAYER_CLIENTS[2]["ua"]
 
 
 def _innertube_formats(video_id: str) -> list[dict]:
-    """Format dicts from the YouTube innertube ANDROID client (v3.0.0).
+    """Format dicts from the innertube JS-less client ladder (v3.2.8).
 
-    yt-dlp needs a JS runtime (deno/node/...) to solve YouTube's
-    signature challenge; the bundled app has none, so device-side
-    yt-dlp extraction returned ciphered URLs that 403 on use — the
-    "player starts nothing" report. The ANDROID innertube client
-    returns DIRECT media URLs with no JS solving at all.
+    Clients return DIRECT media URLs with no JS signature solving;
+    the first client answering playability OK with usable URLs wins.
+    Every rejection (stale client, LOGIN_REQUIRED, cipher-only list)
+    is logged once per video so a dead ladder is visible in the log
+    instead of the old silent "player starts nothing".
     """
     import requests
 
     key = "AIzaSyAO_FJ2SlqU8QSTEHLGCilw_Y9_11qcW8Q"
-    payload = {
-        "context": {"client": {
-            "clientName": "ANDROID", "clientVersion": "19.09.37",
-            "deviceMake": "Google", "deviceModel": "Pixel 8",
-            "androidSdkVersion": 34, "osName": "Android",
-            "osVersion": "14", "hl": "en", "gl": "US",
-        }},
-        "videoId": str(video_id),
-        "playbackContext": {"contentPlaybackContext": {"vis": 0}},
-        "racyCheckOk": True, "contentCheckOk": True,
-    }
-    r = requests.post(
-        f"https://www.youtube.com/youtubei/v1/player?key={key}",
-        json=payload, timeout=15,
-        headers={"User-Agent": _INNERTUBE_UA,
-                 "Content-Type": "application/json",
-                 "X-YouTube-Client-Name": "3",
-                 "X-YouTube-Client-Version": "19.09.37"})
-    r.raise_for_status()
-    data = r.json() or {}
-    sd = data.get("streamingData") or {}
-    out: list[dict] = []
-    for f in list(sd.get("formats") or []) + list(sd.get("adaptiveFormats") or []):
-        if not isinstance(f, dict):
+    reasons: list[str] = []
+    for _c in _INNERTUBE_PLAYER_CLIENTS:
+        payload = {
+            "context": {"client": dict(_c["client"])},
+            "videoId": str(video_id),
+            "playbackContext": {"contentPlaybackContext": {"vis": 0}},
+            "racyCheckOk": True, "contentCheckOk": True,
+        }
+        try:
+            r = requests.post(
+                f"https://www.youtube.com/youtubei/v1/player?key={key}",
+                json=payload, timeout=12,
+                headers={"User-Agent": _c["ua"],
+                         "Content-Type": "application/json",
+                         "X-YouTube-Client-Name": str(_c["id"]),
+                         "X-YouTube-Client-Version":
+                             _c["client"]["clientVersion"]})
+            r.raise_for_status()
+            data = r.json() or {}
+        except Exception as e:
+            reasons.append(f"{_c['name']}: {type(e).__name__}")
             continue
-        mime = str(f.get("mimeType") or "")
-        parts = mime.split(";")[0].split("/")
-        maintype = parts[0].strip().lower() if parts else ""
-        ext = parts[-1].strip().lower() if parts else ""
-        has_v = maintype == "video"
-        # Muxed formats carry audioChannels/audioQuality; adaptive
-        # video-only formats carry neither.
-        has_a = (maintype == "audio" or "audioChannels" in f
-                 or bool(f.get("audioQuality")))
-        try:
-            bitrate = float(f.get("bitrate") or 0)
-        except Exception:
-            bitrate = 0.0
-        try:
-            height = int(f.get("height") or 0)
-        except Exception:
-            height = 0
-        out.append({
-            "url": str(f.get("url") or ""), "ext": ext,
-            "height": height, "tbr": bitrate / 1000.0,
-            "vcodec": "video" if has_v else "none",
-            "acodec": "audio" if has_a else "none",
-            "http_headers": {"User-Agent": _INNERTUBE_UA},
-        })
-    return out
-
+        _ps = data.get("playabilityStatus") or {}
+        _status = str(_ps.get("status") or "")
+        sd = data.get("streamingData") or {}
+        _raw = (list(sd.get("formats") or [])
+                + list(sd.get("adaptiveFormats") or []))
+        _usable = [f for f in _raw if isinstance(f, dict)
+                   and str(f.get("url") or "").startswith("http")]
+        if _status and _status != "OK":
+            reasons.append(
+                f"{_c['name']}: {_status} "
+                f"{str(_ps.get('reason') or '')[:60]}".strip())
+            continue
+        if not _usable:
+            reasons.append(
+                f"{_c['name']}: no direct urls ({len(_raw)} ciphered/none)")
+            continue
+        out: list[dict] = []
+        for f in _raw:
+            if not isinstance(f, dict):
+                continue
+            mime = str(f.get("mimeType") or "")
+            parts = mime.split(";")[0].split("/")
+            maintype = parts[0].strip().lower() if parts else ""
+            ext = parts[-1].strip().lower() if parts else ""
+            has_v = maintype == "video"
+            # Muxed formats carry audioChannels/audioQuality; adaptive
+            # video-only formats carry neither.
+            has_a = (maintype == "audio" or "audioChannels" in f
+                     or bool(f.get("audioQuality")))
+            try:
+                bitrate = float(f.get("bitrate") or 0)
+            except Exception:
+                bitrate = 0.0
+            try:
+                height = int(f.get("height") or 0)
+            except Exception:
+                height = 0
+            out.append({
+                "url": str(f.get("url") or ""), "ext": ext,
+                "height": height, "tbr": bitrate / 1000.0,
+                "vcodec": "video" if has_v else "none",
+                "acodec": "audio" if has_a else "none",
+                "http_headers": {"User-Agent": _c["ua"]},
+            })
+        return out
+    _log_stream_fail(str(video_id), "innertube-ladder",
+                     RuntimeError("; ".join(reasons)[:180]
+                                  or "no client answered"))
+    return []
 
 def _extract_streams(video_id: str, fresh: bool = False) -> dict:
     """Stream URLs for one video (cached; never raises).
@@ -826,7 +886,7 @@ def _extract_streams(video_id: str, fresh: bool = False) -> dict:
         opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
                 "socket_timeout": 15, "retries": 2, "extract_flat": False,
                 "extractor_args": {"youtube": {
-                    "player_client": ["android", "web"]}}}
+                    "player_client": ["visionos", "android_vr", "android", "ios"]}}}
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(_watch_clean_url(vid), download=False)
         picked = _pick_stream_formats(
@@ -1149,59 +1209,68 @@ _INNERTUBE_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
 
 
 def _search_candidates_innertube(query: str, limit: int = 6) -> list[tuple[str, str]]:
-    """YouTube search via the InnerTube ANDROID client — no cookies/session,
-    so it survives the consent/bot walls that empty the HTML scrape."""
+    """YouTube search via the InnerTube JS-less client ladder — no
+    cookies/session, so it survives the consent/bot walls that empty
+    the HTML scrape (v3.2.8: ANDROID 19.09.37 is rejected by YouTube
+    now; the ladder walks ANDROID → ANDROID_VR → VISIONOS until one
+    answers with results).
+    """
     if not _REQUESTS_OK or not (query or "").strip():
         return []
-    try:
-        r = requests.post(
-            "https://www.youtube.com/youtubei/v1/search?key=" + _INNERTUBE_KEY,
-            json={
-                "context": {"client": {
-                    "clientName": "ANDROID", "clientVersion": "19.09.37",
-                    "androidSdkVersion": 30, "hl": "en", "gl": "US",
-                }},
-                "query": query,
-            },
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
-                "X-YouTube-Client-Name": "3",
-                "X-YouTube-Client-Version": "19.09.37",
-            },
-            timeout=12,
-        )
-        data = r.json()
-    except Exception:
-        return []
-    out: list[tuple[str, str]] = []
-    seen: set[str] = set()
+    _parse_order = (_INNERTUBE_PLAYER_CLIENTS[2],   # ANDROID
+                    _INNERTUBE_PLAYER_CLIENTS[1],   # ANDROID_VR
+                    _INNERTUBE_PLAYER_CLIENTS[0])   # VISIONOS
+    for _c in _parse_order:
+        try:
+            r = requests.post(
+                "https://www.youtube.com/youtubei/v1/search?key=" + _INNERTUBE_KEY,
+                json={
+                    "context": {"client": dict(_c["client"])},
+                    "query": query,
+                },
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": _c["ua"],
+                    "X-YouTube-Client-Name": str(_c["id"]),
+                    "X-YouTube-Client-Version":
+                        _c["client"]["clientVersion"],
+                },
+                timeout=12,
+            )
+            data = r.json()
+        except Exception:
+            continue
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
 
-    def _walk(o) -> None:
-        if len(out) >= limit:
-            return
-        if isinstance(o, dict):
-            vr = o.get("videoRenderer")
-            if isinstance(vr, dict):
-                vid = str(vr.get("videoId") or "")
-                title = ""
-                runs = ((vr.get("title") or {}).get("runs") or [])
-                if runs:
-                    title = str(runs[0].get("text") or "")
-                if vid and vid not in seen:
-                    seen.add(vid)
-                    out.append((vid, title or query))
-            for _v in o.values():
-                _walk(_v)
-        elif isinstance(o, list):
-            for _v in o:
-                _walk(_v)
+        def _walk(o) -> None:
+            if len(out) >= limit:
+                return
+            if isinstance(o, dict):
+                vr = o.get("videoRenderer")
+                if isinstance(vr, dict):
+                    vid = str(vr.get("videoId") or "")
+                    title = ""
+                    runs = ((vr.get("title") or {}).get("runs") or [])
+                    if runs:
+                        title = str(runs[0].get("text") or "")
+                    if vid and vid not in seen:
+                        seen.add(vid)
+                        out.append((vid, title or query))
+                for _v in o.values():
+                    _walk(_v)
+            elif isinstance(o, list):
+                for _v in o:
+                    _walk(_v)
 
-    try:
-        _walk(data)
-    except Exception:
-        pass
-    return out
+        try:
+            _walk(data)
+        except Exception:
+            pass
+        if out:
+            return out
+    return []
+
 
 
 _EMBED_CACHE: dict[str, tuple[bool, float]] = {}
@@ -1354,6 +1423,21 @@ def _resolve_search(query: str) -> tuple[str | None, str | None]:
 
         m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
         if not m:
+            # v3.2.8: the HTML results page bot-walled/empty — fall
+            # back to the innertube search ladder instead of telling
+            # the user nothing was found.
+            try:
+                _cands2 = _search_candidates(query, limit=6)
+            except Exception:
+                _cands2 = []
+            if _cands2:
+                _picked2 = _cands2[0]
+                for _vid2, _ttl2 in _cands2[:4]:
+                    if _is_embeddable(_vid2) is True:
+                        _picked2 = (_vid2, _ttl2)
+                        break
+                _PLAYER_STATE["last_query"] = query
+                return _picked2[0], (_picked2[1] or query)
             return None, None
         vid = m.group(1)
         block = html[m.start(): m.start() + 3500]

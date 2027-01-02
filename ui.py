@@ -4073,6 +4073,12 @@ class SonuAIUI:
             detail.configure(text=f"{dict(self._CALIB_STAGES)[key]}…")
 
         def _finish(snap, err):
+            state["finished"] = True
+            try:
+                if not win.winfo_exists():
+                    return
+            except Exception:
+                return
             state["target_frac"] = 1.0
             for _k, _l in self._CALIB_STAGES:
                 g = stage_labels.get(_k)
@@ -4289,6 +4295,32 @@ class SonuAIUI:
                 self._safe_ui(lambda: _finish(snap, err))
 
             threading.Thread(target=_job, daemon=True, name="pc-calibration-anim").start()
+
+            # v3.2.8 watchdog: if a single blocking probe ever stalls
+            # the worker past 45s, free the user with DONE — the scan
+            # keeps running in background and still saves its
+            # snapshot; the window must never trap anyone forever.
+            def _calib_watchdog():
+                if state.get("finished"):
+                    return
+                try:
+                    if not win.winfo_exists():
+                        return
+                except Exception:
+                    return
+                try:
+                    detail.configure(
+                        text="Still scanning (large library) — Sonu keeps "
+                             "scanning safely in the background and saves "
+                             "everything automatically. Press DONE to close.")
+                    done_btn.pack(side="right")
+                except Exception:
+                    pass
+
+            try:
+                win.after(45000, _calib_watchdog)
+            except Exception:
+                pass
 
         def _on_start():
             if not consent_var.get():

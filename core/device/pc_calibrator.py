@@ -47,6 +47,16 @@ def _memory_capture_enabled() -> bool:
         return False
 
 
+def _is_remote_path(p) -> bool:
+    """True for UNC/network-share paths (v3.2.8).
+
+    A single ``os.path.isfile``/``iterdir`` against a dead or slow
+    network share can block for 30s+; calibration probes skip remote
+    paths entirely so one bad InstallLocation cannot stall the scan.
+    """
+    return str(p or "").startswith("\\\\")
+
+
 def cancel_pc_calibration() -> None:
     """Request cancellation of an in-progress inventory scan after consent revocation."""
     _CALIBRATION_CANCEL.set()
@@ -206,7 +216,12 @@ def _detect_screen_geometry() -> dict[str, Any]:
     }
 
 
-def _scan_windows_installed_apps() -> list[dict[str, Any]]:
+def _scan_windows_installed_apps(deadline=None) -> list[dict[str, Any]]:
+    # Hard overall deadline (v3.2.8): every loop below now checks it,
+    # so the scan returns partial results instead of hanging a large
+    # or network-heavy PC for minutes (the "calibration never
+    # completes" device report).
+    _dl_all = deadline if deadline is not None else time.monotonic() + 20.0
     apps_by_id: dict[str, dict[str, Any]] = {}
 
     def _add_app(name: str, launch_target: str, launch_kind: str, exe_hint: str = "", source: str = "") -> None:
@@ -263,7 +278,7 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
         # OneDrive folders could stall for minutes on cloud placeholder
         # files — the app then showed "(Not Responding)" at launch and
         # calibration never finished. Deadline + entry budget instead.
-        _dl = time.monotonic() + 8.0
+        _dl = min(time.monotonic() + 8.0, _dl_all)
         _stack = [sroot]
         _seen = 0
         while _stack and _seen < 800 and time.monotonic() < _dl:
@@ -296,11 +311,15 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
                 with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths") as ap_root:
                     sub_count = winreg.QueryInfoKey(ap_root)[0]
                     for i in range(sub_count):
+                        if time.monotonic() > _dl_all:
+                            break
                         try:
                             sub_exe = winreg.EnumKey(ap_root, i)
                             with winreg.OpenKey(ap_root, sub_exe) as sk:
                                 exe_val = str(winreg.QueryValueEx(sk, "")[0] or "").strip().strip('"')
-                                if exe_val and os.path.isfile(exe_val):
+                                if (exe_val and not _is_remote_path(exe_val)
+                                        and time.monotonic() <= _dl_all
+                                        and os.path.isfile(exe_val)):
                                     stem_title = Path(sub_exe).stem
                                     _add_app(stem_title, exe_val, "exe", exe_hint=Path(exe_val).name, source="app_paths")
                         except OSError:
@@ -318,6 +337,8 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
                 with winreg.OpenKey(hive, reg_path) as uroot:
                     sub_count = winreg.QueryInfoKey(uroot)[0]
                     for i in range(sub_count):
+                        if time.monotonic() > _dl_all:
+                            break
                         try:
                             sub = winreg.EnumKey(uroot, i)
                             with winreg.OpenKey(uroot, sub) as uk:
@@ -335,11 +356,16 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
                                 except OSError:
                                     pass
                                 exe_candidate = ""
-                                if icon_val:
+                                if icon_val and time.monotonic() <= _dl_all:
                                     ic_clean = icon_val.split(",")[0].strip().strip('"')
-                                    if ic_clean.lower().endswith(".exe") and os.path.isfile(ic_clean):
+                                    if (ic_clean.lower().endswith(".exe")
+                                            and not _is_remote_path(ic_clean)
+                                            and os.path.isfile(ic_clean)):
                                         exe_candidate = ic_clean
-                                if not exe_candidate and loc_val and os.path.isdir(loc_val):
+                                if (not exe_candidate and loc_val
+                                        and not _is_remote_path(loc_val)
+                                        and time.monotonic() <= _dl_all
+                                        and os.path.isdir(loc_val)):
                                     try:
                                         for f in Path(loc_val).iterdir():
                                             if f.suffix.lower() == ".exe" and not _is_noise_app_name(f.stem, str(f)):
@@ -369,6 +395,8 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
         if prog_u.is_dir():
             try:
                 for sub_d in prog_u.iterdir():
+                    if time.monotonic() > _dl_all:
+                        break
                     if not sub_d.is_dir():
                         continue
                     for exe_f in sub_d.glob("*.exe"):
@@ -423,7 +451,8 @@ def _scan_windows_installed_apps() -> list[dict[str, Any]]:
     return sorted(apps_by_id.values(), key=lambda x: x["name"].lower())
 
 
-def _scan_posix_installed_apps() -> list[dict[str, Any]]:
+def _scan_posix_installed_apps(deadline=None) -> list[dict[str, Any]]:
+    _dl_all = deadline if deadline is not None else time.monotonic() + 20.0
     apps_by_id: dict[str, dict[str, Any]] = {}
 
     # macOS `/Applications`
@@ -431,6 +460,8 @@ def _scan_posix_installed_apps() -> list[dict[str, Any]]:
         if app_root.is_dir():
             try:
                 for bnd in app_root.glob("*.app"):
+                    if time.monotonic() > _dl_all:
+                        break
                     nm = bnd.stem
                     cid = _compact_token(nm)
                     if cid:
@@ -458,6 +489,8 @@ def _scan_posix_installed_apps() -> list[dict[str, Any]]:
             continue
         try:
             for df in ddir.glob("*.desktop"):
+                if time.monotonic() > _dl_all:
+                    break
                 try:
                     txt = df.read_text(encoding="utf-8", errors="ignore")
                 except Exception:
@@ -544,13 +577,14 @@ def _scan_essential_files_and_workspaces(
     custom_roots: Optional[list[Path]] = None,
     max_depth: int = 2,
     max_files: int = 550,
+    deadline=None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
     roots = _discover_user_folders(custom_roots=custom_roots)
     folder_map: dict[str, str] = {lbl: str(p) for lbl, p in roots}
     # Hard bounds (v2.9.5, tightened v2.9.9): the Desktop is a shallow
     # tree, so a few seconds is generous — calibration must feel
     # instant, never a 20s hang at first launch.
-    _scan_deadline = time.monotonic() + 8.0
+    _scan_deadline = deadline if deadline is not None else time.monotonic() + 8.0
     _scan_budget = {"n": 0}
     raw_files: list[dict[str, Any]] = []
     workspaces: list[dict[str, Any]] = []
@@ -652,6 +686,7 @@ def run_full_pc_calibration(
     custom_roots: Optional[list[Path]] = None,
     persist_to_memory: bool = True,
     progress_cb=None,
+    budget_s: float = 30.0,
 ) -> dict[str, Any]:
     """Index PC app/file metadata only while its independent privacy opt-in is enabled.
 
@@ -681,6 +716,12 @@ def run_full_pc_calibration(
     # previously killed the ENTIRE first-run calibration ("stopped"
     # with no animation story). A failed stage now scans as empty and
     # the run still completes honestly (its count simply reads 0).
+    # v3.2.8 hard budget: scanners receive deadlines and return
+    # partial results, so a scan ALWAYS finishes (and saves) well
+    # inside the 60s tool timeout instead of hanging the animated
+    # window / voice tool forever on network-heavy PCs.
+    _apps_dl = t0 + max(3.0, float(budget_s) * 0.6)
+    _files_dl = t0 + max(4.0, float(budget_s) - 3.0)
     try:
         try:
             sys_info = _detect_screen_geometry()
@@ -689,19 +730,36 @@ def run_full_pc_calibration(
         _progress("system", 0.15)
         try:
             apps = (
+                _scan_windows_installed_apps(deadline=_apps_dl)
+                if platform.system() == "Windows"
+                else _scan_posix_installed_apps(deadline=_apps_dl)
+            )
+        except TypeError:
+            apps = (
                 _scan_windows_installed_apps()
                 if platform.system() == "Windows"
                 else _scan_posix_installed_apps()
             )
         except Exception:
             apps = []
+        print(f"[Calibration] apps stage done: {len(apps)} apps in "
+              f"{int((time.monotonic() - t0) * 1000)}ms")
         _progress("apps", 0.55)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
         try:
-            files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+            files, workspaces, key_folders = _scan_essential_files_and_workspaces(
+                custom_roots=custom_roots, deadline=_files_dl)
+        except TypeError:
+            try:
+                files, workspaces, key_folders = _scan_essential_files_and_workspaces(custom_roots=custom_roots)
+            except Exception:
+                files, workspaces, key_folders = [], [], {}
         except Exception:
             files, workspaces, key_folders = [], [], {}
+        print(f"[Calibration] files stage done: {len(files)} files, "
+              f"{len(workspaces)} folders in "
+              f"{int((time.monotonic() - t0) * 1000)}ms")
         _progress("files", 0.85)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
@@ -722,6 +780,9 @@ def run_full_pc_calibration(
             "files": files,
         }
 
+        snap_apps = len(apps)
+        snap_files = len(files)
+        snap_ws = len(workspaces)
         _progress("saving", 1.0)
         if not _pc_inventory_enabled() or _CALIBRATION_CANCEL.is_set():
             return _consent_required_snapshot()
@@ -741,6 +802,8 @@ def run_full_pc_calibration(
                 return _consent_required_snapshot()
             _MEM_CACHE = snapshot
 
+        print(f"[Calibration] complete in {elapsed_ms}ms: "
+              f"{snap_apps} apps, {snap_files} files, {snap_ws} folders")
         if persist_to_memory and _memory_capture_enabled() and _pc_inventory_enabled():
             _sync_summary_into_sonu_memory(snapshot)
 
