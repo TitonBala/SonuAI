@@ -53,6 +53,13 @@ _EN_STOPWORDS = frozenset({
     "and", "for", "with", "this", "that", "have", "has", "will",
     "now", "today", "good", "morning", "evening", "tell", "me",
     "about", "open", "play", "song", "video", "make", "create",
+    # v3.2.9: pronouns/auxiliaries + "name" — without these, plain
+    # English like "my name is rahul" scored a single hit and came
+    # back "unknown" (lock kept Hindi). Romanized bn/hi use distinct
+    # tokens (nam/naam), so these cannot steal their detections.
+    "my", "mine", "i", "am", "was", "were", "been", "do", "does", "did",
+    "he", "she", "they", "we", "it", "name", "want", "know", "like",
+    "very", "just", "also",
 })
 # Romanized Bengali (Banglish) keywords — distinctive enough that two hits
 # outweigh generic English stopwords.

@@ -141,10 +141,25 @@ def run_self_check(*, live_up=None, probe_screen: bool = False) -> dict:
             except Exception as e:
                 checks.append(_check(_cname, False, str(e)[:100]))
         else:
-            checks.append(_check(
-                "screen capture",
-                hasattr(_sp, "_capture_screenshot"),
-                "capture ready (ask for a deep check to grab a real frame)"))
+            # v3.2.9: hasattr() alone is the same false-✅ class as
+            # the pre-v3.2.7 wake-word line — with screen consent OFF
+            # every capture is refused, so "ready" would be a lie.
+            _scr_on = True
+            try:
+                from core.privacy import is_enabled as _pe_scr
+
+                _scr_on = bool(_pe_scr("screen"))
+            except Exception:
+                pass
+            if _scr_on:
+                checks.append(_check(
+                    "screen capture",
+                    hasattr(_sp, "_capture_screenshot"),
+                    "capture ready (ask for a deep check to grab a real frame)"))
+            else:
+                checks.append(_check(
+                    "screen capture", False,
+                    "screen consent OFF in Privacy settings — capture would be refused"))
     except Exception as e:
         checks.append(_check("screen capture", False, str(e)[:80]))
 
@@ -194,9 +209,17 @@ def run_self_check(*, live_up=None, probe_screen: bool = False) -> dict:
                         or getattr(_up, "DEFAULT_LANG", "") or "hi")
         except Exception:
             pass
-        checks.append(_check(
-            "default language", True,
-            f"{_lang} (agent default is hi; an explicit choice is respected)"))
+        _lang_base = str(_lang).lower().replace("_", "-").split("-")[0]
+        if _lang_base in ("bn", "hi", "en"):
+            checks.append(_check(
+                "default language", True,
+                f"{_lang} (agent default is hi; an explicit choice is respected)"))
+        else:
+            # v3.2.9: an unsupported profile language silently breaks
+            # ears/mouth selection — say so instead of ✅.
+            checks.append(_check(
+                "default language", False,
+                f"unsupported language '{_lang}' — set bn/hi/en in Settings (agent default is hi)"))
     except Exception:
         pass  # non-critical line; absence is not a failure
 

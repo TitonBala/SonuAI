@@ -50,8 +50,19 @@ def _lang_code(lang: str | None) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    words = re.findall(r"[^\W_]+", str(text or "").lower(), flags=re.UNICODE)
-    return [w for w in words if len(w) >= 2 and w not in _STOPWORDS]
+    # Split on whitespace/punctuation ONLY (v3.2.9): the old
+    # ``[^\W_]+`` regex shattered Bengali/Hindi words at their
+    # combining vowel signs (not matched by \w), leaving recall
+    # with single-char fragments for bn/hi queries.
+    words = re.findall(
+        r"[^\s,;:!?।\.\"'()\[\]{}<>|/\\=+*#@~%]+",
+        str(text or "").lower())
+    out: list[str] = []
+    for _w in words:
+        w = _w.strip("।.!?,;:\"'()[]{}")
+        if len(w) >= 2 and w not in _STOPWORDS:
+            out.append(w)
+    return out
 
 
 def _flatten_memory(memory, prefix: str = "") -> list[tuple[str, str]]:
@@ -101,7 +112,10 @@ def _marker_lang(text: str, table: dict, preferred: str) -> str:
 
 
 def _slug(text: str, max_len: int = 40) -> str:
-    slug = re.sub(r"[^\w]+", "_", str(text or "").strip().lower(), flags=re.UNICODE).strip("_")
+    # v3.2.9: whitespace/punctuation runs only — [^\w]+ inserted "_"
+    # inside Bengali/Hindi words at combining marks, garbling keys.
+    slug = re.sub(r"[\s\"'.,;:!?()\[\]{}<>|/\\=+*#@~%]+", "_",
+                  str(text or "").strip().lower()).strip("_")
     return slug[:max_len] or "note"
 
 
@@ -124,9 +138,14 @@ _ASSISTANT_NAME_MARKERS = {
     "en": ("your name", "who are you"),
 }
 _TIME_MARKERS = {
-    "bn": ("কয়টা বাজে", "কটা বাজে", "সময় কত", "এখন কয়টা", "কয়টা"),
+    # v3.2.9: bare "কয়টা" dropped — it hijacked "কয়টা গান বাজাও"
+    # ("play how many songs") into a time answer.
+    "bn": ("কয়টা বাজে", "কটা বাজে", "সময় কত", "এখন কয়টা", "এখন সময়"),
     "hi": ("समय क्या", "कितने बजे", "अभी का समय"),
-    "en": ("what time", "current time", "time is it", "the time"),
+    # v3.2.9: bare "the time" dropped — it substring-matched
+    # "the timeline" and hijacked history questions into clock replies.
+    "en": ("what time", "current time", "time is it", "what's the time",
+           "tell me the time", "the time now", "time right now"),
 }
 _DATE_MARKERS = {
     "bn": ("কী বার", "কি বার", "তারিখ কত", "আজকের তারিখ"),
@@ -277,18 +296,25 @@ def _time_date_replies(lang: str, text: str) -> str | None:
     now = datetime.now()
     t12 = now.strftime("%I:%M %p").lstrip("0")
     d_long = now.strftime("%A, %d %B %Y")
-    if _has(text, _DATE_MARKERS[lang]) and not _has(text, _TIME_MARKERS[lang]):
+    # v3.2.9 cross-language: a Bengali time question under the Hindi
+    # default (or vice versa) still gets a clock answer, in the
+    # language it was asked in — same rule as store/forget (v3.2.7).
+    _tl = _marker_lang(text, _TIME_MARKERS, lang)
+    _dl = _marker_lang(text, _DATE_MARKERS, lang)
+    _has_t = _has(text, _TIME_MARKERS[_tl])
+    _has_d = _has(text, _DATE_MARKERS[_dl])
+    if _has_d and not _has_t:
         return {
             "bn": f"আজ {d_long}।",
             "hi": f"आज {d_long} है।",
             "en": f"Today is {d_long}.",
-        }[lang]
-    if _has(text, _TIME_MARKERS[lang]):
+        }[_dl]
+    if _has_t:
         return {
             "bn": f"এখন {t12} বাজে। তারিখ: {d_long}।",
             "hi": f"अभी {t12} बजे हैं। तारीख़: {d_long}।",
             "en": f"It's {t12}. Date: {d_long}.",
-        }[lang]
+        }[_tl]
     return None
 
 
@@ -329,6 +355,11 @@ def _do_math(lang: str, text: str) -> str | None:
                 "हिसाब", "जोड़", "घटाओ", "गुणा", "भाग", "+", "×", "÷", "*")
     if not any(t in low for t in triggers):
         return None
+    # v3.2.9: Bengali/Devanagari digits (৫, ५) match \d in the regex
+    # but the ast evaluator rejects them — transliterate to ASCII so
+    # "৫+৫ হিসাব করো" actually computes.
+    text = "".join(str(int(_c)) if _c.isdecimal() else _c
+                   for _c in str(text))
     cand = re.search(r"-?\d[\d\s\.\+\-\*/%x×÷()]*\d|-?\d+", text)
     if not cand:
         return None
@@ -350,20 +381,24 @@ def _do_math(lang: str, text: str) -> str | None:
 def _recall(lang: str, text: str, memory, rolling: str) -> str | None:
     pairs = _flatten_memory(memory or {})
     toks = set(_tokens(text))
-    best: tuple[int, str, str] | None = None
+    best: tuple[int, int, int, str, str] | None = None
     for key, value in pairs:
         kl = key.lower()
         vl = value.lower()
-        score = 0
-        for tok in toks:
-            if tok in kl:
-                score += 3
-            if tok in vl:
-                score += 1
+        kh = sum(1 for tok in toks if tok in kl)
+        vh = sum(1 for tok in toks if tok in vl)
+        score = kh * 3 + vh
         if score > 0 and (best is None or score > best[0]):
-            best = (score, key, value)
+            best = (score, kh, vh, key, value)
     if best is not None:
-        _score, key, value = best
+        _score, _kh, _vh, key, value = best
+        # v3.2.9 acceptance bar: a lone value-token hit among several
+        # query tokens is coincidence, not recall ("গান বাজাও" must
+        # not answer a note that merely mentions songs). Accept on a
+        # key hit, two value hits, or a single-token query hit.
+        if not (_kh >= 1 or _vh >= 2 or (len(toks) <= 1 and _vh >= 1)):
+            best = None
+    if best is not None:
         leaf = key.replace("/", " ").replace("_", " ").strip()
         val = value if len(value) <= 180 else value[:177] + "…"
         return {
@@ -465,23 +500,31 @@ def offline_reply(text: str, *, lang: str | None = None,
                 return named
         if _has_any_lang(t, _SUMMARY_MARKERS):
             return _summary_recall(code, memory)
-        if _has(t, _THANKS_MARKERS[code]):
-            return {"bn": "স্বাগতম!", "hi": "आपका स्वागत है!", "en": "You're welcome!"}[code]
-        if _has(t, _JOKE_MARKERS[code]):
-            jokes = _JOKES[code]
+        # v3.2.9: thanks/joke/help/greeting honour ANY of bn/hi/en
+        # (reply in the matched language), like store/forget since
+        # v3.2.7 — a spoken "thank you" under the Bengali lock must
+        # not fall through to silence.
+        _thl = _marker_lang(t, _THANKS_MARKERS, code)
+        if _has(t, _THANKS_MARKERS[_thl]):
+            return {"bn": "স্বাগতম!", "hi": "आपका स्वागत है!", "en": "You're welcome!"}[_thl]
+        _jl = _marker_lang(t, _JOKE_MARKERS, code)
+        if _has(t, _JOKE_MARKERS[_jl]):
+            jokes = _JOKES[_jl]
             return jokes[len(raw) % len(jokes)] if jokes else None
-        if _has(t, _HELP_MARKERS[code]):
+        _hl = _marker_lang(t, _HELP_MARKERS, code)
+        if _has(t, _HELP_MARKERS[_hl]):
             return {
                 "bn": "Offline-এ আমি পারি: সময়/তারিখ বলা, সহজ হিসাব, আপনার মেমরি মনে করা ও নতুন কিছু মনে রাখা, হাসানো। বড়/সৃজনশীল প্রশ্নের জন্য internet দরকার — সেগুলো আমি save করে রাখি, connection ফিরলেই উত্তর দিই।",
                 "hi": "ऑफ़लाइन मैं कर सकता हूँ: समय/तारीख़ बताना, आसान हिसाब, आपकी मेमोरी याद करना और नई बातें याद रखना, मज़ाक करना। बड़े सवालों के लिए इंटरनेट चाहिए — मैं उन्हें सहेज लेता हूँ, कनेक्शन आते ही जवाब दूँगा।",
                 "en": "Offline I can: tell the time/date, simple math, recall your memory and remember new things, and jokes. Bigger questions need internet — I save those and answer as soon as you're back online.",
-            }[code]
-        if _has(t, _GREETING_MARKERS[code]) or re.match(r"(hi|hello|hey)\b", t):
+            }[_hl]
+        _gl = _marker_lang(t, _GREETING_MARKERS, code)
+        if _has(t, _GREETING_MARKERS[_gl]) or re.match(r"(hi|hello|hey)\b", t):
             return {
                 "bn": "হ্যালো! আমি এখন offline আছি, তবু নিজের মেমরি থেকে কথা বলতে পারি। জিজ্ঞেস করুন — আমি আপনার সম্পর্কে কী মনে রেখেছি, সময় কত, বা কিছু মনে রাখতে বলুন।",
                 "hi": "नमस्ते! मैं अभी ऑफ़लाइन हूँ, फिर भी अपनी मेमोरी से बात कर सकता हूँ। पूछिए — मैंने आपके बारे में क्या याद रखा है, समय कितना है, या कुछ याद रखने को कहिए।",
                 "en": "Hello! I'm offline right now, but I can still talk from my own memory. Ask me what I remember about you, the time, or tell me something to remember.",
-            }[code]
+            }[_gl]
         return _recall(code, raw, memory, rolling)
     except Exception:
         return None
