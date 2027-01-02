@@ -153,8 +153,23 @@ class EmotionChainTest(unittest.TestCase):
         self.assertGreater(blended["speed"], romantic["speed"])
 
     def test_piper_applies_slow_speed_via_length_scale(self):
+        import sys
+        import types
+        from unittest import mock
+
         import numpy as np
         from core.voice.offline_tts import _PiperEngine
+
+        # Hermetic piper_tts stub: the Linux CI regression env does not
+        # install piper-tts (sandbox does) — the length_scale contract
+        # under test is ours, not piper's, so stub SynthesisConfig.
+        class _Cfg:
+            def __init__(self, length_scale=1.0, sentence_silence=0.0):
+                self.length_scale = length_scale
+                self.sentence_silence = sentence_silence
+
+        _fake_piper = types.ModuleType("piper_tts")
+        _fake_piper.SynthesisConfig = _Cfg
 
         seen = []
 
@@ -169,16 +184,17 @@ class EmotionChainTest(unittest.TestCase):
 
         eng = object.__new__(_PiperEngine)
         eng._load = lambda: _Voice()
-        slow = eng.synthesize(
-            "hello friend",
-            {"speed": 0.92, "pause_scale": 1.5, "volume": 1.0, "pitch_pct": -4.0},
-            0.0,
-        )
-        fast = eng.synthesize(
-            "hello friend",
-            {"speed": 1.10, "pause_scale": 0.85, "volume": 1.0, "pitch_pct": 6.0},
-            0.0,
-        )
+        with mock.patch.dict(sys.modules, {"piper_tts": _fake_piper}):
+            slow = eng.synthesize(
+                "hello friend",
+                {"speed": 0.92, "pause_scale": 1.5, "volume": 1.0, "pitch_pct": -4.0},
+                0.0,
+            )
+            fast = eng.synthesize(
+                "hello friend",
+                {"speed": 1.10, "pause_scale": 0.85, "volume": 1.0, "pitch_pct": 6.0},
+                0.0,
+            )
         self.assertIsNotNone(slow)
         self.assertIsNotNone(fast)
         self.assertEqual(len(seen), 2)
