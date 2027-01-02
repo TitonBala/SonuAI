@@ -725,6 +725,14 @@ _LOCAL_TAIL_TOKENS = {
     "remember", "it", "this", "that", "please", "now", "currently",
     "today", "just", "also",
 }
+# v3.2.5 re-verification fix: a captured value ENDS at the first
+# conjunction/pronoun boundary. Spoken multi-fact utterances ("I live
+# in Dhaka and I work as a teacher", "আমার প্রিয় রঙ নীল আমার পছন্দ")
+# otherwise swallowed the rest of the sentence into the fact value.
+_LOCAL_CUT_TOKENS = {
+    "and", "ও", "और", "এবং",
+    "আমার", "मेरा", "मेरी", "my", "আমি", "मैं", "i",
+}
 _LOCAL_FAV_BN = {"রঙ": "favorite_color", "খাবার": "favorite_food",
                  "গান": "favorite_music", "সিনেমা": "favorite_film",
                  "খেলা": "favorite_game", "বই": "favorite_book",
@@ -742,9 +750,14 @@ _LOCAL_FAV_HI = {"रंग": "favorite_color", "खाना": "favorite_food",
 
 
 def _local_clean_capture(raw: str) -> str:
-    """Trim punctuation + trailing store-command tail tokens."""
+    """Trim punctuation; cut at the first conjunction/pronoun boundary;
+    then drop trailing store-command tail tokens."""
     s = " ".join(str(raw or "").split()).strip(" :—-।.!?,;")
     toks = s.split()
+    for _i, _tok in enumerate(toks):
+        if _i > 0 and _tok.strip(" :—-।.!?,;").lower() in _LOCAL_CUT_TOKENS:
+            toks = toks[:_i]
+            break
     while len(toks) > 1 and toks[-1].strip(" :—-।.!?,;").lower() in _LOCAL_TAIL_TOKENS:
         toks.pop()
     s = " ".join(toks).strip(" :—-।.!?,;")
