@@ -1,4 +1,4 @@
-"""v3.2.5 master-plan completion (user directive: implement everything
+"""v3.2.6 master-plan completion (user directive: implement everything
 in docs/SONUAI_MASTER_PLAN_v323_BN.md that the standing invariants
 allow — no local LLM, ≤400 MiB cap):
 
@@ -18,7 +18,7 @@ allow — no local LLM, ≤400 MiB cap):
   screen/wake/connection on the real device in one utterance.
 - P2.3/P2.4/local-LLM stay deliberately NOT restored: they would
   breach the user's own ≤400 MiB cap / no-local-LLM invariants
-  (playwright +~100 MB, mediapipe +~63 MB) — see the v3.2.5 plan.
+  (playwright +~100 MB, mediapipe +~63 MB) — see the v3.2.6 plan.
 """
 import json
 import sys
@@ -225,7 +225,7 @@ class SelfCheckToolWiringTest(unittest.TestCase):
 
 
 class _FakeBackfillSonu:
-    """Binds the real v3.2.5 backfill methods for behaviour probes."""
+    """Binds the real v3.2.6 backfill methods for behaviour probes."""
 
     def __init__(self):
         import main

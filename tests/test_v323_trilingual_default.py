@@ -1,4 +1,4 @@
-"""v3.2.5 trilingual audit pins (user mandate):
+"""v3.2.6 trilingual audit pins (user mandate):
 
 Default language is Hindi ALWAYS (every subsystem fallback), while an
 explicitly chosen profile language (bn/en) stays respected. Before

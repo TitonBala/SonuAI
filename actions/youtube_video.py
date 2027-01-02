@@ -591,8 +591,15 @@ _STREAM_CACHE_LOCK = threading.Lock()
 _STREAM_CACHE_TTL = 900.0
 
 
-def _pick_stream_formats(formats) -> dict:
-    """Choose playable stream(s) from yt-dlp format dicts (pure)."""
+def _pick_stream_formats(formats, allow_proxy: bool = True) -> dict:
+    """Choose playable stream(s) from yt-dlp format dicts (pure).
+
+    v3.2.6: when a split adaptive pair is STRICTLY taller than the best
+    muxed single (the innertube ANDROID list: 360p muxed + 1080p
+    adaptive), prefer the proxy pair — but only when the caller says
+    ffmpeg is available (`allow_proxy`); otherwise the muxed single
+    keeps playback working. Audio-only lists (music) fall back to the
+    best audio file instead of "none"."""
     cands = []
     for f in formats or []:
         if not isinstance(f, dict):
@@ -618,27 +625,46 @@ def _pick_stream_formats(formats) -> dict:
             "headers": f.get("http_headers") or {},
         })
     singles = [c for c in cands if c["has_v"] and c["has_a"]]
+    best_single = None
     if singles:
         def _skey(c):
             return (0 if c["ext"] == "mp4" else 1,
                     0 if (720 >= c["height"] > 0) else 1,
                     -min(c["height"], 1080))
-        best = sorted(singles, key=_skey)[0]
-        return {"mode": "file", "url": best["url"], "headers": best["headers"]}
+        best_single = sorted(singles, key=_skey)[0]
     videos = [c for c in cands if c["has_v"] and not c["has_a"]]
     audios = [c for c in cands if c["has_a"] and not c["has_v"]]
+    best_pair = None
     if videos and audios:
         def _vkey(c):
             return (0 if c["ext"] in ("mp4", "m4v") else 1,
                     0 if c["height"] <= 1080 else 1, -c["height"])
         def _akey(c):
             return (0 if c["ext"] in ("m4a", "mp4") else 1, -c["tbr"])
-        v = sorted(videos, key=_vkey)[0]
-        a = sorted(audios, key=_akey)[0]
-        hdrs = dict(v["headers"] or {})
-        hdrs.update(a["headers"] or {})
-        return {"mode": "proxy", "video_url": v["url"],
-                "audio_url": a["url"], "headers": hdrs}
+        best_pair = (sorted(videos, key=_vkey)[0], sorted(audios, key=_akey)[0])
+    if best_pair is not None:
+        _pv, _pa = best_pair
+        if (best_single is None or not allow_proxy
+                or _pv["height"] > best_single["height"]):
+            if best_single is None or allow_proxy:
+                hdrs = dict(_pv["headers"] or {})
+                hdrs.update(_pa["headers"] or {})
+                return {"mode": "proxy", "video_url": _pv["url"],
+                        "audio_url": _pa["url"], "headers": hdrs}
+    if best_single is not None:
+        return {"mode": "file", "url": best_single["url"],
+                "headers": best_single["headers"]}
+    if best_pair is not None:
+        _pv, _pa = best_pair
+        hdrs = dict(_pv["headers"] or {})
+        hdrs.update(_pa["headers"] or {})
+        return {"mode": "proxy", "video_url": _pv["url"],
+                "audio_url": _pa["url"], "headers": hdrs}
+    if audios:
+        def _akey2(c):
+            return (0 if c["ext"] in ("m4a", "mp4") else 1, -c["tbr"])
+        _a = sorted(audios, key=_akey2)[0]
+        return {"mode": "file", "url": _a["url"], "headers": _a["headers"]}
     return {"mode": "none"}
 
 
@@ -654,6 +680,20 @@ def _ffmpeg_exe() -> str:
     import shutil
 
     return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def _ffmpeg_available() -> bool:
+    """True only when an ffmpeg binary really exists on this machine
+    (v3.2.6) — `_ffmpeg_exe()` falls back to the bare name "ffmpeg",
+    which is truthy even when nothing is installed. The stream picker
+    uses this to decide whether the adaptive proxy path is safe."""
+    try:
+        import shutil as _sh
+
+        p = _ffmpeg_exe()
+        return bool(p and (os.path.isfile(p) or _sh.which(p)))
+    except Exception:
+        return False
 
 
 def _headers_arg(headers) -> str:
@@ -789,7 +829,9 @@ def _extract_streams(video_id: str, fresh: bool = False) -> dict:
                     "player_client": ["android", "web"]}}}
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(_watch_clean_url(vid), download=False)
-        picked = _pick_stream_formats((info or {}).get("formats") or [])
+        picked = _pick_stream_formats(
+            (info or {}).get("formats") or [],
+            allow_proxy=_ffmpeg_available())
         if picked.get("mode") == "none" and (info or {}).get("url"):
             picked = {"mode": "file", "url": str(info["url"]),
                       "headers": info.get("http_headers") or {}}
@@ -799,7 +841,8 @@ def _extract_streams(video_id: str, fresh: bool = False) -> dict:
         _log_stream_fail(vid, "yt-dlp", e)
     if picked.get("mode") == "none":
         try:
-            picked = _pick_stream_formats(_innertube_formats(vid))
+            picked = _pick_stream_formats(
+                _innertube_formats(vid), allow_proxy=_ffmpeg_available())
         except Exception as e:
             _log_stream_fail(vid, "innertube", e)
     ttl = _STREAM_CACHE_TTL if picked.get("mode") != "none" else 45.0

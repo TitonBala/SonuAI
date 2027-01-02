@@ -1,4 +1,4 @@
-"""v3.2.5 plan re-verification pins (user directive, 2026-12-16):
+"""v3.2.6 plan re-verification pins (user directive, 2026-12-16):
 
 The owner confirmed the three invariant-breaking plan items are
 DROPPED for now — no local LLM, no playwright, no mediapipe; the
