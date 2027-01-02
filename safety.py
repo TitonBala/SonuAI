@@ -50,6 +50,7 @@ TOOL_RISK = {
     "create_presentation": Risk.LOW,
     "create_spreadsheet": Risk.LOW,
     "google_auth_status": Risk.LOW,
+    "self_check":         Risk.LOW,
 
     # Style / memory / personality — local, reversible
     "set_mode":          Risk.LOW,

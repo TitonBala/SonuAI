@@ -371,6 +371,32 @@ def _summary_recall(lang: str, memory) -> str | None:
     }[lang]
 
 
+
+# ── Screen-question detection (v3.2.4, master-plan P2.2) ─────────────────
+# Screen *understanding* needs a vision model, so it stays online-only
+# (no local LLM — project policy). What offline CAN do is recognise the
+# intent instantly, save the question, and tell the user honestly that
+# the screen will be looked at the moment the internet returns (the
+# deliver path queues the words for the reconnect flush). Capture
+# itself is local; understanding rides the reconnect.
+_SCREEN_WORDS = ("स्क्रीन", "স্ক্রিন", "screen", "পর্দা")
+_SCREEN_VERBS = ("क्या", "দেখ", "देख", "दिखा", "बता", "কী", "কি", "বলো",
+                 "kya", "batao", "dikhao", "dekho",
+                 "what", "see", "show", "look", "tell", "on the")
+
+
+def looks_like_screen_question(text: str) -> bool:
+    """True when the utterance asks what is on the screen (bn/hi/en)."""
+    try:
+        t = str(text or "").lower()
+        if not t:
+            return False
+        return (any(w in t for w in _SCREEN_WORDS)
+                and any(v in t for v in _SCREEN_VERBS))
+    except Exception:
+        return False
+
+
 def offline_reply(text: str, *, lang: str | None = None,
                   memory=None, rolling: str = "") -> str | None:
     """Best grounded local answer for `text`, or None when unknown."""
