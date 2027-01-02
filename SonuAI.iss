@@ -16,7 +16,7 @@
 ; ============================================================
 
 #define MyAppName "Sonu AI"
-#define MyAppVersion "3.2.6"
+#define MyAppVersion "3.2.7"
 #define MyAppPublisher "Sonu AI Project"
 #define MyAppURL "https://github.com/TitonBala/SonuAI"
 #define MyAppExeName "SonuAI.exe"

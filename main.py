@@ -4052,26 +4052,44 @@ class SonuAILive:
                     lang = str(self._current_live_language() or "hi").lower()[:2]
                 except Exception:
                     pass
-                if not tinyasr_bridge.available(lang):
-                    # v3.0.0: say so ONCE, loudly — silent returns made
-                    # the dead offline microphone undiagnosable.
-                    if not getattr(self, "_offline_ear_warned", False):
-                        self._offline_ear_warned = True
-                        _why = tinyasr_bridge.diagnose(lang)
-                        print(f"[OfflineEar] \u26a0\ufe0f offline ear unavailable: {_why}")
-                        try:
-                            self.ui.write_log(
-                                f"\u26a0\ufe0f Offline microphone hearing unavailable ({_why}).")
-                        except Exception:
-                            pass
-                    return
                 samples = np.frombuffer(pcm_bytes, dtype=np.int16)
                 if samples.size < 8000:  # < 0.5 s — not a real utterance
                     return
-                text = (tinyasr_bridge.transcribe(samples, lang=lang) or "").strip()
+                # v3.2.7: primary language first, then the other bundled
+                # ears. A user speaking another language (or a missing
+                # primary model) was previously met with total silence;
+                # now the other ears get their chance. The language
+                # lock downstream still decides what is acted on —
+                # switch commands pass, plain foreign text waits.
+                _cands = [lang] + [_l for _l in ("hi", "bn", "en") if _l != lang]
+                text = ""
+                _heard_lang = lang
+                for _cl in _cands:
+                    try:
+                        if not tinyasr_bridge.available(_cl):
+                            continue
+                        _t = (tinyasr_bridge.transcribe(samples, lang=_cl) or "").strip()
+                    except Exception:
+                        _t = ""
+                    if len(_t) >= 2:
+                        text = _t
+                        _heard_lang = _cl
+                        break
                 if len(text) < 2:
+                    if not tinyasr_bridge.available(lang):
+                        # v3.0.0: say so ONCE, loudly — silent returns made
+                        # the dead offline microphone undiagnosable.
+                        if not getattr(self, "_offline_ear_warned", False):
+                            self._offline_ear_warned = True
+                            _why = tinyasr_bridge.diagnose(lang)
+                            print(f"[OfflineEar] \u26a0\ufe0f offline ear unavailable: {_why}")
+                            try:
+                                self.ui.write_log(
+                                    f"\u26a0\ufe0f Offline microphone hearing unavailable ({_why}).")
+                            except Exception:
+                                pass
                     return
-                print(f"[OfflineEar] 🎧 heard: {text!r}")
+                print(f"[OfflineEar] 🎧 heard ({_heard_lang}): {text!r}")
                 try:
                     self.ui.write_log(f"You: {text}")
                 except Exception:
