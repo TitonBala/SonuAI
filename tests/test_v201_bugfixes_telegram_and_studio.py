@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v201_version_and_zero_offline_tts_llm():
-    assert main.APP_VERSION == "3.0.0"
+    assert main.APP_VERSION == "3.1.0"
     mae_src = (ROOT / "core" / "studio" / "media_apk_engine.py").read_text(encoding="utf-8")
     assert "pyttsx3" not in mae_src
     assert "api_keys" not in mae_src

@@ -106,6 +106,26 @@ jobs:
               Write-Host "ASSET-OK tinyasr-bn-tzf"
             } catch { $failed += "tinyasr-bn-gunzip"; Write-Warning "ASSET-FAIL tinyasr-bn-gunzip : $($_.Exception.Message)" }
           }
+          # v3.1.0: English + Hindi ears too (trilingual offline hearing).
+          # Filenames match core/voice/tinyasr_bridge._LANG_MODELS exactly.
+          # Best-effort like the rest: failures land in $failed -> warning
+          # only (build survives on bn); offline engine degrades gracefully.
+          Get-Asset "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/en-es-it-pt.tzf.gz" "$env:RUNNER_TEMP\en-es-it-pt.tzf.gz" "tinyasr-en-gz"
+          if (Test-Path "$env:RUNNER_TEMP\en-es-it-pt.tzf.gz") {
+            try {
+              python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\en-es-it-pt.tzf.gz','rb'), open(r'assets\voice\en-es-it-pt.tzf','wb'))"
+              if ($LASTEXITCODE -ne 0) { throw "gunzip exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK tinyasr-en-tzf"
+            } catch { $failed += "tinyasr-en-gunzip"; Write-Warning "ASSET-FAIL tinyasr-en-gunzip : $($_.Exception.Message)" }
+          }
+          Get-Asset "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/hi-mr-ur.tzf.gz" "$env:RUNNER_TEMP\hi-mr-ur.tzf.gz" "tinyasr-hi-gz"
+          if (Test-Path "$env:RUNNER_TEMP\hi-mr-ur.tzf.gz") {
+            try {
+              python -c "import gzip,shutil; shutil.copyfileobj(gzip.open(r'$env:RUNNER_TEMP\hi-mr-ur.tzf.gz','rb'), open(r'assets\voice\hi-mr-ur.tzf','wb'))"
+              if ($LASTEXITCODE -ne 0) { throw "gunzip exit $LASTEXITCODE" }
+              Write-Host "ASSET-OK tinyasr-hi-tzf"
+            } catch { $failed += "tinyasr-hi-gunzip"; Write-Warning "ASSET-FAIL tinyasr-hi-gunzip : $($_.Exception.Message)" }
+          }
           # Silero VAD required by the tinyasr loader (repo default branch is master)
           Get-Asset "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx" "assets\voice\silero_vad.onnx" "silero-vad"
           # v3.0.0: bundle the MSVC runtime next to tinyasr.dll. On PCs
@@ -261,13 +281,17 @@ jobs:
           # (int8 sounded harsh/robotic on device), always keeps the
           # tiny-swara bn fallback, and bundles yt-dlp so the native
           # player can stream videos whose owners block embedding.
-          # Caps: 400 MiB target on main, 416 MiB absolute sanity cap
+          # Caps: 490 MiB target on main, 512 MiB absolute sanity cap
           # (still catches runaway bloat).
-          Write-Host "Installer size: $bytes bytes ($mib MiB; offline-voice cap <= 400 MiB)"
-          if ($bytes -gt 436207616) { throw "Installer exceeds 416 MiB sanity cap: $mib MiB" }
-          if ($bytes -gt 419430400) {
-            if ($env:GITHUB_REF -eq "refs/heads/main") { throw "Installer $mib MiB exceeds 400 MiB offline-voice cap" }
-            Write-Warning "Installer over 400 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
+          # v3.1.0: raised from 400/416 MiB to fit the en+hi tinyASR ears
+          # (trilingual offline hearing alongside bn). The bn-only ear
+          # mistranscribed Hindi/English speech offline; user priority is
+          # best output with size secondary. Caps still trip on accidents.
+          Write-Host "Installer size: $bytes bytes ($mib MiB; offline-voice cap <= 490 MiB)"
+          if ($bytes -gt 536870912) { throw "Installer exceeds 512 MiB sanity cap: $mib MiB" }
+          if ($bytes -gt 513802240) {
+            if ($env:GITHUB_REF -eq "refs/heads/main") { throw "Installer $mib MiB exceeds 490 MiB offline-voice cap" }
+            Write-Warning "Installer over 490 MiB target on this branch build: $mib MiB (test artifact still uploaded)"
           }
 
       - name: Resolve source version

@@ -53,7 +53,7 @@ from core.studio import project_api_hub as pah
 
 
 def test_module1_single_instance_wakeup_ipc(tmp_path):
-    assert main.APP_VERSION == "3.0.0"
+    assert main.APP_VERSION == "3.1.0"
     restored = {"count": 0}
 
     class DummyUI:

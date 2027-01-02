@@ -2109,6 +2109,39 @@ def _capture_screen_frame_inner() -> bytes | None:
         return None
 
 
+# -- Vibe Coding one-shot mode helpers (v3.1.0, pure + testable) ---
+_VIBE_TOKENS = ("vibe coding", "vibe-coding", "ভাইব কোডিং", "ভাইবকোডিং")
+_VIBE_LATIN_ON = re.compile(r"\b(on|start|enable|activate|begin)\b")
+_VIBE_LATIN_OFF = re.compile(r"\b(off|stop|disable|exit|close)\b")
+
+
+def _vibe_toggle_kind(text: str):
+    """Return "on" / "off" / None for a vibe-coding toggle utterance."""
+    raw = str(text or "")
+    low = raw.lower()
+    if not any(t in low for t in _VIBE_TOKENS) and "ভাইব" not in raw:
+        return None
+    if any(t in raw for t in ("বন্ধ", "থামাও")) or _VIBE_LATIN_OFF.search(low):
+        return "off"
+    if any(t in raw for t in ("চালু", "শুরু", "খোলো", "খুলো")) or _VIBE_LATIN_ON.search(low):
+        return "on"
+    return None
+
+
+def _vibe_strip_toggle_words(text: str) -> str:
+    """Brief text minus vibe/toggle/filler words (pure helper)."""
+    s = str(text or "")
+    s = re.sub(r"(?i)vibe[\s\-]*coding", " ", s)
+    s = s.replace("ভাইব কোডিং", " ").replace("ভাইবকোডিং", " ")
+    s = re.sub(r"\b(on|off|start|stop|enable|disable|activate|begin|please|turn|switch)\b",
+               " ", s, flags=re.I)
+    for _w in ("চালু", "বন্ধ", "শুরু", "থামাও", "খোলো", "খুলো",
+               "করো", "করুন", "এখন", "দাও", "দিন"):
+        s = s.replace(_w, " ")
+    s = re.sub(r"\s+", " ", s).strip(" ।.,!?-—")
+    return s.strip()
+
+
 class SonuAILive:
 
     # Class-level defaults: the PortAudio mic callback can fire BEFORE
@@ -2274,6 +2307,14 @@ class SonuAILive:
             # Same echo gate for the wake detector: it must never fire on
             # Sonu's own speaker output either.
             wake_service.echo_gate = self._echo_gate
+            # v3.1.0: one utterance starts everything — begin listening
+            # at launch. The service re-checks mic consent, engine
+            # availability and model presence inside start() and never
+            # raises, so this stays safe when any piece is missing.
+            # (Tray toggle still stops/starts it on demand.)
+            if not getattr(self, "_agent_off", False):
+                _wr = wake_service.start()
+                print(f"[WakeWord] {_wr}")
         except Exception:
             pass
         # Apply persisted opt-in choices before session workers can capture data.
@@ -2467,7 +2508,30 @@ class SonuAILive:
             if getattr(self, "_agent_off", False):
                 return
             if not self._ready or not self.session:
-                print("[WakeWord] ⚠️ Ignored — session not ready.")
+                # v3.1.0: offline wake still counts (one utterance
+                # starts work) — unmute so the offline ear takes the
+                # command, and confirm out loud. Was: silently ignored.
+                self.ui.muted = False
+                try:
+                    self.ui._safe_ui(self.ui._draw_mute_button)
+                except Exception:
+                    pass
+                try:
+                    self.ui.write_log(
+                        "SYS: Wake word heard (offline) — I'm listening, friend.")
+                except Exception:
+                    pass
+                _now = time.monotonic()
+                if _now - float(getattr(self, "_wake_ack_ts", 0.0) or 0.0) >= 30.0:
+                    self._wake_ack_ts = _now
+                    try:
+                        _wl = str(self._current_live_language() or "").lower()
+                    except Exception:
+                        _wl = ""
+                    _ack = ("বলো বন্ধু, আমি শুনছি।" if _wl.startswith("bn")
+                            else "Yes friend, I'm listening." if _wl.startswith("en")
+                            else "बोलो दोस्त, मैं सुन रहा हूँ।")
+                    self._offline_speak(_ack, force=True)
                 return
             self.ui.muted = False
             try:
@@ -2842,6 +2906,135 @@ class SonuAILive:
         "ঠিক আছে শুরু করো", "yes start", "हाँ शुरू करो",
     )
 
+    def _vibe_say(self, kind: str) -> None:
+        """Short emotional confirmation for vibe-coding changes (v3.1.0)."""
+        try:
+            _msgs = {
+                "bn": {
+                    "on": "ঠিক আছে বন্ধু! ভাইব কোডিং মোড চালু — এবার শুধু বলো কী বানাবো, আমি একবারেই শুরু করে দেব।",
+                    "off": "ঠিক আছে বন্ধু, ভাইব কোডিং মোড বন্ধ করলাম।",
+                    "queued": "বুঝেছি বন্ধু! তোমার কাজটা লিখে রাখলাম — ইন্টারনেট পেলেই একবারেই শুরু করে দেব।",
+                },
+                "en": {
+                    "on": "Got it, friend! Vibe Coding mode is on - just say what to build and I'll start right away.",
+                    "off": "Okay friend, Vibe Coding mode is off.",
+                    "queued": "Got it, friend! I've saved your task - as soon as the internet is back I'll start it right away.",
+                },
+                "hi": {
+                    "on": "ठीक है दोस्त! वाइब कोडिंग मोड चालू — बस बताओ क्या बनाऊँ, मैं अभी शुरू कर दूँगा।",
+                    "off": "ठीक है दोस्त, वाइब कोडिंग मोड बंद कर दिया।",
+                    "queued": "समझ गया दोस्त! तुम्हारा काम नोट कर लिया — इंटरनेट आते ही तुरंत शुरू कर दूँगा।",
+                },
+            }
+            try:
+                _lang = str(self._current_live_language() or "").lower()
+            except Exception:
+                _lang = ""
+            _code = ("bn" if _lang.startswith("bn")
+                     else "en" if _lang.startswith("en") else "hi")
+            _msg = _msgs[_code].get(kind) or _msgs["en"].get(kind, "")
+            if not _msg:
+                return
+            try:
+                self.ui.write_log(f"Sonu AI: {_msg}")
+            except Exception:
+                pass
+            if (getattr(self, "session", None) is not None
+                    and getattr(self, "_ready", False)):
+                try:
+                    self.speak(_msg)
+                    return
+                except Exception:
+                    pass
+            self._offline_speak(_msg, force=True)
+        except Exception:
+            pass
+
+    def _maybe_vibe_coding(self, text: str):
+        """One-utterance vibe-coding mode (v3.1.0, additive).
+
+        Returns False (not vibe-related), "toggle"/"queued"
+        (handled - caller returns), or a transformed brief string
+        to deliver to Live. Never raises.
+        """
+        try:
+            raw = str(text or "").strip()
+            if not raw:
+                return False
+            low = raw.lower()
+            has_vibe = any(t in low for t in _VIBE_TOKENS) or "ভাইব" in raw
+            mode_on = bool(getattr(self, "_vibe_coding", False))
+            kind = _vibe_toggle_kind(raw)
+            if kind == "off":
+                if mode_on or has_vibe:
+                    self._vibe_coding = False
+                    self._vibe_say("off")
+                    try:
+                        self.ui.write_action("Vibe Coding mode OFF")
+                    except Exception:
+                        pass
+                    return "toggle"
+                return False
+            if not mode_on and not has_vibe:
+                return False
+            brief = _vibe_strip_toggle_words(raw) if has_vibe else raw
+            if has_vibe and len(brief) < 4:
+                # Bare toggle ("vibe coding চালু করো" / "vibe coding")
+                self._vibe_coding = True
+                self._vibe_say("on")
+                try:
+                    self.ui.write_action(
+                        "Vibe Coding mode ON - just say what to build")
+                except Exception:
+                    pass
+                return "toggle"
+            # A real one-shot brief: mode on, or vibe token = implicit on.
+            self._vibe_coding = True
+            if not brief:
+                brief = raw
+            try:
+                self.ui.write_log(f"SYS: Vibe coding brief: {brief[:160]}")
+            except Exception:
+                pass
+            if (getattr(self, "session", None) is not None
+                    and getattr(self, "_ready", False)):
+                return ("[VIBE CODING MODE - one-shot brief] Execute this "
+                        "end-to-end with your tools right now (create/edit "
+                        "files, run and verify) without asking follow-up "
+                        "questions. If it is not a coding task, just respond "
+                        "normally. Brief: " + brief)
+            # Offline: save the brief; it fires the moment Live reconnects.
+            _q = getattr(self, "_vibe_queue", None)
+            if _q is None:
+                _q = self._vibe_queue = []
+            if brief not in _q:
+                _q.append(brief)
+            self._vibe_say("queued")
+            return "queued"
+        except Exception:
+            return False
+
+    def _flush_vibe_queue(self) -> None:
+        """Deliver vibe briefs queued while offline (called on connect)."""
+        try:
+            _q = getattr(self, "_vibe_queue", None)
+            if not _q:
+                return
+            _items = list(_q)
+            _q.clear()
+            for _brief in _items:
+                threading.Thread(
+                    target=self._on_text_command, args=(_brief,),
+                    kwargs={"source": "pc"}, daemon=True,
+                    name="SonuVibeFlush").start()
+            try:
+                self.ui.write_log(
+                    f"SYS: Vibe coding - starting {len(_items)} saved brief(s).")
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     def _maybe_auto_start_project(self, text: str) -> bool:
         """Start project work immediately when the user asks for it.
 
@@ -2980,6 +3173,17 @@ class SonuAILive:
         self._maybe_auto_start_project(clean)
         self._last_user_transcript = clean
         self._last_user_transcript_ts = time.monotonic()
+        # v3.1.0 vibe-coding one-shot mode (additive; never raises).
+        # Toggles are handled here; briefs are either prefixed for
+        # Live delivery or queued while offline.
+        try:
+            _vibe = self._maybe_vibe_coding(clean)
+        except Exception:
+            _vibe = False
+        if _vibe in ("toggle", "queued"):
+            return
+        if isinstance(_vibe, str) and _vibe:
+            clean = _vibe
         try:
             from core.automation.task_supervisor import detect_natural_stop_command, get_task_supervisor
             _sup_t = get_task_supervisor()
@@ -3574,6 +3778,16 @@ class SonuAILive:
                         self._offline_ear_speech = False
                         self._offline_ear_silence = 0.0
                         self._transcribe_offline_segment(segment)
+                # v3.1.0: long continuous speech flushes every ~12 s so
+                # a long one-shot command is transcribed in parts
+                # instead of losing its head to the 20 s buffer cap.
+                if (getattr(self, "_offline_ear_speech", False)
+                        and len(buf) >= 16000 * 2 * 12):
+                    segment = bytes(buf)
+                    buf.clear()
+                    self._offline_ear_speech = False
+                    self._offline_ear_silence = 0.0
+                    self._transcribe_offline_segment(segment)
             except Exception:
                 pass
 
@@ -3792,6 +4006,7 @@ class SonuAILive:
                         _eng = getattr(
                             getattr(mgr, "_tts", None), "_last_engine", None)
                         if _eng:
+                            self._last_offline_engine = _eng
                             _seen = getattr(self, "_offline_engine_seen", None)
                             if _seen is None:
                                 _seen = self._offline_engine_seen = set()
@@ -3850,6 +4065,9 @@ class SonuAILive:
             hearing = "online hearing"
         last = str(getattr(self, "_last_offline_voice_lang", "") or "").strip().upper()
         tail = f"; last offline-spoken: {last}" if last else ""
+        _eng = getattr(self, "_last_offline_engine", None)
+        if _eng:
+            tail += f" via {_eng[1]}"
         return f"Voice now: {mode}; hearing: {hearing}{tail}"
 
     def _on_project_completion_event(self, ev: dict):
@@ -7920,6 +8138,11 @@ class SonuAILive:
                     log("Gemini session CONNECTED")
                     print("[SONUAI] ✅ Connected.")
                     self._reconnecting = False
+                    # v3.1.0: fire vibe briefs saved while offline.
+                    try:
+                        self._flush_vibe_queue()
+                    except Exception:
+                        pass
                     if hasattr(self, "_fsm"):
                         self._fsm.to("LIVE")            # v1.5.6 FSM
                     _HEALTH.inc("connect_success")
