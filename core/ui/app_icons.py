@@ -545,10 +545,14 @@ def apply_dedicated_app_taskbar_icon(
                     if "." in page_part and " " not in page_part:
                         page_part = hint
                     user32.SetWindowTextW(hwnd, f"{pfx} {page_part}")
+            # v3.2.6: timed SendMessageTimeoutW (SMTO_ABORTIFHUNG via
+            # _send_seticon) — the plain SendMessageW used here before
+            # could wedge this worker thread indefinitely while the
+            # target window's GUI thread was busy loading a page.
             if hicon_big:
-                user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+                _send_seticon(hwnd, ICON_BIG, hicon_big)
             if hicon_small:
-                user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+                _send_seticon(hwnd, ICON_SMALL, hicon_small)
             if restore_visible:
                 user32.ShowWindow(hwnd, SW_RESTORE)
                 user32.SetWindowPos(hwnd, 0, 120, 70, 1220, 820, SWP_SHOWWINDOW)

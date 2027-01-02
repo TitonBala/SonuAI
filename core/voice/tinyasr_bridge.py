@@ -24,8 +24,10 @@ _LOCK = threading.Lock()
 _LIB = None
 _LIB_TRIED = False
 _LIB_ERROR = ""
-_MODELS = None
-_MODELS_KEY: tuple[str, str] | None = None
+_MODELS_CACHE: dict[tuple[str, str], object] = {}
+_LANGS_CACHE: dict[tuple[str, str], list[str]] = {}
+_VAD_PATH = None
+_VAD_TRIED = False
 
 _LANG_MODELS = {
     "bn": ("bn.tzf",),
@@ -111,7 +113,7 @@ def available(lang: str = "hi") -> bool:  # v3.2.3: agent default is Hindi
             return False
         if _model_path(lang) is None:
             return False
-        return find_voice_asset("silero_vad.onnx") is not None
+        return _vad_path() is not None
     except Exception:
         return False
 
@@ -127,18 +129,36 @@ def diagnose(lang: str = "hi") -> str:
             return f"native library unavailable ({_LIB_ERROR or 'not found'})"
         if _model_path(lang) is None:
             return f"ASR model for '{lang}' is not bundled"
-        if find_voice_asset("silero_vad.onnx") is None:
+        if _vad_path() is None:
             return "silero_vad.onnx (VAD) is not bundled"
         return "ready"
     except Exception as e:  # never raise into callers
         return f"check failed: {type(e).__name__}: {e}"
 
 
+def _vad_path():
+    """Memoised VAD asset lookup (v3.2.6): globbing candidate dirs on
+    every utterance was pure overhead in the offline-ear hot path."""
+    global _VAD_PATH, _VAD_TRIED
+    if not _VAD_TRIED:
+        _VAD_TRIED = True
+        try:
+            _VAD_PATH = find_voice_asset("silero_vad.onnx")
+        except Exception:
+            _VAD_PATH = None
+    return _VAD_PATH
+
+
 def _models_for(asr_path, vad_path):
-    global _MODELS, _MODELS_KEY
+    """Per-language model cache (v3.2.6, P3 latency): the single-slot
+    cache freed + reloaded the native models on EVERY language switch
+    (bn<->hi<->en conversations paid a full model load per switch).
+    Handles now live for the process lifetime (bounded: 3 languages),
+    keyed by (asr_path, vad_path) exactly like before."""
     key = (str(asr_path), str(vad_path))
-    if _MODELS is not None and _MODELS_KEY == key:
-        return _MODELS
+    cached = _MODELS_CACHE.get(key)
+    if cached is not None:
+        return cached
     lib = _LIB
     err = ctypes.create_string_buffer(512)
     m = lib.tinyasr_load_file(
@@ -146,17 +166,13 @@ def _models_for(asr_path, vad_path):
     )
     if not m:
         raise RuntimeError(err.value.decode("utf-8", "ignore") or "tinyasr_load_file failed")
-    if _MODELS is not None:
-        try:
-            lib.tinyasr_free(_MODELS)
-        except Exception:
-            pass
-    _MODELS = m
-    _MODELS_KEY = key
+    _MODELS_CACHE[key] = m
     return m
 
 
-def _model_languages(lib, models) -> list[str]:
+def _model_languages(lib, models, cache_key=None) -> list[str]:
+    if cache_key is not None and cache_key in _LANGS_CACHE:
+        return list(_LANGS_CACHE[cache_key])
     out: list[str] = []
     try:
         for i in range(int(lib.tinyasr_lang_count(models))):
@@ -165,6 +181,8 @@ def _model_languages(lib, models) -> list[str]:
                 out.append(raw.decode("utf-8", "ignore"))
     except Exception:
         pass
+    if cache_key is not None and out:
+        _LANGS_CACHE[cache_key] = list(out)
     return out
 
 
@@ -178,7 +196,7 @@ def transcribe(samples, lang: str = "hi", beam: int = 4) -> str | None:
         if lib is None:
             return None
         asr_path = _model_path(lang)
-        vad_path = find_voice_asset("silero_vad.onnx")
+        vad_path = _vad_path()
         if asr_path is None or vad_path is None:
             return None
         arr = np.asarray(samples).ravel()
@@ -190,7 +208,8 @@ def transcribe(samples, lang: str = "hi", beam: int = 4) -> str | None:
             arr = arr.astype(np.float32, copy=False)
         with _LOCK:
             models = _models_for(asr_path, vad_path)
-            langs = _model_languages(lib, models)
+            langs = _model_languages(
+                lib, models, cache_key=(str(asr_path), str(vad_path)))
             use_lang = str(lang)
             if langs and use_lang.lower() not in [x.lower() for x in langs]:
                 match = [x for x in langs if x.lower().startswith(use_lang.lower())]

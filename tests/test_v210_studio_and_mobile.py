@@ -21,9 +21,9 @@ from PIL import Image
 
 def test_v210_version_and_iss_alignment():
     import main
-    assert main.APP_VERSION == "3.2.5"
+    assert main.APP_VERSION == "3.2.6"
     iss_txt = (Path(__file__).resolve().parent.parent / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "3.2.5"' in iss_txt
+    assert '#define MyAppVersion "3.2.6"' in iss_txt
 
 
 def test_v210_proactive_completion_listener_and_reconnect_safe_speak(tmp_path):

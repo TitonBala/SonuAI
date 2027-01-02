@@ -96,7 +96,10 @@ class OfflineVoiceManager:
             mouth = {}
         ears_ready = False
         try:
-            ears_ready = bool(self.ear_available("bn") or self.ear_available("en"))
+            # v3.2.6: check all three trilingual ears (hi included —
+            # the agent default language was missing from this probe).
+            ears_ready = any(
+                bool(self.ear_available(_l)) for _l in ("bn", "hi", "en"))
         except Exception:
             ears_ready = False
         return {
