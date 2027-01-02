@@ -90,7 +90,8 @@ def _slug(text: str, max_len: int = 40) -> str:
 _STORE_MARKERS = {
     "bn": ("মনে রাখো", "মনে রেখো", "মনে রাখিস"),
     "hi": ("याद रखो", "याद रखना", "याद रखिए"),
-    "en": ("remember that", "please remember", "remember:"),
+    "en": ("remember that", "please remember", "remember:",
+           "remember my", "remember this", "remember it"),
 }
 _FORGET_MARKERS = {
     "bn": ("ভুলে যাও", "ভুলে যেয়ো"),
@@ -163,13 +164,25 @@ def _tail_after(text: str, markers) -> str | None:
     for m in markers:
         idx = low.find(m)
         if idx >= 0:
-            tail = text[idx + len(m):].strip(" :—-।.!")
+            tail = text[idx + len(m):].strip(" :—-।.!,")
             return tail if len(tail) >= 3 else None
     return None
 
 
 def _do_store(lang: str, text: str) -> str | None:
     tail = _tail_after(text, _STORE_MARKERS[lang])
+    if not tail and "?" not in text and "？" not in text:
+        # Trailing-marker form: "<fact> মনে রাখো" / "<fact>, remember it"
+        # (v3.2.1 audit fix: the natural word order used to store
+        # nothing and silently fall through to no answer).
+        _low2 = text.lower()
+        for _m in _STORE_MARKERS[lang]:
+            _idx2 = _low2.find(_m)
+            if _idx2 > 0:
+                _head = text[:_idx2].strip(" :—-।.!,")
+                if len(_head) >= 3:
+                    tail = _head
+                break
     if not tail:
         return None
     low = text.lower()

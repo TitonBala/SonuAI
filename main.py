@@ -2172,6 +2172,16 @@ def _vibe_looks_like_task(text: str) -> bool:
     return any(t in low for t in _VIBE_TASK_TOKENS if t.isascii())
 
 
+def _vibe_reply_asks_question(out: str) -> bool:
+    """True when a model reply reads like a clarifying question:
+    short and ending in a question mark (v3.2.1 spoken-vibe
+    recovery gate; pure + testable)."""
+    s = str(out or "").strip()
+    if not s or len(s) > 240:
+        return False
+    return s.endswith(("?", "？"))
+
+
 class SonuAILive:
 
     # Class-level defaults: the PortAudio mic callback can fire BEFORE
@@ -5270,6 +5280,23 @@ class SonuAILive:
             "4. For image editing, logo design, or video editing, use `image_editor`, `video_editor`, or `project_manager`.\n"
             "5. PROJECT RULE: when the user asks to start/build/run project work ('project-এর কাজ শুরু করো', 'start the development'), IMMEDIATELY call `project_manager` with action='build' for that project in the same turn — the runtime also auto-starts it from their words. NEVER merely SAY you are starting/instructing the team without calling the tool; the user has complained work does not start when you only narrate it.\n"
         )
+        if getattr(self, "_vibe_coding", True):
+            # v3.2.1: spoken briefs reach the model as raw audio (the
+            # text-path vibe prefix never applies), so the always-on
+            # execution contract also lives in the system instruction.
+            # Scoped to build/create/fix work; safety guards for
+            # irreversible/outward actions below still apply.
+            parts.append(
+                "[VIBE CODING MODE — VOICE-FIRST EXECUTION]\n"
+                "The user operates this PC and all projects entirely by voice, one utterance at a time. "
+                "When they ask to BUILD / CREATE / MAKE / FIX anything (app, website, script, coding project, file work), "
+                "execute it END-TO-END in the same turn with your tools: choose sensible defaults yourself, "
+                "create the project if needed, build/run it, verify the result, then report briefly. "
+                "Do NOT ask clarifying questions for build/create/fix briefs, and never merely narrate that work is starting — actually call the tools. "
+                "Still follow every confirmation/safety guard for irreversible or outward-facing actions "
+                "(deleting user files, sending messages/posts, payments): invoke with confirm=false and let the guard ask. "
+                "Ordinary chat, greetings and questions: reply normally and instantly (the instant voice rule still applies).\n"
+            )
         if _extras:
             parts.append(_extras)
         parts.append(sys_prompt)
@@ -7647,6 +7674,36 @@ class SonuAILive:
                             model_txt_buf = []
                             if full_out:
                                 self._record_ai_utterance_for_echo_shield(full_out)
+
+                            # v3.2.1 spoken-vibe recovery: a spoken build
+                            # brief bypasses the text-path vibe prefix
+                            # (audio goes straight to the model). If the
+                            # model deflected with a clarifying question
+                            # instead of acting, send ONE directive turn
+                            # so the same utterance completes end-to-end.
+                            try:
+                                if (getattr(self, "_vibe_coding", True)
+                                        and full_out and full_in
+                                        and self._ready and self.session is not None
+                                        and _vibe_looks_like_task(full_in)
+                                        and _vibe_reply_asks_question(full_out)):
+                                    _directive = (
+                                        "[VIBE CODING MODE] Your last reply asked a clarifying "
+                                        "question instead of acting. The user's spoken brief "
+                                        "was complete: \"" + full_in[:300] + "\". Execute it "
+                                        "end-to-end NOW with your tools (choose sensible "
+                                        "defaults; no more clarifying questions for this "
+                                        "brief). If you already completed it, confirm "
+                                        "briefly instead of repeating the work.")
+                                    _slock = getattr(self, "_send_lock", None)
+                                    if _slock is not None:
+                                        async with _slock:
+                                            self.session.send_realtime_input(text=_directive)
+                                    else:
+                                        self.session.send_realtime_input(text=_directive)
+                                    print("[VibeVoice] ↪️ clarification-recovery directive sent")
+                            except Exception:
+                                pass
 
                             # Close the live-typing line; if no chunk was
                             # ever streamed (transcription off / text-only
