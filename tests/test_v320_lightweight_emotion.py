@@ -230,11 +230,13 @@ class SizeDietPinsTest(unittest.TestCase):
         self.assertNotIn('_data("yt_dlp")', spec)
         self.assertNotIn('"playwright", "openwakeword"', spec)
 
-    def test_ci_bn_ear_only_and_original_caps(self):
+    def test_ci_trilingual_ears_and_original_caps(self):
+        # v3.2.2: en/hi ears restored (user mandate: 3 languages, ears
+        # always open). Caps stay at the original 400/416 MiB values.
         ci = _read(".github/workflows/windows-installer.yml")
         self.assertIn("models/bn.tzf.gz", ci)
-        self.assertNotIn("en-es-it-pt", ci)
-        self.assertNotIn("hi-mr-ur", ci)
+        self.assertIn("models/en-es-it-pt.tzf.gz", ci)
+        self.assertIn("models/hi-mr-ur.tzf.gz", ci)
         self.assertIn("436207616", ci)  # 416 MiB sanity cap
         self.assertIn("419430400", ci)  # 400 MiB main target
         self.assertNotIn("536870912", ci)

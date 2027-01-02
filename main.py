@@ -2237,6 +2237,12 @@ class SonuAILive:
         self._phase         = PHASE_IDLE
         self._phase_lock    = threading.Lock()
         self._rolling_parts = []
+        # v3.2.2: briefs queued while offline survive restarts via the
+        # one core memory (see _restore_vibe_queue).
+        try:
+            self._restore_vibe_queue()
+        except Exception:
+            pass
         self._rolling_len   = 0
         self._roll_turns    = 0
         self._human_confirmed = False
@@ -3060,6 +3066,10 @@ class SonuAILive:
                 _q = self._vibe_queue = []
             if brief not in _q:
                 _q.append(brief)
+            try:
+                self._persist_vibe_queue()
+            except Exception:
+                pass
             self._vibe_say("queued")
             return "queued"
         except Exception:
@@ -3073,6 +3083,10 @@ class SonuAILive:
                 return
             _items = list(_q)
             _q.clear()
+            try:
+                self._persist_vibe_queue()
+            except Exception:
+                pass
             for _brief in _items:
                 threading.Thread(
                     target=self._on_text_command, args=(_brief,),
@@ -3083,6 +3097,41 @@ class SonuAILive:
                     f"SYS: Vibe coding - starting {len(_items)} saved brief(s).")
             except Exception:
                 pass
+        except Exception:
+            pass
+
+    def _persist_vibe_queue(self) -> None:
+        """Save queued offline vibe briefs into the ONE core memory
+        (v3.2.2 unified memory) so a restart never loses a spoken
+        one-shot brief. Stored as a JSON string under notes (the
+        memory sanitizer keeps string values intact)."""
+        try:
+            _items = [str(x) for x in (getattr(self, "_vibe_queue", None) or [])]
+            update_memory({"notes": {"vibe_queue_pending": {"value": json.dumps(_items[-20:])}}})
+        except Exception:
+            pass
+
+    def _restore_vibe_queue(self) -> None:
+        """Reload briefs queued while offline before a restart (v3.2.2)."""
+        try:
+            if getattr(self, "_vibe_queue", None):
+                return
+            _mem = load_memory()
+            _entry = ((_mem.get("notes") or {}).get("vibe_queue_pending") or {})
+            _val = _entry.get("value") if isinstance(_entry, dict) else _entry
+            _items = []
+            if isinstance(_val, str) and _val.strip():
+                try:
+                    _parsed = json.loads(_val)
+                    if isinstance(_parsed, list):
+                        _items = [str(x) for x in _parsed if str(x).strip()]
+                except Exception:
+                    _items = []
+            elif isinstance(_val, list):
+                _items = [str(x) for x in _val if str(x).strip()]
+            if _items:
+                self._vibe_queue = _items[:20]
+                print(f"[VibeQueue] restored {len(self._vibe_queue)} saved brief(s)")
         except Exception:
             pass
 
@@ -3342,6 +3391,14 @@ class SonuAILive:
                 if reply:
                     self.ui.write_log(f"Sonu AI: {reply}")
                     self._update_rolling(text, reply)
+                    # v3.2.2 unified memory: offline turns persist to the
+                    # SAME core memory right away (online turns persist
+                    # at turn-complete; quit/agent_off persist too), so
+                    # nothing is ever split online/offline.
+                    try:
+                        self._persist_rolling_summary()
+                    except Exception:
+                        pass
                     # Live is down: also SPEAK the fallback answer with the
                     # bundled offline voice so it is heard, not just shown.
                     if self.session is None or not self._ready:

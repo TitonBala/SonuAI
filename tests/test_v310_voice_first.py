@@ -229,20 +229,20 @@ class VoiceFirstSourcePinsTest(unittest.TestCase):
         self.assertLess(auto, vibe)
 
 
-class EarStagingSizeDietTest(unittest.TestCase):
-    def test_ci_stages_bn_ear_only_and_caps_restored(self):
-        # v3.2.0 reversal of the v3.1.0 en/hi ears (+63 MB): user
-        # directive is smallest size; bn ear (primary language) stays,
-        # en/hi offline hearing reports unavailable loudly via the
-        # bridge diagnose path instead of silently mistranscribing.
+class TrilingualEarStagingTest(unittest.TestCase):
+    def test_ci_stages_trilingual_ears_and_caps(self):
+        # v3.2.2: en/hi ears restored (user mandate: bn/hi/en agent
+        # languages, ears always open online+offline). Filenames pinned
+        # to tinyasr_bridge._LANG_MODELS; caps stay 400/416 MiB.
         from core.voice import tinyasr_bridge
 
         ci = _read(".github/workflows/windows-installer.yml")
         self.assertEqual(tinyasr_bridge._LANG_MODELS["bn"], ("bn.tzf",))
+        self.assertEqual(tinyasr_bridge._LANG_MODELS["en"][0], "en-es-it-pt.tzf")
+        self.assertEqual(tinyasr_bridge._LANG_MODELS["hi"][0], "hi-mr-ur.tzf")
         self.assertIn("models/bn.tzf.gz", ci)
-        self.assertNotIn("en-es-it-pt", ci)
-        self.assertNotIn("hi-mr-ur", ci)
-        # Original 400/416 MiB caps restored with the size diet.
+        self.assertIn("models/en-es-it-pt.tzf.gz", ci)
+        self.assertIn("models/hi-mr-ur.tzf.gz", ci)
         self.assertIn("436207616", ci)
         self.assertIn("419430400", ci)
         self.assertNotIn("536870912", ci)

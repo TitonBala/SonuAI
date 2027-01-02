@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_v212_version_spec_and_signed_apk():
     import main
 
-    assert main.APP_VERSION == "3.2.1"
+    assert main.APP_VERSION == "3.2.2"
     iss_txt = (ROOT / "SonuAI.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "3.2.1"' in iss_txt
+    assert '#define MyAppVersion "3.2.2"' in iss_txt
 
     spec_txt = (ROOT / "sonu_ai.spec").read_text(encoding="utf-8")
     for mod in (
