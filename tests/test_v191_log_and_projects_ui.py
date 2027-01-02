@@ -24,7 +24,7 @@ import projects
 
 
 def test_v191_version_bumped():
-    assert main.APP_VERSION == "3.2.0"
+    assert main.APP_VERSION == "3.2.1"
 
 
 def test_screen_process_never_picks_camera_on_negated_webcam_or_explorer_queries():
